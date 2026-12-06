@@ -22,6 +22,32 @@
 	background:linear-gradient(180deg,rgba(255,255,255,.012),transparent 30%);
 }
 
+.live-chart-plot{position:relative;min-width:0}
+.live-chart-canvas[aria-hidden=true]{visibility:hidden}
+.live-chart-empty-state{
+	position:absolute;
+	inset:0;
+	display:grid;
+	align-content:center;
+	justify-items:center;
+	gap:12px;
+	padding:20px;
+	background:linear-gradient(180deg,rgba(9,17,13,.92),rgba(9,17,13,.98));
+	color:var(--chart-muted);
+	font-size:12px;
+	text-align:center;
+}
+.live-chart-empty-state button{
+	min-height:36px;
+	padding:0 12px;
+	border:1px solid rgba(197,164,95,.29);
+	border-radius:5px;
+	background:rgba(197,164,95,.11);
+	color:#ead8a8;
+	font:inherit;
+	cursor:pointer;
+}
+
 .live-chart-wrap .live-chart-toolbar{
 	display:flex;
 	flex-wrap:wrap;

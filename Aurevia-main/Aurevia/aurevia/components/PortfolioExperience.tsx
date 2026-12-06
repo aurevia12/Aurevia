@@ -16,6 +16,7 @@ import {useLocale} from '@/lib/i18n-context';
 import {formatUsd} from '@/lib/currency-format';
 import {useDisplayCurrency} from '@/lib/display-currency-context';
 import {filterPerformanceSnapshots,type PortfolioTimeframe} from '@/lib/portfolio-timeframes';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 
 type Position={id:string;side:string;quantity:string;entryPrice:string;currentPrice:string|null;marketValue:string|null;unrealizedPnl:string|null;valuationStatus:'CURRENT'|'STALE'|'UNAVAILABLE';valuationAsOf:string|null;valuationSource:string|null;openedAt:string;instrument:{symbol:string;name:string;price:string}};
 type PaperPosition={id:string;symbol:string;name:string;side:string;quantity:string;averageEntryPrice:string;realizedPnl:string;currentPrice:string|null;marketValue:string|null;unrealizedPnl:string|null;openedAt:string;valuationStatus:'CURRENT'|'STALE'|'UNAVAILABLE';valuationAsOf:string|null;valuationSource:string|null;walletBacked:boolean};
@@ -85,22 +86,35 @@ export default function PortfolioExperience(){
 	const [resetConfirmation,setResetConfirmation]=useState('');
 	const [resetBusy,setResetBusy]=useState(false);
 	const latestRequest=useRef(0);
+	const requestController=useRef<AbortController|null>(null);
 	const load=useCallback(async(showLoading=false)=>{
+		requestController.current?.abort();
 		const requestId=++latestRequest.current;
+		const controller=new AbortController();
+		requestController.current=controller;
 		if(showLoading)setLoading(true);
 		try{
-			const response=await fetch('/api/portfolio',{cache:'no-store'});
+			const response=await fetchWithTimeout('/api/portfolio',{cache:'no-store',signal:controller.signal},10_000);
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to load portfolio.');
 			if(requestId!==latestRequest.current)return;
 			setData(result);setError('');
-		}catch(exception){if(requestId===latestRequest.current)setError(exception instanceof Error?exception.message:'Unable to load portfolio.');}
-		finally{if(requestId===latestRequest.current&&showLoading)setLoading(false);}
+		}catch(exception){if(requestId===latestRequest.current&&!controller.signal.aborted)setError(exception instanceof Error?exception.message:'Unable to load portfolio.');}
+		finally{
+			if(requestController.current===controller){
+				requestController.current=null;
+				if(requestId===latestRequest.current&&showLoading)setLoading(false);
+			}
+		}
 	},[]);
 	useEffect(()=>{
 		if(sessionStatus!=='authenticated'||!accountMode)return;
 		setData(null);
 		void load(true);
+		return()=>{
+			requestController.current?.abort();
+			requestController.current=null;
+		};
 	},[accountMode,sessionStatus,load]);
 
 	const performance=useMemo(()=>{
@@ -122,7 +136,7 @@ export default function PortfolioExperience(){
 		event.preventDefault();if(resetBusy||resetConfirmation!=='RESET DEMO ACCOUNT')return;
 		setResetBusy(true);setError('');setNotice('');
 		try{
-			const response=await fetch('/api/account/demo-reset',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirmation:resetConfirmation})});
+			const response=await fetchWithTimeout('/api/account/demo-reset',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirmation:resetConfirmation})},10_000);
 			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to reset DEMO account.');
 			setNotice(`DEMO portfolio reset to ${displayMoney(result.balance)}. Historical ledger and audit entries were retained.`);setResetConfirmation('');setResetOpen(false);await load();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to reset DEMO account.');}

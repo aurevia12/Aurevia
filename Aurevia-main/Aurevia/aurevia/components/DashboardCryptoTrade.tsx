@@ -1,9 +1,10 @@
 'use client';
 
-import {FormEvent,useCallback,useEffect,useMemo,useState} from 'react';
+import {FormEvent,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowDownRight,ArrowUpRight,LoaderCircle,RefreshCw,TrendingUp} from 'lucide-react';
 import {formatUsd} from '@/lib/currency-format';
 import {isExternalMarketDataSource,MARKET_UI_REFRESH_INTERVAL_MS,type MarketQuote} from '@/lib/live-market';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 
 type CryptoInstrument={id:string;symbol:string;name:string;baseAsset:string;quoteAsset:string;price:number|string;takerFee:number|string;updatedAt:string;lastUpdatedAt?:string;liveQuote:MarketQuote};
 type CryptoPosition={side:string;quantity:number|string;instrument:{id:string}};
@@ -20,13 +21,17 @@ export default function DashboardCryptoTrade({accountMode,cash,onTradeComplete}:
  const [submitting,setSubmitting]=useState(false);
  const [error,setError]=useState('');
  const [notice,setNotice]=useState('');
+ const loadController=useRef<AbortController|null>(null);
 
  const load=useCallback(async()=>{
+  loadController.current?.abort();
+  const controller=new AbortController();
+  loadController.current=controller;
   try{
    const [marketResponse,positionResponse,quoteResponse]=await Promise.all([
-    fetch('/api/market',{cache:'no-store'}),
-    fetch('/api/positions',{cache:'no-store'}),
-    fetch('/api/live-markets?symbols=BTC,ETH',{cache:'no-store'}),
+    fetchWithTimeout('/api/market',{cache:'no-store',signal:controller.signal},8_000),
+    fetchWithTimeout('/api/positions',{cache:'no-store',signal:controller.signal},8_000),
+    fetchWithTimeout('/api/live-markets?symbols=BTC,ETH',{cache:'no-store',signal:controller.signal},6_000),
    ]);
    const [marketResult,positionResult,quoteResult]=await Promise.all([marketResponse.json(),positionResponse.json(),quoteResponse.json()]);
    if(!marketResponse.ok)throw new Error(marketResult.error||'DEMO crypto prices are unavailable.');
@@ -44,14 +49,14 @@ export default function DashboardCryptoTrade({accountMode,cash,onTradeComplete}:
    setSelectedId(current=>nextInstruments.some(item=>item.id===current)?current:nextInstruments[0]?.id||'');
    setPositions(positionResult as CryptoPosition[]);
    setError('');
-  }catch(exception){setError(exception instanceof Error?exception.message:'Unable to load DEMO crypto trading.');}
-  finally{setLoading(false);}
+  }  catch(exception){if(!controller.signal.aborted)setError(exception instanceof Error?exception.message:'Unable to load DEMO crypto trading.');}
+  finally{if(loadController.current===controller){loadController.current=null;setLoading(false)}}
  },[accountMode]);
 
  useEffect(()=>{
   void load();
   const timer=window.setInterval(()=>void load(),MARKET_UI_REFRESH_INTERVAL_MS);
-  return()=>window.clearInterval(timer);
+  return()=>{loadController.current?.abort();loadController.current=null;window.clearInterval(timer)};
  },[load]);
 
  const selected=instruments.find(item=>item.id===selectedId);
@@ -74,7 +79,7 @@ export default function DashboardCryptoTrade({accountMode,cash,onTradeComplete}:
   try{
    const age=Date.now()-Date.parse(selected.liveQuote.updatedAt);
    if(selected.liveQuote.isStale||age < -5_000||age>30_000)throw new Error('A fresh external market quote is required before submitting this simulated order.');
-   const response=await fetch('/api/orders',{method:'POST',headers:{'content-type':'application/json','Idempotency-Key':window.crypto.randomUUID()},body:JSON.stringify({instrumentId:selected.id,side,type:'MARKET',quantity:amount,expectedPrice:selectedPrice,observedAt:selected.liveQuote.updatedAt})});
+   const response=await fetchWithTimeout('/api/orders',{method:'POST',headers:{'content-type':'application/json','Idempotency-Key':window.crypto.randomUUID()},body:JSON.stringify({instrumentId:selected.id,side,type:'MARKET',quantity:amount,expectedPrice:selectedPrice,observedAt:selected.liveQuote.updatedAt})},10_000);
    const result=await response.json();
    if(!response.ok)throw new Error(result.error||'The DEMO order was rejected.');
    setNotice(`${side==='BUY'?'Bought':'Sold'} ${amount} ${selected.baseAsset} in ${accountMode}. ${String(result.status||'').replaceAll('_',' ')}.`);

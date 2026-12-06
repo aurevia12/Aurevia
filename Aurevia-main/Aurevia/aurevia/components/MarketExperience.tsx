@@ -8,6 +8,7 @@ import Nav from '@/components/Nav';
 import AureviaLoading from '@/components/AureviaLoading';
 import LivePriceChart from '@/components/LivePriceChart';
 import {useLocale} from '@/lib/i18n-context';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 import {MARKET_UI_REFRESH_INTERVAL_MS,getMarketAssetForTradingSymbol,isExternalMarketDataSource,type MarketCandle,type MarketQuote,type TimeframeId} from '@/lib/live-market';
 import {applyMarketWatchlistSnapshot,getLegacyMarketWatchlistSnapshot,getMarketWatchlistSnapshot,mergeMarketWatchlistSnapshots,normalizeMarketWatchlistSnapshot,setMarketWatchlistUserScope,type MarketWatchlistSnapshot} from '@/lib/market-watchlists';
 
@@ -79,40 +80,49 @@ export default function MarketExperience(){
 	useEffect(()=>{
 		if(!chartAssetId){setChartHistory(null);setChartLoading(false);setChartError('');return}
 		let active=true;
+		let inFlight=false;
+		const controller=new AbortController();
 		setChartHistory(null);setChartLoading(true);setChartError('');
 		const load=async()=>{
+			if(inFlight||document.visibilityState==='hidden')return;
+			inFlight=true;
 			try{
-				const response=await fetch(`/api/live-markets/${encodeURIComponent(chartAssetId)}?timeframe=${chartTimeframe}`,{cache:'no-store'});
+				const response=await fetchWithTimeout(`/api/live-markets/${encodeURIComponent(chartAssetId)}?timeframe=${chartTimeframe}`,{cache:'no-store',signal:controller.signal},8_000);
 				const result=await response.json() as MarketHistory&{error?:string};
 				if(!response.ok)throw new Error(result.error||'Provider chart history is unavailable.');
 				if(!isExternalMarketDataSource(result.source))throw new Error('External market history is unavailable.');
 				if(active)setChartHistory(result);
 			}catch(exception){
-				if(active){setChartHistory(null);setChartError(exception instanceof Error?exception.message:'Provider chart history is unavailable.')}
-			}finally{if(active)setChartLoading(false)}
+				if(active&&!controller.signal.aborted){setChartHistory(null);setChartError(exception instanceof Error?exception.message:'Provider chart history is unavailable.')}
+			}finally{inFlight=false;if(active)setChartLoading(false)}
 		};
 		void load();
-		const timer=window.setInterval(()=>void load(),chartTimeframe==='1m'||chartTimeframe==='5m'?15_000:60_000);
-		return()=>{active=false;window.clearInterval(timer)};
+		const timer=window.setInterval(()=>void load(),chartTimeframe==='1m'||chartTimeframe==='5m'?30_000:60_000);
+		return()=>{active=false;controller.abort();window.clearInterval(timer)};
 	},[chartAssetId,chartRetry,chartTimeframe]);
 
 	useEffect(()=>{
 		if(!chartAssetId){setChartQuote(undefined);return}
 		let active=true;
+		let inFlight=false;
+		const controller=new AbortController();
 		const load=async()=>{
+			if(inFlight||document.visibilityState==='hidden')return;
+			inFlight=true;
 			try{
-				const response=await fetch(`/api/live-markets?symbols=${encodeURIComponent(chartAssetId)}`,{cache:'no-store'});
+				const response=await fetchWithTimeout(`/api/live-markets?symbols=${encodeURIComponent(chartAssetId)}`,{cache:'no-store',signal:controller.signal},6_000);
 				const result=await response.json() as {quotes?:Array<MarketQuote|{asset:MarketQuote['asset'];error:string}>};
 				if(!response.ok)throw new Error('Provider market quote is unavailable.');
 				const quote=result.quotes?.find(item=>'price'in item) as MarketQuote|undefined;
 				const age=quote?Date.now()-Date.parse(quote.updatedAt):Infinity;
 				if(!quote||!isExternalMarketDataSource(quote.source)||quote.isStale||age>5*60_000||age< -5_000)throw new Error('Provider market quote is unavailable.');
 				if(active)setChartQuote(quote);
-			}catch{if(active)setChartQuote(undefined)}
+			}catch{if(active&&!controller.signal.aborted)setChartQuote(undefined)}
+			finally{inFlight=false}
 		};
 		void load();
 		const timer=window.setInterval(()=>void load(),30_000);
-		return()=>{active=false;window.clearInterval(timer)};
+		return()=>{active=false;controller.abort();window.clearInterval(timer)};
 	},[chartAssetId]);
 
 	useEffect(()=>{
@@ -129,7 +139,7 @@ export default function MarketExperience(){
 				return;
 			}
 			await setMarketWatchlistUserScope(userId);
-			const response=await fetch('/api/market/watchlists',{cache:'no-store'});
+			const response=await fetchWithTimeout('/api/market/watchlists',{cache:'no-store'},8_000);
 			if(!response.ok)throw new Error('Unable to restore saved market watchlists.');
 			const remote=await response.json() as {state:unknown;revision:number};
 			const marker=`aurevia-market-page-watchlist-synced:${userId}`;
@@ -144,20 +154,20 @@ export default function MarketExperience(){
 				?serverList.symbols
 				:[...new Set([...(serverList?.symbols||[]),...localIds,...legacyIds])];
 			snapshot=withMarketExperienceSymbols(snapshot,symbols);
-			let savedResponse=await fetch('/api/market/watchlists',{
+			let savedResponse=await fetchWithTimeout('/api/market/watchlists',{
 				method:'PUT',headers:{'content-type':'application/json'},
 				body:JSON.stringify({revision:remote.revision,state:snapshot}),
-			});
+			},8_000);
 			if(savedResponse.status===409){
-				const latestResponse=await fetch('/api/market/watchlists',{cache:'no-store'});
+				const latestResponse=await fetchWithTimeout('/api/market/watchlists',{cache:'no-store'},8_000);
 				if(!latestResponse.ok)throw new Error('Unable to refresh saved market watchlists.');
 				const latest=await latestResponse.json() as {state:unknown;revision:number};
 				const merged=mergeMarketWatchlistSnapshots(normalizeMarketWatchlistSnapshot(latest.state),snapshot);
 				const reconciled=withMarketExperienceSymbols(merged,[...new Set([...symbols,...(merged.watchlists.find(list=>list.id===marketExperienceWatchlistId)?.symbols||[])])]);
-				savedResponse=await fetch('/api/market/watchlists',{
+				savedResponse=await fetchWithTimeout('/api/market/watchlists',{
 					method:'PUT',headers:{'content-type':'application/json'},
 					body:JSON.stringify({revision:latest.revision,state:reconciled}),
-				});
+				},8_000);
 				if(!savedResponse.ok)throw new Error('Unable to synchronize market watchlists.');
 				const saved=await savedResponse.json() as {state:unknown;revision:number};
 				const savedState=normalizeMarketWatchlistSnapshot(saved.state)||reconciled;
@@ -196,21 +206,21 @@ export default function MarketExperience(){
 		if(serialized===sync.lastSaved)return;
 		const timer=window.setTimeout(()=>{
 			void (async()=>{
-				let response=await fetch('/api/market/watchlists',{
+				let response=await fetchWithTimeout('/api/market/watchlists',{
 					method:'PUT',headers:{'content-type':'application/json'},
 					body:JSON.stringify({revision:sync.revision,state:snapshot}),
-				});
+				},8_000);
 				let savedState=snapshot;
 				if(response.status===409){
-					const latestResponse=await fetch('/api/market/watchlists',{cache:'no-store'});
+					const latestResponse=await fetchWithTimeout('/api/market/watchlists',{cache:'no-store'},8_000);
 					if(!latestResponse.ok)throw new Error('Unable to refresh saved market watchlists.');
 					const latest=await latestResponse.json() as {state:unknown;revision:number};
 					const merged=mergeMarketWatchlistSnapshots(normalizeMarketWatchlistSnapshot(latest.state),snapshot);
 					savedState=withMarketExperienceSymbols(merged,[...new Set([...watchlistIds,...(merged.watchlists.find(list=>list.id===marketExperienceWatchlistId)?.symbols||[])])]);
-					response=await fetch('/api/market/watchlists',{
+					response=await fetchWithTimeout('/api/market/watchlists',{
 						method:'PUT',headers:{'content-type':'application/json'},
 						body:JSON.stringify({revision:latest.revision,state:savedState}),
-					});
+					},8_000);
 				}
 				if(!response.ok)throw new Error('Unable to save market watchlists.');
 				const saved=await response.json() as {state:unknown;revision:number};
@@ -239,20 +249,31 @@ export default function MarketExperience(){
 	useEffect(()=>{
 		if(sessionStatus==='loading')return;
 		let active=true;
-		async function refresh(showLoading=false){
+		let marketInFlight=false;
+		const controller=new AbortController();
+		async function refreshMarkets(showLoading=false){
+			if(marketInFlight||document.visibilityState==='hidden')return;
+			marketInFlight=true;
 			if(showLoading)setLoading(true);
 			try{
-				const [marketResponse,activityResponse]=await Promise.all([fetch('/api/market',{cache:'no-store'}),fetch('/api/market/activity',{cache:'no-store'})]);
-				if(!marketResponse.ok||!activityResponse.ok)throw new Error('Market data is temporarily unavailable.');
-				const [nextMarkets,activityResult]=await Promise.all([marketResponse.json(),activityResponse.json()]);
+				const marketResponse=await fetchWithTimeout('/api/market',{cache:'no-store',signal:controller.signal},8_000);
+				if(!marketResponse.ok)throw new Error('Market data is temporarily unavailable.');
+				const nextMarkets=await marketResponse.json() as Instrument[];
 				if(!active)return;
-				setMarkets(nextMarkets);setSelectedId(current=>current||nextMarkets[0]?.id||'');setActivity(current=>mergeActivity(current,activityResult.activity));setError('');setConnection('polling');
-			}catch(exception){if(active){setConnection('offline');setError(exception instanceof Error?exception.message:'Market data is temporarily unavailable.')}}
-			finally{if(active&&showLoading)setLoading(false)}
+				setMarkets(nextMarkets);setSelectedId(current=>current||nextMarkets[0]?.id||'');setError('');setConnection('polling');
+			}catch(exception){if(active&&!controller.signal.aborted){setConnection('offline');setError(exception instanceof Error?exception.message:'Market data is temporarily unavailable.')}}
+			finally{marketInFlight=false;if(active&&showLoading)setLoading(false)}
 		}
-		void refresh(true);
-		const poll=window.setInterval(()=>{void refresh()},MARKET_UI_REFRESH_INTERVAL_MS);
-		return()=>{active=false;window.clearInterval(poll)};
+		void refreshMarkets(true);
+		void fetchWithTimeout('/api/market/activity',{cache:'no-store',signal:controller.signal},8_000)
+			.then(async response=>{
+				if(!response.ok)throw new Error('Market activity is temporarily unavailable.');
+				const result=await response.json() as {activity:ActivityItem[]};
+				if(active)setActivity(current=>mergeActivity(current,result.activity));
+			})
+			.catch(()=>{if(active&&!controller.signal.aborted)setActivity([])});
+		const poll=window.setInterval(()=>{void refreshMarkets()},Math.max(MARKET_UI_REFRESH_INTERVAL_MS,30_000));
+		return()=>{active=false;controller.abort();window.clearInterval(poll)};
 	},[sessionStatus,isReal,retryCount]);
 
 	return <><Nav/><main className="account-page market-page">

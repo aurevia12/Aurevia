@@ -10,6 +10,8 @@ const configuredQuoteBudgetMs=1_500;
 const configuredUtilityBudgetMs=1_500;
 const freeDataBudgetMs=5_000;
 
+type QuoteLookupOptions={maxWaitMs?:number};
+
 async function withinBudget<T>(operation:Promise<T>,budgetMs:number){
 	let timer:ReturnType<typeof setTimeout>|undefined;
 	const outcome=await Promise.race([
@@ -84,7 +86,11 @@ async function quoteFromFreeProviders(asset:LiveMarketAsset,providers:MarketProv
 	return null;
 }
 
-export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers:MarketProviderKeys){
+export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers:MarketProviderKeys,options:QuoteLookupOptions={}){
+	const startedAt=Date.now();
+	const remainingBudget=()=>options.maxWaitMs===undefined
+		?Number.POSITIVE_INFINITY
+		:Math.max(0,options.maxWaitMs-(Date.now()-startedAt));
 	const externalMarketDataDisabled=process.env.AUREVIA_E2E_DISABLE_EXTERNAL_MARKET_DATA==='1';
 	const hasConfiguredProvider=Boolean(
 		providers.twelveDataApiKey||providers.finnhubApiKey||providers.alphaVantageApiKey||providers.fmpApiKey,
@@ -95,9 +101,9 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 
 	// 1) Configured paid/env providers
 	let staleQuote:MarketQuote|null=null;
-	if(hasConfiguredProvider){
+	if(hasConfiguredProvider&&remainingBudget()>0){
 		try{
-			const outcome=await withinBudget(getConfiguredMarketQuote(asset,providers),configuredQuoteBudgetMs);
+			const outcome=await withinBudget(getConfiguredMarketQuote(asset,providers),Math.min(configuredQuoteBudgetMs,remainingBudget()));
 			if(outcome.completed){
 				const quote=outcome.value;
 				if(quote){
@@ -120,7 +126,10 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 	}
 
 	// 2) Free built-in providers (always on, no API keys)
-	const freeOutcome=await withinBudget(quoteFromFreeProviders(asset,providers),freeDataBudgetMs);
+	const freeBudget=Math.min(freeDataBudgetMs,remainingBudget());
+	const freeOutcome=freeBudget>0
+		?await withinBudget(quoteFromFreeProviders(asset,providers),freeBudget)
+		:{completed:false as const};
 	const free=freeOutcome.completed?freeOutcome.value:null;
 	if(free){
 		const timestamp=Date.parse(free.updatedAt);

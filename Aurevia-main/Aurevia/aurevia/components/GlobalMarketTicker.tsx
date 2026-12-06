@@ -2,6 +2,7 @@
 
 import {useEffect,useRef,useState,type CSSProperties} from 'react';
 import {isExternalMarketDataSource,MARKET_UI_REFRESH_INTERVAL_MS,type MarketQuote} from '@/lib/live-market';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 
 const symbols=['DJI','SPX','NASDAQ','BTC','AAPL','MSFT','NVDA','AMZN','GOOGL','TSLA','EURGBP'].join(',');
 
@@ -37,11 +38,12 @@ export default function GlobalMarketTicker(){
 	useEffect(()=>{
 		let active=true;
 		let refreshing=false;
+		const controller=new AbortController();
 		async function refresh(){
 			if(refreshing||document.visibilityState==='hidden')return;
 			refreshing=true;
 			try{
-				const response=await fetch(`/api/live-markets?symbols=${encodeURIComponent(symbols)}`,{cache:'no-store'});
+				const response=await fetchWithTimeout(`/api/live-markets?symbols=${encodeURIComponent(symbols)}`,{cache:'no-store',signal:controller.signal},6_000);
 				if(!response.ok)throw new Error(`Market updates request failed (${response.status}).`);
 				const payload=await response.json() as MarketResult;
 				const next=(payload.quotes??[]).filter(isQuote);
@@ -67,6 +69,7 @@ export default function GlobalMarketTicker(){
 		window.addEventListener('offline',onOffline);
 		return()=>{
 			active=false;
+			controller.abort();
 			window.clearInterval(timer);
 			document.removeEventListener('visibilitychange',onReconnect);
 			window.removeEventListener('online',onReconnect);

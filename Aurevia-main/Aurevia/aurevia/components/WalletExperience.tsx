@@ -18,6 +18,7 @@ import {calculateWithdrawalAmounts,getWithdrawalEligibilityIssue,MAX_REAL_WITHDR
 import {getFundingStatusNotice} from '@/lib/funding-status-notice';
 import {appendEncryptedPrivateFile,loadPrivateFileEncryptionContext,openPrivateFile,encryptPrivateFileUpload,maxPrivateEvidenceBytes} from '@/lib/private-file-client';
 import {useSearchParams} from 'next/navigation';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 
 type PaymentMethod={id:string;name:string;currencies:string[];destination:string|null;instructions:string|null;minimumAmount:string|number;maximumAmount:string|number|null;depositEnabled:boolean;withdrawalEnabled:boolean;requiresNetwork:boolean;demoOnly:boolean};
 type FundingRecord={id:string;type:'DEPOSIT'|'WITHDRAWAL';method:string;amount:number|string;creditedAmount?:number|string|null;creditedCurrency?:string|null;feeAmount?:number|string|null;feePercent?:number|string|null;currency:string;status:string;accountMode:'DEMO'|'REAL';createdAt:string;reviewedAt?:string|null;verifiedAt?:string|null;settledAt?:string|null;settlementReference?:string|null;processingReference?:string|null;processingConfirmedAt?:string|null;withdrawalDestinationId?:string|null;withdrawalDestination?:{nickname:string;countryCode:string;network:string|null;asset:string|null;maskedLabel:string}|null;reviewedBy?:{name:string|null;email:string}|null;transactionReference?:string|null;referenceInfo?:string|null;senderInfo?:string|null;destinationInfo?:string|null;beneficiaryInfo?:string|null;note?:string|null;adminNote?:string|null;previousBalance?:string|null;resultingBalance?:string|null;hasReceipt?:boolean;network?:string|null;user?:{name:string|null;email:string}};
@@ -126,6 +127,7 @@ export default function WalletExperience(){
 	const [currencyUpdateError,setCurrencyUpdateError]=useState('');
 	const [workflow,setWorkflow]=useState<'DEPOSIT'|'WITHDRAWAL'|null>(null);
 	const hasWalletDataRef=useRef(false);
+	const loadController=useRef<AbortController|null>(null);
 
 	const availableMethods=useMemo(()=>methods.filter(method=>type==='DEPOSIT'?method.depositEnabled:method.withdrawalEnabled&&(data.accountMode==='DEMO'||realWithdrawalAvailable)),[methods,type,data.accountMode,realWithdrawalAvailable]);
 	const selectedMethod=availableMethods.find(method=>method.id===methodId);
@@ -162,6 +164,9 @@ export default function WalletExperience(){
 	const realWithdrawalKycBlocked=data.accountMode==='REAL'&&!!profile&&!realKycApproved;
 	const realWithdrawalBlocked=data.accountMode==='REAL'&&!!profile&&(!profile.withdrawalEnabled||profile.accountRestricted);
 	const load=useCallback(async(showLoading=false)=>{
+		loadController.current?.abort();
+		const controller=new AbortController();
+		loadController.current=controller;
 		const requestId=++latestRequest.current;
 		if(showLoading&&!hasWalletDataRef.current){
 			setLoading(true);
@@ -169,12 +174,12 @@ export default function WalletExperience(){
 		}
 		setError('');
 		const walletTask=Promise.allSettled([
-			fetch('/api/wallet',{cache:'no-store'}).then(async response=>({response,result:await response.json()})),
+			fetchWithTimeout('/api/wallet',{cache:'no-store',signal:controller.signal},10_000).then(async response=>({response,result:await response.json()})),
 		]);
 		const auxiliaryTask=Promise.allSettled([
-			fetch('/api/payment-methods',{cache:'no-store'}).then(async response=>({response,result:await response.json()})),
-			fetch('/api/profile',{cache:'no-store'}).then(async response=>({response,result:await response.json()})),
-			fetch('/api/activity?category=all&limit=5',{cache:'no-store'}).then(async response=>({response,result:await response.json()})),
+			fetchWithTimeout('/api/payment-methods',{cache:'no-store',signal:controller.signal},8_000).then(async response=>({response,result:await response.json()})),
+			fetchWithTimeout('/api/profile',{cache:'no-store',signal:controller.signal},8_000).then(async response=>({response,result:await response.json()})),
+			fetchWithTimeout('/api/activity?category=all&limit=5',{cache:'no-store',signal:controller.signal},8_000).then(async response=>({response,result:await response.json()})),
 		]);
 		const [walletRequest]=await walletTask;
 		if(requestId!==latestRequest.current)return;
@@ -208,6 +213,7 @@ export default function WalletExperience(){
 		if(activityRequest.status==='fulfilled'&&activityRequest.value.response.ok&&Array.isArray(activityRequest.value.result.data?.items)){
 			setRecentActivity(activityRequest.value.result.data.items.filter((item:WalletActivity)=>['ledger','funding','order','position','notification'].includes(item.source)).slice(0,5));
 		}
+		if(loadController.current===controller)loadController.current=null;
 	},[]);
 
 	async function updateDisplayCurrency(value:string){
@@ -235,6 +241,10 @@ export default function WalletExperience(){
 		setData({accountMode:activeMode||'DEMO',aureviaExchangeId:null,balance:0,balances:[],transactions:[],adminLedgerReceipts:[],tradingTransactions:[]});
 		setMethods([]);setMethodId('');setFundingStatus('NOT_CONFIGURED');setRealFundingAvailable(false);setRealWithdrawalAvailable(false);setManualDepositReviewAvailable(false);setBtcAddress(null);setBtcAddressSkipped(false);setBtcAddressNotice('');setProfile(null);setMethodLoadError('');setProfileLoadError('');hasWalletDataRef.current=false;setHasWalletData(false);setWalletLoading(true);setSubmittedReceipt(null);setAmount('');setTransactionReference('');setNote('');setProofFile(null);setIdempotencyKey('');setKeyFingerprint('');setConfirming(false);setMessage('');setReceiptFiles({});
 		void load(true);
+		return()=>{
+			loadController.current?.abort();
+			loadController.current=null;
+		};
 	},[sessionStatus,activeMode,load]);
 		useEffect(()=>{setSenderEmail('');setSenderWalletName('');setSenderWalletAddress('');setTransactionDateTime('')},[activeMode,session?.user?.id,submittedReceipt?.id]);
 	useEffect(()=>{
@@ -281,7 +291,7 @@ export default function WalletExperience(){
 		const key=idempotencyKey&&keyFingerprint===fingerprint?idempotencyKey:window.crypto.randomUUID();setIdempotencyKey(key);setKeyFingerprint(fingerprint);
 		try{
 			if(type==='WITHDRAWAL'){
-				const reauthResponse=await fetch('/api/security/reauth',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:reauthPassword})});
+				const reauthResponse=await fetchWithTimeout('/api/security/reauth',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:reauthPassword})},10_000);
 				const reauthResult=await reauthResponse.json();
 				if(!reauthResponse.ok)throw new Error(reauthResult.error||'Verify your identity before requesting a withdrawal.');
 			}
@@ -303,7 +313,7 @@ export default function WalletExperience(){
 				headers['content-type']='application/json';
 				body=JSON.stringify(payload);
 			}
-			const response=await fetch('/api/wallet',{method:'POST',headers,body});
+			const response=await fetchWithTimeout('/api/wallet',{method:'POST',headers,body},15_000);
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to submit this request.');
 			setSubmittedReceipt(result as FundingRecord);
@@ -326,7 +336,7 @@ export default function WalletExperience(){
 				allowedMimeTypes:['application/pdf','image/jpeg','image/png','image/webp'],
 			});
 			const body=new FormData();appendEncryptedPrivateFile(body,'file','privateFileEncryption',encrypted);
-			const response=await fetch(`/api/wallet/${encodeURIComponent(request.id)}/receipt`,{method:'POST',body});
+			const response=await fetchWithTimeout(`/api/wallet/${encodeURIComponent(request.id)}/receipt`,{method:'POST',body},20_000);
 			const result=await response.json();if(!response.ok)throw new Error(result.error||'Receipt upload failed.');
 			const delivery=result.emailDelivery==='sent'?'Support email sent.':result.emailDelivery==='failed'?'Support email failed; admin notification is recorded.':'Email is not configured; admin notification is recorded.';
 			setMessage(`Receipt saved; no credit made. ${delivery}`);setReceiptFiles(current=>({...current,[request.id]:undefined}));await load();
@@ -346,7 +356,7 @@ export default function WalletExperience(){
 		if(submitting)return;
 		setSubmitting(true);setError('');setMessage('');
 		try{
-			const response=await fetch(`/api/funding/${encodeURIComponent(request.id)}/cancel`,{method:'POST',headers:{'content-type':'application/json','Idempotency-Key':window.crypto.randomUUID()},body:JSON.stringify({})});
+			const response=await fetchWithTimeout(`/api/funding/${encodeURIComponent(request.id)}/cancel`,{method:'POST',headers:{'content-type':'application/json','Idempotency-Key':window.crypto.randomUUID()},body:JSON.stringify({})},10_000);
 			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to cancel withdrawal.');
 			setSubmittedReceipt(result as FundingRecord);
 			await load();

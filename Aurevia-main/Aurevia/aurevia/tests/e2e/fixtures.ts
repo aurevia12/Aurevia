@@ -4,8 +4,9 @@ import {randomInt} from 'node:crypto';
 import {fallbackRoutes} from './theme-route-inventory';
 
 type RuntimeCapture={consoleErrors:string[];consoleErrorOrigins:string[];pageErrors:string[];failedRequests:string[];cancelledRequests:string[];pendingRequests:string[];failedResponses:Array<{url:string;status:number}>};
-const marketProviderConfigured=!process.env.AUREVIA_E2E_DATABASE_URL&&Boolean(
-	process.env.TWELVE_DATA_API_KEY&&process.env.MARKET_DATA_DISPLAY_LICENSES_CONFIRMED==='true',
+const marketProviderConfigured=Boolean(
+	process.env.TWELVE_DATA_API_KEY&&process.env.MARKET_DATA_DISPLAY_LICENSES_CONFIRMED==='true'
+		&&(!process.env.AUREVIA_E2E_DATABASE_URL||process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'),
 );
 const appOrigin=process.env.AUREVIA_E2E_APP_URL||'http://127.0.0.1:4310';
 const credentialCallback='**/api/auth/callback/credentials**';

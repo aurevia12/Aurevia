@@ -22,6 +22,7 @@ import {formatUsd} from '@/lib/currency-format';
 import {useDisplayCurrency} from '@/lib/display-currency-context';
 import AureviaExchangeId from '@/components/AureviaExchangeId';
 import {dashboardLayoutEvent} from '@/components/WorkspacePreferenceSync';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 
 type Overview={
 	profile:{name:string|null;aureviaExchangeId:string|null;accountMode:'DEMO'|'REAL';tier:string;progress:number;profileRequirements:{nameComplete:boolean;countryComplete:boolean;phoneComplete:boolean;profileComplete:boolean};kycStatus:string;hasAvatar:boolean};
@@ -106,10 +107,11 @@ function MarketChartPanel({selectedSymbol,quotes}:{selectedSymbol:string;quotes:
 	const [historyRetry,setHistoryRetry]=useState(0);
 	useEffect(()=>{
 		let active=true;
+		const controller=new AbortController();
 		setLoading(true);setError('');
 		const load=async()=>{
 			try{
-				const response=await fetch(`/api/live-markets/${encodeURIComponent(selectedSymbol)}?timeframe=${timeframe}`,{cache:'no-store'});
+				const response=await fetchWithTimeout(`/api/live-markets/${encodeURIComponent(selectedSymbol)}?timeframe=${timeframe}`,{cache:'no-store',signal:controller.signal},8_000);
 				const body=await response.json();
 				if(!response.ok)throw new Error(typeof body.error==='string'?body.error:'Market history is unavailable.');
 				const result=body as HistoryResponse;
@@ -118,7 +120,7 @@ function MarketChartPanel({selectedSymbol,quotes}:{selectedSymbol:string;quotes:
 				}
 				if(active)setHistory(result);
 			}catch(exception){
-				if(active){
+				if(active&&!controller.signal.aborted){
 					setHistory(null);
 					setError(exception instanceof Error?exception.message:'Market history is unavailable.');
 				}
@@ -127,7 +129,7 @@ function MarketChartPanel({selectedSymbol,quotes}:{selectedSymbol:string;quotes:
 			}
 		};
 		void load();
-		return()=>{active=false};
+		return()=>{active=false;controller.abort()};
 	},[selectedSymbol,timeframe,historyRetry]);
 	const quoteValue=quotes.get(selectedSymbol);
 	const quote=isQuote(quoteValue)?quoteValue:history?.quote;
@@ -154,7 +156,7 @@ function AssetAllocation({overview}:{overview:Overview}){
 			</div>
 			<div className="user-allocation-list">{allocations.map((item,index)=><div key={item.category}><span><i style={{background:allocationColors[index%allocationColors.length]}}/>{item.category}</span><b>{formatDisplayUsd(item.value)}</b><small>{Number(item.percentage).toFixed(1)}%</small></div>)}</div>
 		</div>:<div className="user-dashboard-empty"><BriefcaseBusiness size={19}/><p>No portfolio holdings are recorded for this mode yet.</p></div>}
-		<p className="user-dashboard-footnote">Open positions use internal instrument prices; no external custody valuation is implied.</p>
+		<p className="user-dashboard-footnote">Open positions use fresh external market data for this internal ledger; no external custody valuation is implied.</p>
 	</section>;
 }
 
@@ -189,23 +191,38 @@ export default function UserDashboardExperience(){
 	const [dashboardLayout,setDashboardLayout]=useState<'standard'|'chart-focus'|'compact'>('standard');
 	const accountMode=session?.user?.accountMode;
 	const refreshQuotesRef=useRef<()=>Promise<void>>(async()=>{});
+	const overviewController=useRef<AbortController|null>(null);
 
 	const load=useCallback(async(showLoading=false)=>{
+		if(overviewController.current)return;
+		const controller=new AbortController();
+		overviewController.current=controller;
 		if(showLoading)setLoading(true);
 		else setRefreshing(true);
 		setError('');
 		try{
-			const response=await fetch('/api/dashboard/overview',{cache:'no-store'});
+			const response=await fetchWithTimeout('/api/dashboard/overview',{cache:'no-store',signal:controller.signal},10_000);
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to load your account overview.');
 			setOverview(result as Overview);
-		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to load your account overview.')}
-		finally{setLoading(false);setRefreshing(false)}
+		}catch(exception){
+			if(!controller.signal.aborted)setError(exception instanceof Error?exception.message:'Unable to load your account overview.');
+		}finally{
+			if(overviewController.current===controller){
+				overviewController.current=null;
+				setLoading(false);
+				setRefreshing(false);
+			}
+		}
 	},[]);
 
 	useEffect(()=>{
 		setOverview(null);
 		void load(true);
+		return()=>{
+			overviewController.current?.abort();
+			overviewController.current=null;
+		};
 	},[accountMode,load]);
 	useEffect(()=>{
 		const timer=window.setInterval(()=>void load(false),60_000);
@@ -222,26 +239,29 @@ export default function UserDashboardExperience(){
 		return()=>window.removeEventListener(dashboardLayoutEvent,change);
 	},[]);
 	useEffect(()=>{
-		const internalInstruments=overview?.internalMarketInstruments;
-		if(!internalInstruments)return;
 		let active=true;
+		let inFlight=false;
+		const controller=new AbortController();
 		const symbols=MARKET_ASSETS.map(asset=>asset.id).join(',');
 		const refresh=async()=>{
+			if(inFlight||document.visibilityState==='hidden')return;
+			inFlight=true;
 			try{
-				const response=await fetch(`/api/live-markets?symbols=${encodeURIComponent(symbols)}`,{cache:'no-store'});
+				const response=await fetchWithTimeout(`/api/live-markets?symbols=${encodeURIComponent(symbols)}`,{cache:'no-store',signal:controller.signal},6_000);
 				const result=await response.json() as QuotesResponse;
 				if(!response.ok)throw new Error('Market quotes are temporarily unavailable.');
 				if(active){
 					setQuotes(new Map(result.quotes.map(item=>[item.asset.id,item])));
 					setQuoteStatus(result.marketDataStatus==='AVAILABLE'?'External market prices':result.marketDataStatus==='PARTIAL'?'Some external prices are unavailable':result.marketDataStatus==='STALE'?'External market prices are stale':'Market prices unavailable');
 				}
-			}catch{if(active)setQuoteStatus('Market prices unavailable')}
+			}catch{if(active&&!controller.signal.aborted)setQuoteStatus('Market prices unavailable')}
+			finally{inFlight=false}
 		};
 		refreshQuotesRef.current=refresh;
 		void refresh();
 		const timer=window.setInterval(()=>void refresh(),dashboardMarketRefreshIntervalMs);
-		return()=>{active=false;refreshQuotesRef.current=async()=>{};window.clearInterval(timer)};
-	},[overview?.internalMarketInstruments]);
+		return()=>{active=false;controller.abort();refreshQuotesRef.current=async()=>{};window.clearInterval(timer)};
+	},[]);
 
 	const visibleAssets=useMemo(()=>{
 		const query=marketSearch.trim().toLowerCase();
@@ -268,10 +288,14 @@ export default function UserDashboardExperience(){
 		try{await Promise.all([load(false),refreshQuotesRef.current()])}
 		finally{setSyncingAll(false)}
 	},[load]);
-	if(!overview)return <><Nav/><main className={`user-dashboard-page ${loading?'user-dashboard-page--loading':''}`} aria-busy={loading}>
-		{loading
-			?<AureviaLoading variant="inline" label="Loading your account dashboard" className="user-dashboard-loading"/>
-			:<div className="user-dashboard-load-error" role="alert"><p>{error||'Your dashboard could not be loaded.'}</p><button type="button" onClick={()=>void load(true)}>Retry dashboard</button></div>}
+	if(!overview)return <><Nav/><DashboardSidebar name={session?.user?.name||session?.user?.email||''} tier={accountTier||''}/><main className={`user-dashboard-page user-dashboard-layout-standard${loading?' user-dashboard-page--loading':''}`} aria-busy={loading}>
+		<header className="user-dashboard-welcome"><div className="user-dashboard-welcome-copy"><ProfileAvatar className="user-dashboard-welcome-avatar" size={48} alt="Your profile picture"/><div><span className="user-dashboard-eyebrow">AUREVIA EXCHANGE · ACCOUNT OVERVIEW</span><h1>Welcome back, {firstName(session?.user?.name||null)}</h1><p>Account details are loading independently of market prices.</p></div></div><div className="user-dashboard-welcome-actions"><Link href="/wallet" className="dashboard-wallet-link"><WalletCards size={15}/>Wallet</Link></div></header>
+		{error&&<div className="user-dashboard-load-error" role="alert"><p>{error}</p><button type="button" onClick={()=>void load(true)} disabled={loading}>Retry dashboard</button></div>}
+		<section className="user-dashboard-metrics" aria-label="Account overview loading">
+			{['Account balance','Portfolio value','Open positions','Open orders'].map(label=><article key={label} className="user-dashboard-metric"><div className="user-dashboard-metric-heading"><span>{label}</span></div><strong aria-hidden="true">—</strong><div className="user-dashboard-metric-foot"><span>{loading?'Loading account details…':'Unavailable'}</span></div></article>)}
+		</section>
+		<section className="user-dashboard-panel" aria-live="polite" aria-label="Market data status"><span className="user-dashboard-eyebrow">MARKET WATCH</span><h2>Market prices</h2><p>{quoteStatus}</p></section>
+		{loading&&<AureviaLoading variant="inline" label="Loading your account dashboard" className="user-dashboard-loading"/>}
 	</main></>;
 
 	return <><Nav/><DashboardSidebar name={overview?.profile.name||session?.user?.email||''} tier={accountTier||overview?.profile.tier||''}/><main className={`user-dashboard-page user-dashboard-layout-${dashboardLayout}`}>

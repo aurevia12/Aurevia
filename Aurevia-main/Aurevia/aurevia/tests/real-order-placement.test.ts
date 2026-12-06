@@ -202,25 +202,33 @@ describe('REAL internal wallet-funded order placement',()=>{
 	it('rejects internal simulated prices as order execution quotes',async()=>{
 		mocks.marketQuote.mockResolvedValue(providerQuote({source:'Aurevia Internal'}));
 		await expect(resolveExecutionQuote('BTC/USD')).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
+		await expect(resolveDemoExecutionQuote('BTC/USD')).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
 	});
 
-	it('uses a fresh internal quote for DEMO when external data is unavailable',async()=>{
-		mocks.marketQuote.mockRejectedValue(new MarketDataError('External market data is disabled.',503));
+	it('uses a fresh external quote for DEMO internal simulated execution',async()=>{
 		const quote=await resolveDemoExecutionQuote('BTC/USD');
-		expect(quote).toMatchObject({price:100,source:'Aurevia Internal'});
-		expect(Date.now()-Date.parse(quote.updatedAt)).toBeLessThan(5_000);
+		expect(quote).toMatchObject({price:100,source:'Twelve Data'});
 
 		mocks.user.mockResolvedValue({
 			id:'user-1',role:'USER',status:'ACTIVE',accountMode:AccountMode.DEMO,accountRestricted:false,
 		});
 		const order=await placeOrder('user-1',AccountMode.DEMO,input({
 			expectedPrice:quote.price,observedAt:quote.updatedAt,
-		}),'demo-internal-quote-order-001');
+		}),'demo-external-quote-order-001');
 		expect(order).toMatchObject({id:'order-1',status:OrderStatus.OPEN});
 		expect(mocks.createOrder).toHaveBeenCalledOnce();
 	});
 
-	it('uses an internal quote for a DEMO instrument without a provider asset',async()=>{
+	it('fails closed for DEMO execution when external quotes are unavailable',async()=>{
+		mocks.marketQuote.mockRejectedValue(new MarketDataError('External market data is disabled.',503));
+		await expect(resolveDemoExecutionQuote('BTC/USD')).rejects.toBeInstanceOf(MarketDataError);
+		await expect(placeOrder('user-1',AccountMode.DEMO,input(),'demo-unavailable-quote-order-001'))
+			.rejects.toBeInstanceOf(MarketDataError);
+		expect(mocks.internalInstrument).not.toHaveBeenCalled();
+		expect(mocks.createOrder).not.toHaveBeenCalled();
+	});
+
+	it('does not execute DEMO instruments without a provider asset',async()=>{
 		mocks.internalInstrument.mockResolvedValue({
 			...selectedInstrument,
 			id:'instrument-dynamic',
@@ -229,8 +237,8 @@ describe('REAL internal wallet-funded order placement',()=>{
 			baseAsset:'E2E123ABC',
 			quoteAsset:'USD',
 		});
-		const quote=await resolveDemoExecutionQuote('E2E123ABC/USD');
-		expect(quote).toMatchObject({price:100,source:'Aurevia Internal'});
+		await expect(resolveDemoExecutionQuote('E2E123ABC/USD')).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
+		expect(mocks.internalInstrument).not.toHaveBeenCalled();
 	});
 
 	it('does not replace a stale external quote with an internal DEMO mark',async()=>{
@@ -242,7 +250,6 @@ describe('REAL internal wallet-funded order placement',()=>{
 	});
 
 	it('rejects stale DEMO client quote timestamps before creating an order',async()=>{
-		mocks.marketQuote.mockRejectedValue(new MarketDataError('External market data is disabled.',503));
 		await expect(placeOrder('user-1',AccountMode.DEMO,input({
 			observedAt:new Date(Date.now()-31_000).toISOString(),
 		}),'demo-stale-quote-order-001')).rejects.toThrow('STALE_MARKET_QUOTE');
@@ -250,7 +257,6 @@ describe('REAL internal wallet-funded order placement',()=>{
 	});
 
 	it('keeps DEMO orders unavailable to restricted accounts',async()=>{
-		mocks.marketQuote.mockRejectedValue(new MarketDataError('External market data is disabled.',503));
 		mocks.user.mockResolvedValue({
 			id:'user-1',role:'USER',status:'ACTIVE',accountMode:AccountMode.DEMO,accountRestricted:true,
 		});

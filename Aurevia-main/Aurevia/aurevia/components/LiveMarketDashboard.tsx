@@ -1,6 +1,7 @@
 'use client';
 
 import {useEffect,useMemo,useRef,useState} from 'react';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 import {useSearchParams} from 'next/navigation';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
 import {useSession} from 'next-auth/react';
@@ -80,7 +81,7 @@ function LiveMarketDashboardContent(){
   const quoteIds=Array.from(new Set([selectedAsset.id,...activeList.symbols,...DEFAULT_WATCHLIST,...COMPARISON_SYMBOLS]));
   const batchQuery=useQuery({
     queryKey:['live-market-quotes',quoteIds.join(',')],
-    queryFn:()=>fetchQuotes(quoteIds),
+    queryFn:({signal})=>fetchQuotes(quoteIds,signal),
     placeholderData:cachedQuotes?{...cachedQuotes,quotes:cachedQuotes.quotes.map(item=>'price'in item?{...item,isStale:true}:item)}:undefined,
     refetchInterval:MARKET_UI_REFRESH_INTERVAL_MS,
     refetchIntervalInBackground:true,
@@ -91,7 +92,7 @@ function LiveMarketDashboardContent(){
   },[batchQuery.data]);
   const historyQuery=useQuery({
     queryKey:['live-market-history','External market data',selectedAsset.exchange||'DEFAULT',selectedAsset.id,timeframe],
-    queryFn:()=>fetchHistory(selectedAsset.id,timeframe,selectedAsset.exchange),
+    queryFn:({signal})=>fetchHistory(selectedAsset.id,timeframe,selectedAsset.exchange,signal),
     placeholderData:savedHistory?.key===historyCacheKey?savedHistory.data:undefined,
     staleTime:30_000,
     refetchInterval:60_000,
@@ -104,7 +105,7 @@ function LiveMarketDashboardContent(){
       if(cached)setSavedHistory({key:historyCacheKey,data:cached});
     }catch{}
   },[historyCacheKey]);
-  const annualQuery=useQuery({queryKey:['live-market-history','External market data',selectedAsset.exchange||'DEFAULT',selectedAsset.id,'1y'],queryFn:()=>fetchHistory(selectedAsset.id,'1y',selectedAsset.exchange),refetchInterval:60_000,staleTime:45_000,enabled:timeframe!=='1y'&&historyQuery.isSuccess&&!historyQuery.data?.isCached});
+  const annualQuery=useQuery({queryKey:['live-market-history','External market data',selectedAsset.exchange||'DEFAULT',selectedAsset.id,'1y'],queryFn:({signal})=>fetchHistory(selectedAsset.id,'1y',selectedAsset.exchange,signal),refetchInterval:60_000,staleTime:45_000,enabled:timeframe!=='1y'&&historyQuery.isSuccess&&!historyQuery.data?.isCached});
   const batchQuotes=useMemo(()=>{
     const map=new Map((batchQuery.data?.quotes||[]).map(item=>[item.asset.id,item]));
     for(const [symbol,streamQuote] of Object.entries(streamUpdates)){
@@ -169,6 +170,7 @@ function LiveMarketDashboardContent(){
   useEffect(()=>{
     if(sessionStatus==='loading')return;
     let active=true;
+    const controller=new AbortController();
     setWatchlistScopeReady(false);
     setWatchlistScopeError('');
     const userId=session?.user?.id||null;
@@ -180,25 +182,25 @@ function LiveMarketDashboardContent(){
         return;
       }
       const marker=`aurevia-live-market-watchlists-synced:${userId}`;
-      const response=await fetch('/api/market/watchlists',{cache:'no-store'});
+      const response=await fetchWithTimeout('/api/market/watchlists',{cache:'no-store',signal:controller.signal},8_000);
       if(!response.ok)throw new Error('Unable to read saved watchlists.');
       const remote=await response.json() as {state:unknown;revision:number};
       const remoteState=normalizeMarketWatchlistSnapshot(remote.state);
       if(remote.revision===0||window.localStorage.getItem(marker)!=='1'){
         const merged=mergeMarketWatchlistSnapshots(remoteState,getMarketWatchlistSnapshot(),getLegacyMarketWatchlistSnapshot());
-        let saveResponse=await fetch('/api/market/watchlists',{
+        let saveResponse=await fetchWithTimeout('/api/market/watchlists',{
           method:'PUT',headers:{'content-type':'application/json'},
           body:JSON.stringify({revision:remote.revision,state:merged}),
-        });
+        },8_000);
         if(saveResponse.status===409){
-          const latestResponse=await fetch('/api/market/watchlists',{cache:'no-store'});
+          const latestResponse=await fetchWithTimeout('/api/market/watchlists',{cache:'no-store',signal:controller.signal},8_000);
           if(!latestResponse.ok)throw new Error('Unable to refresh saved watchlists.');
           const latest=await latestResponse.json() as {state:unknown;revision:number};
           const reconciled=mergeMarketWatchlistSnapshots(normalizeMarketWatchlistSnapshot(latest.state),merged);
-          saveResponse=await fetch('/api/market/watchlists',{
+          saveResponse=await fetchWithTimeout('/api/market/watchlists',{
             method:'PUT',headers:{'content-type':'application/json'},
             body:JSON.stringify({revision:latest.revision,state:reconciled}),
-          });
+          },8_000);
           if(!saveResponse.ok)throw new Error('Unable to synchronize saved watchlists.');
           const saved=await saveResponse.json() as {state:unknown;revision:number};
           const savedState=normalizeMarketWatchlistSnapshot(saved.state)||reconciled;
@@ -226,7 +228,7 @@ function LiveMarketDashboardContent(){
         setWatchlistScopeReady(true);
       }
     });
-    return()=>{active=false};
+    return()=>{active=false;controller.abort()};
   },[session?.user?.id,sessionStatus]);
   useEffect(()=>{
     const userId=session?.user?.id;
@@ -237,20 +239,20 @@ function LiveMarketDashboardContent(){
     if(serialized===sync.lastSaved)return;
     const timer=window.setTimeout(()=>{
       void (async()=>{
-        let response=await fetch('/api/market/watchlists',{
+        let response=await fetchWithTimeout('/api/market/watchlists',{
           method:'PUT',headers:{'content-type':'application/json'},
           body:JSON.stringify({revision:sync.revision,state:snapshot}),
-        });
+        },8_000);
         let savedState=snapshot;
         if(response.status===409){
-          const latestResponse=await fetch('/api/market/watchlists',{cache:'no-store'});
+          const latestResponse=await fetchWithTimeout('/api/market/watchlists',{cache:'no-store'},8_000);
           if(!latestResponse.ok)throw new Error('Unable to refresh saved watchlists.');
           const latest=await latestResponse.json() as {state:unknown;revision:number};
           savedState=mergeMarketWatchlistSnapshots(normalizeMarketWatchlistSnapshot(latest.state),snapshot);
-          response=await fetch('/api/market/watchlists',{
+          response=await fetchWithTimeout('/api/market/watchlists',{
             method:'PUT',headers:{'content-type':'application/json'},
             body:JSON.stringify({revision:latest.revision,state:savedState}),
-          });
+          },8_000);
         }
         if(!response.ok)throw new Error('Unable to save watchlists.');
         const saved=await response.json() as {state:unknown;revision:number};
@@ -285,7 +287,7 @@ function LiveMarketDashboardContent(){
     setMarketAnalysisError('');
     try{
       const symbols=[...new Set([selectedAsset.id,...activeList.symbols])].slice(0,6);
-      const response=await fetch('/api/market/analysis',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({symbols})});
+      const response=await fetchWithTimeout('/api/market/analysis',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({symbols})},15_000);
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'Market analysis is unavailable.');
       setMarketAnalysis(result.analysis as MarketAnalysis);
@@ -301,7 +303,7 @@ function LiveMarketDashboardContent(){
     setMarketDataExplanation(null);
     setMarketDataExplanationError('');
     try{
-      const response=await fetch('/api/market/data-explanation',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({symbol:selectedAsset.id,dataType,...(dataType==='history'?{timeframe}:{})})});
+      const response=await fetchWithTimeout('/api/market/data-explanation',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({symbol:selectedAsset.id,dataType,...(dataType==='history'?{timeframe}:{})})},15_000);
       const result=await response.json() as MarketDataExplanation&{error?:string};
       if(!response.ok)throw new Error(result.error||'Market data availability explanation is unavailable.');
       setMarketDataExplanation(result);
@@ -435,7 +437,7 @@ function LiveMarketDashboardContent(){
               <p>{marketDataExplanation.explanation.caveat}</p>
             </div>}
           </section>}
-          <LivePriceChart assetId={selectedAsset.id} candles={historyQuery.data?.candles||[]} quote={activeQuote||undefined} timeframe={timeframe} onTimeframeChange={setTimeframe} interval={historyQuery.data?.interval} source={historyQuery.data?.source} historyStale={historyQuery.data?.isStale} loading={historyQuery.isLoading} error=""/>
+          <LivePriceChart assetId={selectedAsset.id} candles={historyQuery.data?.candles||[]} quote={activeQuote||undefined} timeframe={timeframe} onTimeframeChange={setTimeframe} interval={historyQuery.data?.interval} source={historyQuery.data?.source} historyStale={historyQuery.data?.isStale} loading={historyQuery.isFetching} error={historyQuery.error instanceof Error?historyQuery.error.message:''} onRetry={()=>void historyQuery.refetch()}/>
           {historyQuery.isError&&<div className="live-data-alert" role={historyQuery.data?'status':'alert'}>
             {historyQuery.error instanceof Error?historyQuery.error.message:'Historical market data is temporarily unavailable.'}
             {historyQuery.data?.isCached&&` Showing saved chart history${historyQuery.data.cachedAt?` from ${new Date(historyQuery.data.cachedAt).toLocaleString()}`:''}; live history could not be refreshed.`}
@@ -482,33 +484,19 @@ function Sparkline({values,positive}:{values:number[];positive:boolean}){
 }
 
 function isQuote(item:MarketQuote|QuoteError|undefined):item is MarketQuote{return !!item&&'price'in item;}
-async function fetchQuotes(symbols:string[]):Promise<QuotesResponse>{
-  const controller=new AbortController();
-  const timeout=window.setTimeout(()=>controller.abort(),4_000);
-  try{
-    const response=await fetch(`/api/live-markets?symbols=${encodeURIComponent(symbols.join(','))}`,{cache:'no-store',signal:controller.signal});
-    const body:unknown=await response.json();
-    const message=responseErrorMessage(body);
-    if(!response.ok||message)throw new Error(message||'Live market quotes are unavailable.');
-    if(!body||typeof body!=='object'||!('quotes'in body)||!Array.isArray(body.quotes))throw new Error('Live market quote response is invalid.');
-    return body as QuotesResponse;
-  }finally{
-    window.clearTimeout(timeout);
-  }
+async function fetchQuotes(symbols:string[],signal:AbortSignal):Promise<QuotesResponse>{
+  const response=await fetchWithTimeout(`/api/live-markets?symbols=${encodeURIComponent(symbols.join(','))}`,{cache:'no-store',signal},6_000);
+  const body:unknown=await response.json();
+  const message=responseErrorMessage(body);
+  if(!response.ok||message)throw new Error(message||'Live market quotes are unavailable.');
+  if(!body||typeof body!=='object'||!('quotes'in body)||!Array.isArray(body.quotes))throw new Error('Live market quote response is invalid.');
+  return body as QuotesResponse;
 }
 
-async function fetchHistory(symbol:string,timeframe:TimeframeId,exchange?:string):Promise<MarketHistoryResponse>{
-  let response:Response;
-  try{
-    response=await fetch(`/api/live-markets/${encodeURIComponent(symbol)}?timeframe=${timeframe}`,{
-      cache:'no-store',signal:AbortSignal.timeout(8_000),
-    });
-  }catch(error){
-    if(error instanceof Error&&error.name==='TimeoutError'){
-      throw new Error('Chart history request timed out. Showing saved history if available.');
-    }
-    throw error;
-  }
+async function fetchHistory(symbol:string,timeframe:TimeframeId,exchange:string|undefined,signal:AbortSignal):Promise<MarketHistoryResponse>{
+  const response=await fetchWithTimeout(`/api/live-markets/${encodeURIComponent(symbol)}?timeframe=${timeframe}`,{
+    cache:'no-store',signal,
+  },8_000);
   const body:unknown=await response.json();
   const message=responseErrorMessage(body);
   if(!response.ok||message)throw new Error(message||'Historical market data is unavailable.');

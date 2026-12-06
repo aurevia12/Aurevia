@@ -63,7 +63,13 @@ async function getInitialSession(isPublicLandingPage:boolean):Promise<Session|nu
   if(isPublicLandingPage)return undefined;
   const startedAt=performance.now();
   try{
-    const session=await getServerSession(authOptions);
+     let timer:ReturnType<typeof setTimeout>|undefined;
+     const sessionPromise=getServerSession(authOptions);
+     const timeout=new Promise<Session|null|undefined>(resolve=>{
+       timer=setTimeout(()=>resolve(undefined),3_000);
+     });
+     const session=await Promise.race([sessionPromise,timeout]);
+     if(timer)clearTimeout(timer);
     console.info('[auth] Root-layout session lookup timing.',{
       durationMs:Math.round(performance.now()-startedAt),
       authenticated:Boolean(session?.user?.id),

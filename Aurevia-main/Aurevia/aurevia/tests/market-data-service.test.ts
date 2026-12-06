@@ -110,6 +110,17 @@ describe('market-data service provider boundaries',()=>{
 		await unavailable;
 	});
 
+	it('honors a shorter caller budget for non-execution display valuation',async()=>{
+		vi.useFakeTimers();
+		mocks.getQuote.mockReturnValue(new Promise(()=>{}));
+
+		const pending=getMarketQuoteWithFallback(asset,providers,{maxWaitMs:50});
+		const unavailable=expect(pending).rejects.toBeInstanceOf(MarketDataError);
+		await vi.advanceTimersByTimeAsync(50);
+
+		await unavailable;
+	});
+
 	it('tries a fresh external fallback when the configured provider times out',async()=>{
 		vi.useFakeTimers();
 		mocks.getQuote.mockReturnValue(new Promise(()=>{}));

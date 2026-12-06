@@ -2,6 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react';
 import LivePriceChart from '@/components/LivePriceChart';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 import {useHomeMarketData} from '@/components/HomeMarketData';
 import {useLocale} from '@/lib/i18n-context';
 import {isExternalMarketDataSource,type MarketCandle,type MarketQuote,type TimeframeId} from '@/lib/live-market';
@@ -51,8 +52,9 @@ export default function HomeMarketPreview(){
 			return;
 		}
 		let active=true;
+		const controller=new AbortController();
 		setHistory(null);setHistoryError('');setHistoryLoading(true);
-		void fetch(`/api/live-markets/${encodeURIComponent(currentId)}?timeframe=${timeframe}`,{cache:'no-store'})
+		void fetchWithTimeout(`/api/live-markets/${encodeURIComponent(currentId)}?timeframe=${timeframe}`,{cache:'no-store',signal:controller.signal},8_000)
 			.then(async response=>{
 				const result=await response.json() as {candles?:MarketCandle[];interval?:string;quote?:MarketQuote|null;source?:string;isStale?:boolean;error?:string};
 				if(!response.ok)throw new Error(result.error||'Provider chart history is unavailable.');
@@ -60,9 +62,9 @@ export default function HomeMarketPreview(){
 				if(!Array.isArray(result.candles)||!result.candles.length)throw new Error('No provider candles are available for this range.');
 				if(active)setHistory({symbol:currentId,candles:result.candles,interval:result.interval||'1m',quote:result.quote||null,source:result.source,isStale:result.isStale});
 			})
-			.catch(error=>{if(active)setHistoryError(error instanceof Error?error.message:'Provider chart history is unavailable.')})
+			.catch(error=>{if(active&&!controller.signal.aborted)setHistoryError(error instanceof Error?error.message:'Provider chart history is unavailable.')})
 			.finally(()=>{if(active)setHistoryLoading(false)});
-		return()=>{active=false};
+		return()=>{active=false;controller.abort()};
 	},[currentId,timeframe,historyRetry,marketDataStatus]);
 
 	const currentHistory=history?.symbol===currentId?history:null;

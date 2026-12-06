@@ -11,7 +11,7 @@ const nextConfig={
 	reactStrictMode:true,
 	turbopack:{root:process.cwd()},
 	distDir:process.env.AUREVIA_NEXT_DIST_DIR||'.next',
-	experimental:{agentUpgrade:'security'},
+	experimental:{agentUpgrade:'security',cpus:1},
 	...(remotePatterns.length?{images:{remotePatterns}}:{}),
 	async headers(){
 		return [{

@@ -25,6 +25,7 @@ const activeInvestmentStatuses=[
 	InvestmentStatus.PAUSED,
 	InvestmentStatus.COMPLETED,
 ];
+const dashboardMarketQuoteBudgetMs=2_000;
 
 // Balances come from owned USD ledger accounts; holdings, orders, opportunities, and activity are scoped to the database-confirmed active mode.
 export async function GET(){
@@ -107,7 +108,7 @@ export async function GET(){
 				const asset=getMarketAssetForTradingSymbol(instrument.symbol);
 				if(!asset)return null;
 				try{
-					const quote=await getMarketQuoteWithFallback(asset,marketProviders);
+					const quote=await getMarketQuoteWithFallback(asset,marketProviders,{maxWaitMs:dashboardMarketQuoteBudgetMs});
 					if(!isExternalMarketDataSource(quote.source)||quote.isStale)return null;
 					return {instrumentId,price:new Prisma.Decimal(quote.price)};
 				}catch{return null;}

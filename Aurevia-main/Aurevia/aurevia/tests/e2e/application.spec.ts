@@ -1054,11 +1054,13 @@ test('dashboard loading surface follows the active theme on mobile',async({page}
 		await overviewGate;
 		await route.continue();
 	});
+	await page.route(url=>new URL(url).pathname==='/api/live-markets'&&new URL(url).searchParams.has('symbols'),route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Market data unavailable'})}));
 
 	try{
 		await page.goto('/dashboard');
 		const loadingPage=page.locator('main.user-dashboard-page--loading');
 		await expect(loadingPage).toBeVisible();
+		await expect(page.getByRole('navigation',{name:'Primary account navigation'})).toBeVisible();
 		const colors=await loadingPage.evaluate(element=>{
 			return {
 				background:getComputedStyle(element).backgroundColor,
@@ -1070,6 +1072,8 @@ test('dashboard loading surface follows the active theme on mobile',async({page}
 	}finally{
 		releaseOverview();
 	}
+	await expect(page.getByRole('heading',{name:'My assets'})).toBeVisible();
+	await expect(page.getByRole('navigation',{name:'Primary account navigation'})).toBeVisible();
 });
 
 test('authenticated bottom navigation stays fixed across viewports and More destinations',async({page})=>{

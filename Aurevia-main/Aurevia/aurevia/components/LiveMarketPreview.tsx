@@ -4,6 +4,7 @@ import {useEffect,useState} from 'react';
 import Link from 'next/link';
 import {ArrowUpRight,RefreshCw} from 'lucide-react';
 import type {MarketQuote} from '@/lib/live-market';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 
 type QuoteError={asset:{id:string;name:string;currency:string};error:string};
 type QuoteItem=MarketQuote|QuoteError;
@@ -23,9 +24,10 @@ export default function LiveMarketPreview(){
 
  useEffect(()=>{
   let active=true;
+  const controller=new AbortController();
   async function refresh(){
    try{
-    const response=await fetch(`/api/live-markets?symbols=${symbols.join(',')}`,{cache:'no-store'});
+    const response=await fetchWithTimeout(`/api/live-markets?symbols=${symbols.join(',')}`,{cache:'no-store',signal:controller.signal},6_000);
     const result=await response.json() as QuoteResponse;
     if(!response.ok)throw new Error('Live market quotes are unavailable.');
     if(active){setQuotes(result.quotes);setError('');}
@@ -34,7 +36,7 @@ export default function LiveMarketPreview(){
   }
   void refresh();
   const timer=window.setInterval(()=>void refresh(),30_000);
-  return()=>{active=false;window.clearInterval(timer);};
+  return()=>{active=false;controller.abort();window.clearInterval(timer)};
  },[]);
 
  return <section className="live-market-preview" aria-label="Live market quotes">
@@ -44,6 +46,6 @@ export default function LiveMarketPreview(){
    if(!isQuote(item))return <article className="live-market-preview-row is-unavailable" key={item.asset.id}><div><b>{item.asset.id}</b><span>{item.asset.name}</span></div><strong>Unavailable</strong><small>{item.error}</small></article>;
    return <article className={`live-market-preview-row ${item.isStale?'is-stale':''}`} key={item.asset.id}><div><b>{item.asset.id}</b><span>{item.asset.name}</span></div><strong>{formatPrice(item)}</strong><span className={item.changeKnown===false?'':item.changePercent>=0?'text-profit':'text-loss'}>{item.changeKnown===false?'—':`${item.changePercent>=0?'+':''}${item.changePercent.toFixed(2)}%`}</span><small>{item.isStale?`Stale · last quote ${new Date(item.updatedAt).toLocaleTimeString()}`:`Updated ${new Date(item.updatedAt).toLocaleTimeString()}`}</small></article>;
   })}</div>}
-    <footer><span>Prices are informational</span><button type="button" className="text-link" onClick={()=>{setLoading(true);setError('');void fetch(`/api/live-markets?symbols=${symbols.join(',')}`,{cache:'no-store'}).then(async response=>{const result=await response.json() as QuoteResponse;if(!response.ok)throw new Error('Market prices are unavailable.');setQuotes(result.quotes);}).catch(exception=>setError(exception instanceof Error?exception.message:'Market prices are unavailable.')).finally(()=>setLoading(false));}}><RefreshCw size={13}/> Refresh</button></footer>
+    <footer><span>Prices are informational</span><button type="button" className="text-link" onClick={()=>{setLoading(true);setError('');void fetchWithTimeout(`/api/live-markets?symbols=${symbols.join(',')}`,{cache:'no-store'},6_000).then(async response=>{const result=await response.json() as QuoteResponse;if(!response.ok)throw new Error('Market prices are unavailable.');setQuotes(result.quotes);}).catch(exception=>setError(exception instanceof Error?exception.message:'Market prices are unavailable.')).finally(()=>setLoading(false));}}><RefreshCw size={13}/> Refresh</button></footer>
  </section>;
 }

@@ -3,6 +3,7 @@
 import {useEffect,useState} from 'react';
 import {Activity,RefreshCw} from 'lucide-react';
 import LivePriceChart from '@/components/LivePriceChart';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 import {isExternalMarketDataSource,type MarketCandle,type MarketQuote,type TimeframeId} from '@/lib/live-market';
 
 type MarketHistory={quote:MarketQuote|null;candles:MarketCandle[];timeframe:TimeframeId;interval?:string;source:string;isStale?:boolean};
@@ -18,22 +19,29 @@ export default function InvestmentMarketBoard({symbol}:{symbol:string|null}){
 	useEffect(()=>{
 		if(!symbol){setHistory(null);setError('');return}
 		let active=true;
+		let inFlight=false;
+		const controller=new AbortController();
 		const refresh=async()=>{
+			if(inFlight||document.visibilityState==='hidden')return;
+			inFlight=true;
 			setLoading(true);
 			try{
-				const response=await fetch(`/api/live-markets/${encodeURIComponent(symbol)}?timeframe=${timeframe}`,{cache:'no-store'});
+				const response=await fetchWithTimeout(`/api/live-markets/${encodeURIComponent(symbol)}?timeframe=${timeframe}`,{cache:'no-store',signal:controller.signal},8_000);
 				const result=await response.json();
 				if(!response.ok)throw new Error(result.error||'Market context is unavailable.');
 				if(!isExternalMarketDataSource(result.source))throw new Error('External market history is unavailable.');
 				if(active){setHistory(result as MarketHistory);setUpdatedAt(new Date().toISOString());setError('')}
 			}catch(exception){
-				if(active)setError(exception instanceof Error?exception.message:'Market context is unavailable.');
-			}finally{if(active)setLoading(false)}
+				if(active&&!controller.signal.aborted){
+					setError(exception instanceof Error?exception.message:'Market context is unavailable.');
+					setHistory(current=>current?{...current,isStale:true,staleReason:'Refresh failed; showing the previous provider history.'}:null);
+				}
+			}finally{inFlight=false;if(active)setLoading(false)}
 		};
 		setLoading(true);setError('');setHistory(null);
 		void refresh();
-		const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void refresh()},30_000);
-		return()=>{active=false;window.clearInterval(timer)};
+		const timer=window.setInterval(()=>void refresh(),30_000);
+		return()=>{active=false;controller.abort();window.clearInterval(timer)};
 	},[retryCount,symbol,timeframe]);
 
 	if(!symbol)return null;

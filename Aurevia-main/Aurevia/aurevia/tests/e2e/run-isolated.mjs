@@ -120,8 +120,10 @@ try{
 	};
 	isolateExternalProviderEnvironment(environment);
 	Object.assign(environment,{
+		TWELVE_DATA_API_KEY:twelveDataMock?'aurevia-e2e-only-not-a-real-key':'',
 		TWELVE_DATA_BASE_URL:'https://api.twelvedata.com',
-		MARKET_DATA_DISPLAY_LICENSES_CONFIRMED:'false',
+		MARKET_DATA_DISPLAY_LICENSES_CONFIRMED:twelveDataMock?'true':'false',
+		AUREVIA_E2E_DISABLE_EXTERNAL_MARKET_DATA:twelveDataMock?'':'1',
 		AKEDLY_ENABLED:'false',
 	});
 	for(const name of Object.keys(environment))if(/SUPABASE|STORAGE/i.test(name))environment[name]='';

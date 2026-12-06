@@ -16,6 +16,7 @@ import {getServerConfiguration} from '@/lib/config/env';
 import {getWalletBackedPaperInstrumentIds} from '@/lib/paper-ledger-reconciliation';
 
 export const dynamic='force-dynamic';
+const portfolioMarketQuoteBudgetMs=2_000;
 
 const zero=()=>new Prisma.Decimal(0);
 const activeInvestmentStatuses:Set<InvestmentStatus>=new Set([InvestmentStatus.PENDING_APPROVAL,InvestmentStatus.APPROVED,InvestmentStatus.ACTIVE,InvestmentStatus.PAUSED,InvestmentStatus.COMPLETED]);
@@ -61,7 +62,7 @@ export async function GET(){
     // 1) Configured providers (Twelve Data / Finnhub / etc.)
     if(asset){
      try{
-      const quote=await getMarketQuoteWithFallback(asset,marketProviders);
+      const quote=await getMarketQuoteWithFallback(asset,marketProviders,{maxWaitMs:portfolioMarketQuoteBudgetMs});
       if(quote&&isExternalMarketDataSource(quote.source)){
        return {instrumentId:instrument.id,price:new Prisma.Decimal(quote.price),quotedAt:new Date(quote.updatedAt),source:quote.source,isStale:quote.isStale===true};
       }

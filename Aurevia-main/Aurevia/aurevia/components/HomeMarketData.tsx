@@ -3,6 +3,7 @@
 import {createContext,useContext,useEffect,useState,type ReactNode} from 'react';
 import {useSession} from 'next-auth/react';
 import {MARKET_UI_REFRESH_INTERVAL_MS,isExternalMarketDataSource,type MarketQuote} from '@/lib/live-market';
+import {fetchWithTimeout} from '@/lib/client-fetch';
 
 export type HomeMarketItem={id:string;symbol:string;name:string;price:number;change?:number;quote:MarketQuote};
 export type HomeMarketDataStatus='AVAILABLE'|'PARTIAL'|'STALE'|'UNAVAILABLE';
@@ -49,15 +50,16 @@ export function HomeMarketDataProvider({children}:{children:ReactNode}){
 		if(sessionStatus==='loading')return;
 		let active=true;
 		let refreshing=false;
+		const controller=new AbortController();
 		async function refresh(){
 			if(refreshing||document.visibilityState==='hidden')return;
 			refreshing=true;
 			try{
 				try{
-					const response=await fetch(`/api/live-markets?symbols=${encodeURIComponent(marketSymbols)}`,{
+					const response=await fetchWithTimeout(`/api/live-markets?symbols=${encodeURIComponent(marketSymbols)}`,{
 						cache:'no-store',
-						signal:AbortSignal.timeout(liveQuoteTimeoutMs),
-					});
+						signal:controller.signal,
+					},liveQuoteTimeoutMs);
 					const payload=await response.json() as {quotes?:Array<MarketQuote|{asset?:{id?:string};error?:string}>;marketDataStatus?:string};
 					const quoteEntries=payload.quotes??[];
 					const quotes=mapExternalHomeMarketQuotes(payload);
@@ -90,6 +92,7 @@ export function HomeMarketDataProvider({children}:{children:ReactNode}){
 		window.addEventListener('online',onReconnect);
 		return()=>{
 			active=false;
+			controller.abort();
 			window.clearInterval(timer);
 			document.removeEventListener('visibilitychange',onReconnect);
 			window.removeEventListener('online',onReconnect);

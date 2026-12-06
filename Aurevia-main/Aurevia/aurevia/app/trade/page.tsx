@@ -9,6 +9,7 @@ import {marketHistoryCacheKey,readMarketHistoryCache,writeMarketHistoryCache,typ
 import {getOrCreateDeviceId,readWorkspaceState,workspaceStorageKey,writeWorkspaceState} from "@/lib/workspace-persistence";
 import {MINIMUM_ORDER_NOTIONAL_USD} from "@/lib/trade-constants";
 import { useTradingStore } from "@/lib/store";
+import {fetchWithTimeout} from "@/lib/client-fetch";
 import { io, type Socket } from "socket.io-client";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import "./trade-polish.css";
@@ -59,10 +60,10 @@ function formatBookUpdate(value?:string){
 	return Number.isFinite(timestamp)?new Date(timestamp).toLocaleTimeString():null;
 }
 
-async function loadTradingMarkets(initialInstrumentResponse?:Response):Promise<I[]>{
+async function loadTradingMarkets(initialInstrumentResponse?:Response,signal?:AbortSignal):Promise<I[]>{
   const [instrumentResponse,quoteResponse]=await Promise.all([
-    initialInstrumentResponse?Promise.resolve(initialInstrumentResponse):fetch("/api/market",{cache:"no-store"}),
-    fetch(`/api/live-markets?symbols=${MARKET_ASSETS.map(asset=>asset.id).join(",")}`,{cache:"no-store"}).catch(()=>null),
+    initialInstrumentResponse?Promise.resolve(initialInstrumentResponse):fetchWithTimeout("/api/market",{cache:"no-store",signal},8_000),
+    fetchWithTimeout(`/api/live-markets?symbols=${MARKET_ASSETS.map(asset=>asset.id).join(",")}`,{cache:"no-store",signal},6_000).catch(()=>null),
   ]);
   if(!instrumentResponse.ok)throw new Error("Unable to load trading instruments.");
   const instruments=await instrumentResponse.json() as I[];
@@ -153,6 +154,7 @@ export default function Trade() {
   const [demoChartQuote,setDemoChartQuote]=useState<MarketQuote>();
   const [chartLoading,setChartLoading]=useState(false);
   const [chartError,setChartError]=useState("");
+  const [chartRetry,setChartRetry]=useState(0);
   const [chartQuoteOnly,setChartQuoteOnly]=useState(false);
   const [savedChartHistory,setSavedChartHistory]=useState<MarketHistoryResponse|null>(null);
   const [savedHistoryAnalysis,setSavedHistoryAnalysis]=useState<{summary:string;caveat:string;provider:string;model:string}|null>(null);
@@ -199,6 +201,7 @@ export default function Trade() {
   useEffect(() => {
     if(sessionStatus!=='authenticated')return;
     let active = true;
+    const controller=new AbortController();
     let activeMode=session?.user?.accountMode;
     if(activeMode)setAccountMode(activeMode);
     setAvailableBalance(null);
@@ -206,8 +209,8 @@ export default function Trade() {
     setPositions([]);
     setMessage(null);
     let marketRefreshInFlight=true;
-    const marketPromise=fetch("/api/market",{cache:"no-store"})
-      .then(response=>loadTradingMarkets(response))
+    const marketPromise=fetchWithTimeout("/api/market",{cache:"no-store",signal:controller.signal},8_000)
+      .then(response=>loadTradingMarkets(response,controller.signal))
       .then(market=>{
         if(!active)return;
         setItems(market);
@@ -224,10 +227,10 @@ export default function Trade() {
     const load = async () => {
       try {
         const [orderResponse,positionResponse,portfolioResponse,currencyWalletResponse] = await Promise.all([
-          fetch("/api/orders"),
-          fetch("/api/positions"),
-          fetch("/api/portfolio"),
-          fetch("/api/wallet",{cache:"no-store"}),
+          fetchWithTimeout("/api/orders",{signal:controller.signal},10_000),
+          fetchWithTimeout("/api/positions",{signal:controller.signal},10_000),
+          fetchWithTimeout("/api/portfolio",{signal:controller.signal},10_000),
+          fetchWithTimeout("/api/wallet",{cache:"no-store",signal:controller.signal},10_000),
         ]);
         if ([orderResponse,positionResponse,portfolioResponse,currencyWalletResponse].some((response) => !response.ok))
           throw new Error("Unable to load trading data.");
@@ -236,7 +239,7 @@ export default function Trade() {
         activeMode=currencyWalletData.accountMode;
         if(activeMode!==(session?.user?.accountMode)){
           setAccountMode(activeMode);
-          void marketPromise.then(()=>loadTradingMarkets()).then(market=>{
+          void marketPromise.then(()=>loadTradingMarkets(undefined,controller.signal)).then(market=>{
             if(!active)return;
             setItems(market);
             setMarketOwnerUserId(session?.user?.id||'');
@@ -275,9 +278,10 @@ export default function Trade() {
     void load();
     const refreshPrices=async()=>{
       if(!activeMode||marketRefreshInFlight)return;
+      if(document.visibilityState==='hidden')return;
       marketRefreshInFlight=true;
       try{
-        const market=await loadTradingMarkets();
+        const market=await loadTradingMarkets(undefined,controller.signal);
         if(!active)return;
         setItems(market);
         setMarketOwnerUserId(session?.user?.id||'');
@@ -293,9 +297,10 @@ export default function Trade() {
         marketRefreshInFlight=false;
       }
     };
-    const timer=window.setInterval(()=>void refreshPrices(),3_000);
+    const timer=window.setInterval(()=>void refreshPrices(),10_000);
     return () => {
       active = false;
+      controller.abort();
       window.clearInterval(timer);
     };
   }, [chooseMarketForSession,updateStore,sessionStatus,session?.user?.accountMode,session?.user?.id]);
@@ -324,20 +329,24 @@ export default function Trade() {
   useEffect(() => {
     if(!selected||!['DEMO','REAL'].includes(accountMode))return;
     let active=true;
+    let inFlight=false;
+    const controller=new AbortController();
     const load=async()=>{
+      if(inFlight||document.visibilityState==='hidden')return;
+      inFlight=true;
       try{
-        const response=await fetch(`/api/orderbook?instrumentId=${encodeURIComponent(selected)}`,{cache:'no-store'});
+        const response=await fetchWithTimeout(`/api/orderbook?instrumentId=${encodeURIComponent(selected)}`,{cache:'no-store',signal:controller.signal},8_000);
         const result=await response.json() as OrderBook;
         if(!active)return;
         setBook(response.ok?result:{kind:'TOP_OF_BOOK',error:result.error||'Market data is unavailable.'});
       }catch{
-        if(active)setBook({kind:'TOP_OF_BOOK',error:'Market data is temporarily unavailable.'});
-      }
+        if(active&&!controller.signal.aborted)setBook({kind:'TOP_OF_BOOK',error:'Market data is temporarily unavailable.'});
+      }finally{inFlight=false}
     };
     setBook({});
     void load();
-    const t = setInterval(()=>void load(),accountMode==='REAL'?15_000:2500);
-    return () => {active=false;clearInterval(t);};
+    const t = setInterval(()=>{if(document.visibilityState==='visible')void load()},accountMode==='REAL'?15_000:10_000);
+    return () => {active=false;controller.abort();clearInterval(t);};
   }, [selected,accountMode]);
   const cur = items.find((i) => i.id === selected);
   const displayedMarketPrice=accountMode==="REAL"?cur?.liveQuote?.price:cur?.price;
@@ -372,6 +381,7 @@ export default function Trade() {
       return;
     }
     let active=true;
+    const controller=new AbortController();
     setChartQuoteOnly(false);
     setSavedChartHistory(null);
     setSavedHistoryAnalysis(null);
@@ -402,7 +412,7 @@ export default function Trade() {
       setChartError("");
       const interval=TIMEFRAMES.find(item=>item.id===chartTimeframe)?.interval||"1m";
       try{
-        const response=await fetch(`/api/live-markets/${encodeURIComponent(chartAssetId)}?timeframe=${chartTimeframe}`,{cache:"no-store"});
+        const response=await fetchWithTimeout(`/api/live-markets/${encodeURIComponent(chartAssetId)}?timeframe=${chartTimeframe}`,{cache:"no-store",signal:controller.signal},8_000);
         const result=await response.json();
         if(!response.ok)throw new Error(typeof result.error==="string"?result.error:"External chart history is unavailable.");
         const providerHistory=result as {candles:typeof liveCandles;source?:string;exchange?:string|null;isStale?:boolean;staleReason?:string};
@@ -459,15 +469,19 @@ export default function Trade() {
       }
     };
     void loadHistory();
-    const timer=window.setInterval(()=>void loadHistory(),chartTimeframe==="1m"||chartTimeframe==="5m"?15_000:60_000);
-    return()=>{active=false;window.clearInterval(timer);};
-  },[accountMode,chartAssetId,chartExchange,chartTimeframe,selected]);
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void loadHistory()},chartTimeframe==="1m"||chartTimeframe==="5m"?30_000:60_000);
+    return()=>{active=false;controller.abort();window.clearInterval(timer);};
+  },[accountMode,chartAssetId,chartExchange,chartRetry,chartTimeframe,selected]);
   useEffect(()=>{
     if(accountMode!=="DEMO"||!chartAssetId){setDemoChartQuote(undefined);return}
     let active=true;
+    let inFlight=false;
+    const controller=new AbortController();
     const loadQuote=async()=>{
+      if(inFlight||document.visibilityState==='hidden')return;
+      inFlight=true;
       try{
-        const response=await fetch(`/api/live-markets?symbols=${encodeURIComponent(chartAssetId)}`,{cache:"no-store"});
+        const response=await fetchWithTimeout(`/api/live-markets?symbols=${encodeURIComponent(chartAssetId)}`,{cache:"no-store",signal:controller.signal},6_000);
         const result=await response.json() as {quotes?:Array<MarketQuote|{asset:MarketQuote['asset'];error:string}>};
         if(!response.ok)throw new Error("Market quote is unavailable.");
         const quote=result.quotes?.find(item=>"price"in item) as MarketQuote|undefined;
@@ -475,12 +489,12 @@ export default function Trade() {
         if(!quote||!isMarketExecutionQuoteSource(quote.source)||quote.isStale||age>5*60_000||age< -5_000)throw new Error("Market quote is unavailable.");
         if(active)setDemoChartQuote(quote);
       }catch{
-        if(active)setDemoChartQuote(undefined);
-      }
+        if(active&&!controller.signal.aborted)setDemoChartQuote(undefined);
+      }finally{inFlight=false}
     };
     void loadQuote();
-    const timer=window.setInterval(()=>void loadQuote(),3_000);
-    return()=>{active=false;window.clearInterval(timer);};
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')void loadQuote()},15_000);
+    return()=>{active=false;controller.abort();window.clearInterval(timer)};
   },[accountMode,chartAssetId]);
   const executionQuote=accountMode==="REAL"?cur?.liveQuote:cur?.liveQuote||cur?.demoQuote;
   const expectedExecutionPrice=side==="BUY"?executionQuote?.ask:executionQuote?.bid;
@@ -527,7 +541,7 @@ export default function Trade() {
     setSavedHistoryAnalysisLoading(true);
     setSavedHistoryAnalysisError("");
     try{
-      const response=await fetch("/api/market/history-analysis",{
+      const response = await fetchWithTimeout("/api/market/history-analysis",{
         method:"POST",
         headers:{"content-type":"application/json"},
         body:JSON.stringify({
@@ -537,7 +551,7 @@ export default function Trade() {
           cachedAt:savedChartHistory.cachedAt,
           candles:savedChartHistory.candles.slice(-80),
         }),
-      });
+      },15_000);
       const result=await response.json() as {analysis?:{summary:string;caveat:string};provider?:string;model?:string;error?:string};
       if(!response.ok||!result.analysis)throw new Error(result.error||"Saved history analysis is unavailable.");
       setSavedHistoryAnalysis({...result.analysis,provider:result.provider||"AI provider",model:result.model||"configured model"});
@@ -584,11 +598,11 @@ export default function Trade() {
     };
     let response:Response;
     try{
-      response=await fetch("/api/orders",{
+      response=await fetchWithTimeout("/api/orders",{
         method:"POST",
         headers:{"content-type":"application/json","Idempotency-Key":crypto.randomUUID()},
         body:JSON.stringify(body),
-      });
+      },15_000);
     }catch{
       setOrderOutcomeUnknown(true);
       setMessage({text:"The order result could not be confirmed. Reload the page to check order history before trying again.",kind:'error'});
@@ -616,9 +630,9 @@ export default function Trade() {
     setOrders(current=>[result,...current]);
     try{
       const [positionResponse,portfolioResponse,currencyWalletResponse]=await Promise.all([
-        fetch("/api/positions"),
-        fetch("/api/portfolio"),
-        fetch("/api/wallet",{cache:"no-store"}),
+        fetchWithTimeout("/api/positions",{},10_000),
+        fetchWithTimeout("/api/portfolio",{},10_000),
+        fetchWithTimeout("/api/wallet",{cache:"no-store"},10_000),
       ]);
       if(!positionResponse.ok||!portfolioResponse.ok||!currencyWalletResponse.ok)throw new Error("Unable to refresh trading balances.");
       const [positionData,portfolioData,currencyWalletData]=await Promise.all([
@@ -636,11 +650,11 @@ export default function Trade() {
     setPlacing(false);
   }
   async function cancel(id: string) {
-    const r = await fetch("/api/orders", {
+    const r = await fetchWithTimeout("/api/orders", {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ orderId: id }),
-    });
+    },10_000);
     if (r.ok) {
       const updated=await r.json();
       setOrders((current)=>current.map((order)=>order.id===id?{...order,...(updated.id?updated:{status:"CANCELLED"})}:order));
@@ -657,11 +671,11 @@ export default function Trade() {
       setMessage({text:"This is a retained legacy provider-linked position and is not backed by a matching Aurevia Wallet asset. It cannot be closed as an internal simulated wallet order.",kind:'error'});
       return;
     }
-    const r = await fetch("/api/positions", {
+    const r = await fetchWithTimeout("/api/positions", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ positionId: id }),
-    });
+    },10_000);
     const j = await r.json();
     setMessage({text:r.ok?"Position closed":j.error||"Close failed",kind:r.ok?'success':'error'});
     if (r.ok) setPositions((p) => p.filter((x) => x.id !== id));
@@ -713,7 +727,7 @@ export default function Trade() {
                 </div>
                 <div className="trade-live-chart">
                   {chartAssetId?
-                    <LivePriceChart assetId={chartAssetId} candles={liveCandles} quote={chartQuote||undefined} timeframe={chartTimeframe} onTimeframeChange={setChartTimeframe} onBuy={()=>{setSide('BUY');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onSell={()=>{setSide('SELL');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} source={chartSource||chartQuote?.source} historyStale={chartHistoryStale} loading={chartLoading} error={dismissedChartError?'':chartError} quoteOnly={chartQuoteOnly}/>
+                    <LivePriceChart assetId={chartAssetId} candles={liveCandles} quote={chartQuote||undefined} timeframe={chartTimeframe} onTimeframeChange={setChartTimeframe} onBuy={()=>{setSide('BUY');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onSell={()=>{setSide('SELL');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onRetry={()=>setChartRetry(value=>value+1)} source={chartSource||chartQuote?.source} historyStale={chartHistoryStale} loading={chartLoading} error={dismissedChartError?'':chartError} quoteOnly={chartQuoteOnly}/>
                     :<div className="trade-chart-unavailable" role="status"><span>{chartError||"Provider market data is unavailable for this instrument."}</span></div>}
                   {savedChartHistory?.cachedAt&&<section className="account-callout mt-3" aria-label="Saved market history">
                     <div className="min-w-0 flex-1">

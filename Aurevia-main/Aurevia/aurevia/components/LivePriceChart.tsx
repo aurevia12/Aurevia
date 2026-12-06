@@ -16,7 +16,7 @@ type CandleSeries=ISeriesApi<'Candlestick'>;
 type LineSeriesApi=ISeriesApi<'Line'>;
 type IndicatorValue={time:number;value:number};
 
-export default function LivePriceChart({candles,quote,timeframe,interval,loading,error,source,historyStale=false,assetId,quoteOnly=false,restoreSavedTimeframe=false,onTimeframeChange,onBuy,onSell}:{candles:MarketCandle[];quote?:MarketQuote;timeframe:TimeframeId;interval?:string;loading:boolean;error:string;source?:string;historyStale?:boolean;assetId?:string;quoteOnly?:boolean;restoreSavedTimeframe?:boolean;onTimeframeChange:(timeframe:TimeframeId)=>void;onBuy?:()=>void;onSell?:()=>void}){
+export default function LivePriceChart({candles,quote,timeframe,interval,loading,error,source,historyStale=false,assetId,quoteOnly=false,restoreSavedTimeframe=false,onTimeframeChange,onBuy,onSell,onRetry}:{candles:MarketCandle[];quote?:MarketQuote;timeframe:TimeframeId;interval?:string;loading:boolean;error:string;source?:string;historyStale?:boolean;assetId?:string;quoteOnly?:boolean;restoreSavedTimeframe?:boolean;onTimeframeChange:(timeframe:TimeframeId)=>void;onBuy?:()=>void;onSell?:()=>void;onRetry?:()=>void}){
 	const {data:session}=useSession();
 	const userId=session?.user?.id;
 	const wrap=useRef<HTMLDivElement>(null);
@@ -264,8 +264,9 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 		window.addEventListener('aurevia-theme-change',updateTheme);
 		const observer=new ResizeObserver(entries=>{
 			const width=entries[0]?.contentRect.width;
-			if(width){
-				chart.applyOptions({width,layout:{fontSize:width<420?10:12},rightPriceScale:{minimumWidth:width<420?70:76}});
+			const height=entries[0]?.contentRect.height;
+			if(width&&height){
+				chart.applyOptions({width,height,layout:{fontSize:width<420?10:12},rightPriceScale:{minimumWidth:width<420?70:76}});
 				if(!hasFit.current&&candlesRef.current.length){
 					const range=initialChartLogicalRange(candlesRef.current.length,width);
 					if(range){
@@ -574,17 +575,22 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 					?<div className="live-chart-readout-values"><span className="live-chart-quote-mark">Latest quote is shown above. OHLC history is unavailable.</span></div>
 				:<div className="live-chart-readout-values"><span>{loading?'Loading chart…':unavailableMessage||'OHLC values unavailable'}</span></div>}
 		</div>
-		<div className={`live-chart-canvas ${drawingEnabled?'is-drawing':''}`} style={isFullscreen?{minHeight:0,flex:1}:undefined} ref={host} aria-hidden={!chartHistoryAvailable}/>
+		<div className="live-chart-plot">
+			<div className={`live-chart-canvas ${drawingEnabled?'is-drawing':''}`} style={isFullscreen?{minHeight:0,flex:1}:undefined} ref={host} aria-hidden={!chartHistoryAvailable||!displayCandles.length}/>
+			{!displayCandles.length&&<div className="live-chart-empty-state" role={error?'alert':'status'}>
+				<span>{loading?'Loading provider chart history…':quoteOnly&&quoteIsUsable?'OHLC history is unavailable; showing the latest verified quote only.':error||unavailableMessage||'No historical candles are available for this instrument and timeframe.'}</span>
+				{!loading&&onRetry&&<button type="button" onClick={onRetry}>Retry chart data</button>}
+			</div>}
+		</div>
 		{(showRsi||showMacd)&&<div className="live-chart-indicators">
 			{showRsi&&<IndicatorPanel title="RSI 14" values={rsiValues} fixedRange={[0,100]} lastValue={rsiValues.at(-1)?.value}/>}
 			{showMacd&&<IndicatorPanel title="MACD 12 · 26 · 9" values={macdValues} lastValue={macdValues.at(-1)?.value}/>}
 		</div>}
 		{priceAlert!==null&&<p className="live-chart-message" role="status">Price alert active at {formatChartPrice(priceAlert,pricePrecision)} while this chart is open.</p>}
 		{alertMessage&&<p className="live-chart-message" role="status">{alertMessage}</p>}
-		{unavailableMessage&&<div className="live-chart-message" role="status">{unavailableMessage}</div>}
-		{quoteOnly&&<div className="live-chart-message" role="status">Historical candles unavailable. Showing the latest verified provider quote only.</div>}
-		{error&&<div className="live-chart-message" role="status">{error}</div>}
-		{loading&&!displayCandles.length&&<div className="live-chart-message" role="status">Fetching historical candles…</div>}
+		{unavailableMessage&&displayCandles.length>0&&<div className="live-chart-message" role="status">{unavailableMessage}</div>}
+		{quoteOnly&&displayCandles.length>0&&<div className="live-chart-message" role="status">Historical candles unavailable. Showing the latest verified provider quote only.</div>}
+		{error&&displayCandles.length>0&&<div className="live-chart-message" role="alert">{error}</div>}
 		{fullscreenError&&<div className="live-chart-message" role="alert">{fullscreenError}</div>}
 	</div>;
 }
