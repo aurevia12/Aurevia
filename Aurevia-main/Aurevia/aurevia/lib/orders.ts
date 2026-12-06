@@ -384,7 +384,7 @@ export async function closeSimulatedPositionTx(tx:Prisma.TransactionClient,userI
    if(previousRealClose.userId!==userId||previousRealClose.accountMode!==AccountMode.REAL||previousRealClose.providerName)throw new Error('IDEMPOTENCY_KEY_REUSED');
    return tx.position.findUniqueOrThrow({where:{id:positionId}});
   }
-  const quote=validatedQuote??await resolveExecutionQuote(position.instrument.symbol,OrderSide.SELL);
+  const quote=validatedQuote??await resolveExecutionQuote(position.instrument.symbol,OrderSide.SELL,Number(position.instrument.price));
   assertExternalExecutionQuote(quote);
   const settlementCurrency=(position.settlementCurrency||position.instrument.quoteAsset).trim().toUpperCase();
   const closingOrder=await tx.order.create({data:{
@@ -402,6 +402,7 @@ export async function closeSimulatedPositionTx(tx:Prisma.TransactionClient,userI
  const quote=validatedQuote??await resolveDemoExecutionQuote(
   position.instrument.symbol,
   position.side===OrderSide.BUY?OrderSide.SELL:OrderSide.BUY,
+  Number(position.instrument.price),
  );
  assertExecutionQuote(quote);
  const price=new Prisma.Decimal(quote.price);
