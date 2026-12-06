@@ -91,6 +91,10 @@ const isolatedTwelveDataMock=(()=>{
 			&&process.env.TWELVE_DATA_API_KEY==='aurevia-e2e-only-not-a-real-key';
 	}catch{return false}
 })();
+
+export function isIsolatedTwelveDataMockEnvironment(){
+	return isolatedTwelveDataMock;
+}
 const limiters={
 	twelveData:new Bottleneck({
 		maxConcurrent:isolatedTwelveDataMock?20:1,
