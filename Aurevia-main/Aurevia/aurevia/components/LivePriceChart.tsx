@@ -131,6 +131,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 	},[autoFollow,showAverages,showMacd,showRsi,showVolume,workspaceKey,workspaceReady]);
 
 	const providerHistory=!!source&&isExternalMarketDataSource(source);
+	const internalDemoQuote=source==='Aurevia Internal'&&quote?.source===source;
 	const chartHistoryAvailable=providerHistory;
 	const displayCandles=useMemo(()=>chartHistoryAvailable?normalizeChartCandles(candles):[],[candles,chartHistoryAvailable]);
 	const pricePrecision=useMemo(()=>chartPricePrecision(displayCandles,quote?.asset.type,quote?.price),[displayCandles,quote?.asset.type,quote?.price]);
@@ -138,10 +139,10 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 	const candleIntervalSeconds=chartIntervalSeconds(activeInterval);
 	const quoteTimestamp=quote?Date.parse(quote.updatedAt):NaN;
 	const quoteAge=now===null?Infinity:now-quoteTimestamp;
-	const quoteIsUsable=!!quote&&providerHistory&&quote.source===source&&(!assetId||quote.asset.id===assetId)&&
+	const quoteIsUsable=!!quote&&(providerHistory||internalDemoQuote)&&quote.source===source&&(!assetId||quote.asset.id===assetId)&&
 		Number.isFinite(quoteTimestamp)&&Number.isFinite(quote.price)&&quote.price>0&&quoteAge<=24*60*60_000&&quoteAge>=-5_000;
-	const quoteIsCurrent=quoteIsUsable&&!quote?.isStale&&quoteAge<=60_000;
-	const quotePrice=chartHistoryAvailable&&quoteIsUsable?quote?.price:undefined;
+	const quoteIsCurrent=quoteIsUsable&&!quote?.isStale&&quoteAge<=(internalDemoQuote?30_000:60_000);
+	const quotePrice=(chartHistoryAvailable||internalDemoQuote)&&quoteIsUsable?quote?.price:undefined;
 	const rsiValues=useMemo(()=>calculateRsi(displayCandles),[displayCandles]);
 	const macdValues=useMemo(()=>calculateMacd(displayCandles),[displayCandles]);
 
@@ -487,7 +488,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 	}
 
 	const shown=hovered||currentCandle||displayCandles[displayCandles.length-1];
-	const marketStatus=historyStale?'STALE':quoteOnly?'QUOTE ONLY':quoteIsCurrent?'CURRENT':quotePrice!==undefined?'DELAYED':providerHistory?'HISTORY':'UNAVAILABLE';
+	const marketStatus=historyStale?'STALE':quoteOnly?(internalDemoQuote?'SIMULATED':'QUOTE ONLY'):quoteIsCurrent?(internalDemoQuote?'SIMULATED':'CURRENT'):quotePrice!==undefined?'DELAYED':providerHistory?'HISTORY':'UNAVAILABLE';
 	const unavailableMessage=!chartHistoryAvailable&&source
 		?`Provider-backed candles are unavailable (${source} is indicative, not live market history).`
 		:!source?'Market data source is unavailable.':undefined;
@@ -525,7 +526,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 				{onBuy&&<button type="button" className="live-chart-buy" onClick={onBuy}>Buy</button>}
 				{onSell&&<button type="button" className="live-chart-sell" onClick={onSell}>Sell</button>}
 			</div>
-			<span className={`live-chart-data-status is-${quoteOnly?'quote-only':marketStatus.toLowerCase()}`}>{marketStatus}{quote&&quoteIsCurrent?` · ${quote.source}`:source?` · ${source}`:''}</span>
+			<span className={`live-chart-data-status is-${quoteOnly?'quote-only':marketStatus.toLowerCase()}`}>{marketStatus}{quote&&quoteIsCurrent?` · ${internalDemoQuote?'Aurevia DEMO':quote.source}`:source?` · ${internalDemoQuote?'Aurevia DEMO':source}`:''}</span>
 		</div>
 		{alertOpen&&<form className="live-chart-control-panel" onSubmit={submitPriceAlert}>
 			<label htmlFor="live-chart-alert-price">Alert when price crosses</label>

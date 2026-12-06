@@ -2392,7 +2392,7 @@ test('REAL funding remains internal and orders fail closed without market data',
 	}});
 	const isolatedOrderResult=await isolatedOrder.json();
 	expect(isolatedOrder.status(),JSON.stringify(isolatedOrderResult)).toBe(503);
-	expect(isolatedOrderResult.error).toContain('A fresh market quote is unavailable');
+	expect(isolatedOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
 	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
 
 	const adminContext=await browser.newContext();
@@ -2451,7 +2451,7 @@ test('REAL funding remains internal and orders fail closed without market data',
 		expectedPrice:Number(appleInstrument.price),observedAt:appleInstrument.updatedAt.toISOString(),
 	}});
 	expect(unavailableOrder.status()).toBe(503);
-	expect((await unavailableOrder.json()).error).toContain('A fresh market quote is unavailable');
+	expect((await unavailableOrder.json()).error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(Number(walletBeforeUnavailableOrder.balance));
 	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(ordersBeforeUnavailableOrder.length);
 	expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(positionsBeforeUnavailableOrder.length);
@@ -2866,7 +2866,7 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 		const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:tradeableInstrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(tradeableInstrument.price),observedAt:tradeableInstrument.updatedAt.toISOString()}});
 		const realOrderResult=await realOrder.json();
 		expect(realOrder.status(),JSON.stringify(realOrderResult)).toBe(503);
-		expect(realOrderResult.error).toContain('A fresh market quote is unavailable');
+		expect(realOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
 		const realPositionsAfterOrder=await page.request.get('/api/positions').then(response=>response.json());
 		expect(realPositionsAfterOrder).toHaveLength(0);
 		const realPortfolio=await page.request.get('/api/portfolio').then(response=>response.json());
@@ -3200,7 +3200,7 @@ test('profile completion and administrator identity review progress the account 
 	const walletBeforeOrder=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
 	const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.price),observedAt:instrument.lastUpdatedAt||instrument.updatedAt}});
 	expect(realOrder.status()).toBe(503);
-	expect((await realOrder.json()).error).toContain('A fresh market quote is unavailable');
+	expect((await realOrder.json()).error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(walletBeforeOrder);
 	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
 });

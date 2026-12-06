@@ -15,7 +15,7 @@ import "./trade-polish.css";
 const LivePriceChart=dynamic(()=>import("@/components/LivePriceChart"),{
   loading:()=><div className="trade-chart-loading" role="status">Preparing market chart…</div>,
 });
-type I = { id: string; symbol: string; price: number; internalPrice?:number; internalUpdatedAt?:string; baseAsset?:string; quoteAsset?:string; change?: number; takerFee?: number; leverage?: number; updatedAt?:string; lastUpdatedAt?:string; assetId?:string; assetType?:string; source?:string; bid?:number|null; ask?:number|null; liveQuote?:MarketQuote };
+type I = { id: string; symbol: string; price: number; internalPrice?:number; internalUpdatedAt?:string; baseAsset?:string; quoteAsset?:string; change?: number; takerFee?: number; leverage?: number; updatedAt?:string; lastUpdatedAt?:string; assetId?:string; assetType?:string; source?:string; bid?:number|null; ask?:number|null; liveQuote?:MarketQuote;demoQuote?:MarketQuote };
 type NumericValue=number|string;
 type Order = {
   id: string;
@@ -86,19 +86,26 @@ async function loadTradingMarkets(initialInstrumentResponse?:Response):Promise<I
       symbol===normalizedSymbol(item.asset.ticker)||
       item.asset.id==="BTC"&&symbol==="BTCUSD",
     );
-    if(!quote)return [];
+    const internalQuote=instrument.demoQuote;
+    const internalQuoteAge=internalQuote?Date.now()-Date.parse(internalQuote.updatedAt):Infinity;
+    const usableInternalQuote=internalQuote?.source==='Aurevia Internal'&&!internalQuote.isStale&&
+      Number.isFinite(internalQuote.price)&&internalQuote.price>0&&Number.isFinite(internalQuoteAge)&&
+      internalQuoteAge>=-5_000&&internalQuoteAge<=30_000?internalQuote:undefined;
+    if(!quote&&!usableInternalQuote)return [];
+    const selectedQuote=quote||usableInternalQuote!;
     return [{
       ...instrument,
-      price:quote.price,
-      change:quote.changePercent,
-      updatedAt:quote.updatedAt,
-      lastUpdatedAt:quote.updatedAt,
-      assetId:quote.asset.id,
-      assetType:quote.asset.type,
-      source:quote.source,
-      bid:quote.bid,
-      ask:quote.ask,
+      price:selectedQuote.price,
+      change:selectedQuote.changePercent,
+      updatedAt:selectedQuote.updatedAt,
+      lastUpdatedAt:selectedQuote.updatedAt,
+      assetId:selectedQuote.asset.id,
+      assetType:selectedQuote.asset.type,
+      source:selectedQuote.source,
+      bid:quote?.bid,
+      ask:quote?.ask,
       liveQuote:quote,
+      demoQuote:usableInternalQuote,
     }];
   });
 }
@@ -333,9 +340,10 @@ export default function Trade() {
     return () => {active=false;clearInterval(t);};
   }, [selected,accountMode]);
   const cur = items.find((i) => i.id === selected);
+  const displayedMarketPrice=accountMode==="REAL"?cur?.liveQuote?.price:cur?.price;
   const chartAssetId=cur?.assetId||getMarketAssetForTradingSymbol(cur?.symbol||'')?.id;
   const chartExchange=getMarketAssetForTradingSymbol(cur?.symbol||'')?.exchange;
-  const demoProviderQuote=demoChartQuote?.asset.id===chartAssetId?demoChartQuote:undefined;
+  const chartQuote=accountMode==="REAL"?cur?.liveQuote:demoChartQuote||cur?.liveQuote||cur?.demoQuote;
   function selectInstrument(instrument:I){
     setSelected(instrument.id);
     if(accountMode==="REAL"&&instrument.assetType==="CRYPTO"&&type==="STOP"){
@@ -351,9 +359,9 @@ export default function Trade() {
     return p.side==="BUY"?(price-p.entryPrice)*p.quantity:(p.entryPrice-price)*p.quantity;
   };
   useEffect(()=>{
-    currentLiveQuote.current=cur?.liveQuote;
+    currentLiveQuote.current=accountMode==='DEMO'?(cur?.liveQuote||cur?.demoQuote):cur?.liveQuote;
     currentChartPrice.current=cur?.price;
-  },[cur?.liveQuote,cur?.price]);
+  },[accountMode,cur?.demoQuote,cur?.liveQuote,cur?.price]);
   useEffect(()=>{
     if(!chartAssetId||!selected){
       setLiveCandles([]);
@@ -434,7 +442,8 @@ export default function Trade() {
           }
           const quote=currentLiveQuote.current;
           const quoteAge=quote?Date.now()-Date.parse(quote.updatedAt):Infinity;
-          const quoteIsFresh=!!quote&&isExternalMarketDataSource(quote.source)&&isMarketExecutionQuoteSource(quote.source)&&
+          const quoteIsFresh=!!quote&&(isExternalMarketDataSource(quote.source)&&isMarketExecutionQuoteSource(quote.source)||
+            accountMode==='DEMO'&&quote.source==='Aurevia Internal')&&
             !quote.isStale&&Number.isFinite(quote.price)&&quote.price>0&&quoteAge>=-5_000&&quoteAge<=30_000;
           if(!providerHistoryLoaded.current&&quoteIsFresh&&quote){
             setLiveCandles([]);
@@ -452,7 +461,7 @@ export default function Trade() {
     void loadHistory();
     const timer=window.setInterval(()=>void loadHistory(),chartTimeframe==="1m"||chartTimeframe==="5m"?15_000:60_000);
     return()=>{active=false;window.clearInterval(timer);};
-  },[chartAssetId,chartExchange,chartTimeframe,selected]);
+  },[accountMode,chartAssetId,chartExchange,chartTimeframe,selected]);
   useEffect(()=>{
     if(accountMode!=="DEMO"||!chartAssetId){setDemoChartQuote(undefined);return}
     let active=true;
@@ -473,8 +482,9 @@ export default function Trade() {
     const timer=window.setInterval(()=>void loadQuote(),3_000);
     return()=>{active=false;window.clearInterval(timer);};
   },[accountMode,chartAssetId]);
-  const expectedExecutionPrice=side==="BUY"?cur?.liveQuote?.ask:cur?.liveQuote?.bid;
-  const estimatedPrice=expectedExecutionPrice??cur?.liveQuote?.price;
+  const executionQuote=accountMode==="REAL"?cur?.liveQuote:cur?.liveQuote||cur?.demoQuote;
+  const expectedExecutionPrice=side==="BUY"?executionQuote?.ask:executionQuote?.bid;
+  const estimatedPrice=expectedExecutionPrice??executionQuote?.price;
   const selectedBaseCurrency=(cur?.baseAsset||cur?.symbol.split('/')[0]||'').toUpperCase();
   const selectedQuoteCurrency=(cur?.quoteAsset||cur?.symbol.split('/')[1]||'USD').toUpperCase();
   const tradeWalletCurrency=side==="BUY"?selectedQuoteCurrency:selectedBaseCurrency;
@@ -493,8 +503,12 @@ export default function Trade() {
   const estimatedTradeValue=side==="BUY"?estimatedNotional+estimatedFee:Math.max(0,estimatedNotional-estimatedFee);
   const availableTradeBalance=accountMode==="REAL"?Number(tradeWalletBalance?.availableBalance??0):availableBalance;
   const reservedTradeBalance=Number(tradeWalletBalance?.reservedBalance??0);
-  const executionQuoteAge=cur?.liveQuote?.updatedAt?clock-Date.parse(cur.liveQuote.updatedAt):Infinity;
-  const executionQuoteFresh=!!cur?.liveQuote&&isExternalMarketDataSource(cur.liveQuote.source)&&!cur.liveQuote.isStale&&
+  const executionQuoteAge=executionQuote?.updatedAt?clock-Date.parse(executionQuote.updatedAt):Infinity;
+  const executionQuoteSourceAllowed=!!executionQuote&&(
+    isExternalMarketDataSource(executionQuote.source)||
+    accountMode==="DEMO"&&executionQuote.source==="Aurevia Internal"
+  );
+  const executionQuoteFresh=!!executionQuote&&executionQuoteSourceAllowed&&!executionQuote.isStale&&
     Number.isFinite(estimatedPrice)&&Number(estimatedPrice)>0&&Number.isFinite(executionQuoteAge)&&executionQuoteAge>=-5_000&&executionQuoteAge<=30_000;
   const formatWalletAmount=(value:number|null|undefined,currency:string)=>{
     if(value===null||value===undefined||!Number.isFinite(value))return "—";
@@ -552,8 +566,8 @@ export default function Trade() {
   async function place(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (placing||orderOutcomeUnknown) return;
-    if(!cur||!cur.liveQuote||!executionQuoteFresh){
-      setMessage({text:"A fresh external market quote is required before submitting this internal simulated order.",kind:'error'});
+    if(!cur||!executionQuote||!executionQuoteFresh){
+      setMessage({text:accountMode==="REAL"?"A fresh provider market quote is required before submitting this order.":"A fresh simulated market quote is required before submitting this order.",kind:'error'});
       return;
     }
     setPlacing(true);
@@ -566,7 +580,7 @@ export default function Trade() {
       price: type === "LIMIT" && price ? Number(price) : undefined,
       stopPrice: type === "STOP" && price ? Number(price) : undefined,
       expectedPrice:Number(estimatedPrice),
-      observedAt:cur.liveQuote.updatedAt,
+      observedAt:executionQuote.updatedAt,
     };
     let response:Response;
     try{
@@ -662,6 +676,7 @@ export default function Trade() {
           <section className="trade-market-card card min-h-[650px] p-5">
             <div className="trade-market-select" role="group" aria-label={translate('selectAnInstrument')}>
               {items.map((i) => (
+                accountMode==="REAL"&&!i.liveQuote?null:
                 <button
                   type="button"
                   key={i.id}
@@ -671,34 +686,34 @@ export default function Trade() {
                   data-asset-type={i.assetType}
                 >
                   {i.symbol}{" "}
-                  {i.price.toLocaleString(undefined, {
+                  {(accountMode==="REAL"?i.liveQuote?.price:i.price)?.toLocaleString(undefined, {
                     maximumFractionDigits: 6,
-                  })}
+                  })??"—"}
                 </button>
               ))}
-              {!items.length&&<p className="muted text-sm">{accountMode==="REAL"?"No instruments currently have a valid market quote. Refresh to check again.":"No trading instruments are available."}</p>}
+              {!(accountMode==="REAL"?items.some(item=>!!item.liveQuote):items.length>0)&&<p className="muted text-sm">{accountMode==="REAL"?"No instruments currently have a valid market quote. Refresh to check again.":"No trading instruments are available."}</p>}
             </div>
             <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_220px]">
               <div className="trade-chart-panel">
                 <div className="trade-chart-header">
                   <div>
                     <span className="account-kicker">{cur?.symbol||translate('selectAnInstrument')}</span>
-                    <p className="trade-last-price">{cur?.price.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:cur.price<10?4:2})||"—"}</p>
+                    <p className="trade-last-price">{displayedMarketPrice?.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:displayedMarketPrice<10?4:2})||"—"}</p>
                     {accountMode==="REAL"&&cur?.liveQuote&&<span className="muted text-xs">Bid {cur.bid?.toLocaleString(undefined,{maximumFractionDigits:6})??"—"} · Ask {cur.ask?.toLocaleString(undefined,{maximumFractionDigits:6})??"—"}</span>}
-                    {accountMode==="DEMO"&&chartAssetId&&<span className="muted text-xs" aria-live="polite">{demoProviderQuote?`External market reference · ${demoProviderQuote.source}: ${demoProviderQuote.price.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:demoProviderQuote.price<10?4:2})}`:"External market reference unavailable"} · not used for DEMO orders</span>}
+                    {accountMode==="DEMO"&&<span className="muted text-xs" aria-live="polite"><span>Demo price</span>{executionQuote?` · ${executionQuote.source}: ${executionQuote.price.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:executionQuote.price<10?4:2})}`:" unavailable"}</span>}
                   </div>
                   <span className="status-pill">{accountMode==="REAL"?(cur?.liveQuote?"Market quote":"Quote unavailable"):translate('simulatedPrice')}</span>
                 </div>
                 <div className="hidden">
                   <div className="mb-2 text-4xl font-black">
-                  {cur?.price.toLocaleString(undefined, {
+                  {(accountMode==="REAL"?cur?.liveQuote?.price:cur?.price)?.toLocaleString(undefined, {
                     maximumFractionDigits: 6,
                   })}
                   </div>
                 </div>
                 <div className="trade-live-chart">
                   {chartAssetId?
-                    <LivePriceChart assetId={chartAssetId} candles={liveCandles} quote={(accountMode==="REAL"?cur?.liveQuote:demoChartQuote)||undefined} timeframe={chartTimeframe} onTimeframeChange={setChartTimeframe} onBuy={()=>{setSide('BUY');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onSell={()=>{setSide('SELL');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} source={chartSource} historyStale={chartHistoryStale} loading={chartLoading} error={dismissedChartError?'':chartError} quoteOnly={chartQuoteOnly}/>
+                    <LivePriceChart assetId={chartAssetId} candles={liveCandles} quote={chartQuote||undefined} timeframe={chartTimeframe} onTimeframeChange={setChartTimeframe} onBuy={()=>{setSide('BUY');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} onSell={()=>{setSide('SELL');orderTicketRef.current?.scrollIntoView({behavior:'smooth',block:'start'})}} source={chartSource||chartQuote?.source} historyStale={chartHistoryStale} loading={chartLoading} error={dismissedChartError?'':chartError} quoteOnly={chartQuoteOnly}/>
                     :<div className="trade-chart-unavailable" role="status"><span>{chartError||"Provider market data is unavailable for this instrument."}</span></div>}
                   {savedChartHistory?.cachedAt&&<section className="account-callout mt-3" aria-label="Saved market history">
                     <div className="min-w-0 flex-1">

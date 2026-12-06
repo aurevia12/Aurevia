@@ -14,12 +14,13 @@ const mocks=vi.hoisted(()=>({
 	reservations:vi.fn(),
 	notification:vi.fn(),
 	marketQuote:vi.fn(),
+	internalInstrument:vi.fn(),
 }));
 
 vi.mock('@/lib/db',()=>({db:{
 	$transaction:mocks.transaction,
 	order:{findUnique:mocks.priorOrder},
-	instrument:{findUnique:mocks.instrument},
+	instrument:{findUnique:mocks.instrument,findFirst:mocks.internalInstrument},
 }}));
 vi.mock('@/lib/ledger',()=>({balance:mocks.balance}));
 vi.mock('@/lib/real-wallet-reservations',async importOriginal=>{
@@ -32,8 +33,8 @@ vi.mock('@/lib/market-data-service',()=>({
 	getMarketQuoteWithFallback:mocks.marketQuote,
 }));
 
-import {placeRealOrder,resolveExecutionQuote} from '@/lib/orders';
-import {getMarketAsset} from '@/lib/live-market';
+import {placeOrder,placeRealOrder,resolveDemoExecutionQuote,resolveExecutionQuote} from '@/lib/orders';
+import {getMarketAsset,MarketDataError} from '@/lib/live-market';
 
 const Decimal=Prisma.Decimal;
 const instrument=(overrides:Record<string,unknown>={})=>({
@@ -64,6 +65,7 @@ describe('REAL internal wallet-funded order placement',()=>{
 			id:'user-1',role:'USER',status:'ACTIVE',accountMode:AccountMode.REAL,accountRestricted:false,bankAccount:null,
 		});
 		mocks.instrument.mockImplementation(async()=>selectedInstrument);
+		mocks.internalInstrument.mockImplementation(async()=>selectedInstrument);
 		mocks.ledgerAccount.mockImplementation(async({where}:{where:{code:string}})=>({id:where.code,currency:where.code.split(':').at(-1)}));
 		mocks.balance.mockImplementation(async(_tx:unknown,accountId:string)=>walletByCurrency[accountId.split(':').at(-1)||'']||new Decimal(0));
 		mocks.lockCurrencies.mockResolvedValue(undefined);
@@ -76,9 +78,10 @@ describe('REAL internal wallet-funded order placement',()=>{
 			status:OrderStatus.OPEN,instrument:selectedInstrument,executions:[],
 		}));
 		tx={
-			order:{findUnique:mocks.priorOrder,create:mocks.createOrder},
+			order:{findUnique:mocks.priorOrder,create:mocks.createOrder,aggregate:vi.fn().mockResolvedValue({_sum:{quantity:null}})},
 			user:{findUnique:mocks.user},
 			instrument:{findUnique:mocks.instrument},
+			position:{findFirst:vi.fn().mockResolvedValue(null)},
 			ledgerAccount:{findUniqueOrThrow:mocks.ledgerAccount},
 			auditLog:{create:mocks.auditLog},
 		};
@@ -199,6 +202,50 @@ describe('REAL internal wallet-funded order placement',()=>{
 	it('rejects internal simulated prices as order execution quotes',async()=>{
 		mocks.marketQuote.mockResolvedValue(providerQuote({source:'Aurevia Internal'}));
 		await expect(resolveExecutionQuote('BTC/USD')).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
+	});
+
+	it('uses a fresh internal quote for DEMO when external data is unavailable',async()=>{
+		mocks.marketQuote.mockRejectedValue(new MarketDataError('External market data is disabled.',503));
+		const quote=await resolveDemoExecutionQuote('BTC/USD');
+		expect(quote).toMatchObject({price:100,source:'Aurevia Internal'});
+		expect(Date.now()-Date.parse(quote.updatedAt)).toBeLessThan(5_000);
+
+		mocks.user.mockResolvedValue({
+			id:'user-1',role:'USER',status:'ACTIVE',accountMode:AccountMode.DEMO,accountRestricted:false,
+		});
+		const order=await placeOrder('user-1',AccountMode.DEMO,input({
+			expectedPrice:quote.price,observedAt:quote.updatedAt,
+		}),'demo-internal-quote-order-001');
+		expect(order).toMatchObject({id:'order-1',status:OrderStatus.OPEN});
+		expect(mocks.createOrder).toHaveBeenCalledOnce();
+	});
+
+	it('does not replace a stale external quote with an internal DEMO mark',async()=>{
+		mocks.marketQuote.mockResolvedValue(providerQuote({
+			updatedAt:new Date(Date.now()-31_000).toISOString(),isStale:true,
+		}));
+		await expect(resolveDemoExecutionQuote('BTC/USD')).rejects.toThrow('STALE_MARKET_QUOTE');
+		expect(mocks.internalInstrument).not.toHaveBeenCalled();
+	});
+
+	it('rejects stale DEMO client quote timestamps before creating an order',async()=>{
+		mocks.marketQuote.mockRejectedValue(new MarketDataError('External market data is disabled.',503));
+		await expect(placeOrder('user-1',AccountMode.DEMO,input({
+			observedAt:new Date(Date.now()-31_000).toISOString(),
+		}),'demo-stale-quote-order-001')).rejects.toThrow('STALE_MARKET_QUOTE');
+		expect(mocks.createOrder).not.toHaveBeenCalled();
+	});
+
+	it('keeps DEMO orders unavailable to restricted accounts',async()=>{
+		mocks.marketQuote.mockRejectedValue(new MarketDataError('External market data is disabled.',503));
+		mocks.user.mockResolvedValue({
+			id:'user-1',role:'USER',status:'ACTIVE',accountMode:AccountMode.DEMO,accountRestricted:true,
+		});
+		const quote=await resolveDemoExecutionQuote('BTC/USD');
+		await expect(placeOrder('user-1',AccountMode.DEMO,input({
+			expectedPrice:quote.price,observedAt:quote.updatedAt,
+		}),'demo-restricted-order-001')).rejects.toThrow('ORDER_ACCOUNT_UNAVAILABLE');
+		expect(mocks.createOrder).not.toHaveBeenCalled();
 	});
 
 	it('uses the provider bid or ask for the corresponding simulated order side',async()=>{
