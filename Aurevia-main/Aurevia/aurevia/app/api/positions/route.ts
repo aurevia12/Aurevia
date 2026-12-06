@@ -3,7 +3,7 @@ import {Prisma} from '@prisma/client';
 import {z,ZodError} from 'zod';
 import {requireUser} from '@/lib/auth';
 import {db} from '@/lib/db';
-import {closeSimulatedPositionTx,resolveExecutionQuote,type ValidatedExecutionQuote} from '@/lib/orders';
+import {closeSimulatedPositionTx,resolveDemoExecutionQuote,resolveExecutionQuote,type ValidatedExecutionQuote} from '@/lib/orders';
 import {jsonSafe} from '@/lib/serializers';
 import {LEGACY_EXTERNAL_PROVIDER} from '@/lib/bitcoin-funding';
 
@@ -17,9 +17,10 @@ export async function GET(request:Request){
   const requestedMode=new URL(request.url).searchParams.get('accountMode');
   if(requestedMode&&requestedMode!==currentUser.accountMode)return NextResponse.json({error:'Position account mode does not match your active account.'},{status:409});
   const positions=await db.position.findMany({where:{userId:user.id,accountMode:currentUser.accountMode,status:'OPEN'},include:{instrument:true},orderBy:{openedAt:'desc'}});
+  const resolvePositionQuote=currentUser.accountMode==='DEMO'?resolveDemoExecutionQuote:resolveExecutionQuote;
   const marketQuotes=await Promise.all(positions.map(async position=>{
    const closingSide=position.side==='BUY'?'SELL':'BUY';
-   try{return {id:position.id,quote:await resolveExecutionQuote(position.instrument.symbol,closingSide)}}catch{return {id:position.id,quote:null}}
+   try{return {id:position.id,quote:await resolvePositionQuote(position.instrument.symbol,closingSide)}}catch{return {id:position.id,quote:null}}
   }));
   const quoteByPosition=new Map(marketQuotes.map(item=>[item.id,item.quote]));
   return NextResponse.json(jsonSafe(positions.map(position=>{
@@ -49,7 +50,8 @@ export async function POST(request:Request){
   if(!position||position.userId!==user.id||position.status!=='OPEN'||position.accountMode!==currentUser.accountMode)throw new Error('POSITION_NOT_FOUND');
   if(position.providerName===LEGACY_EXTERNAL_PROVIDER)throw new Error('PROVIDER_POSITION_REQUIRES_PROVIDER_ORDER');
   const closingSide=position.side==='BUY'?'SELL':'BUY';
-  const validatedQuote:ValidatedExecutionQuote=await resolveExecutionQuote(position.instrument.symbol,closingSide);
+  const resolvePositionQuote=currentUser.accountMode==='DEMO'?resolveDemoExecutionQuote:resolveExecutionQuote;
+  const validatedQuote:ValidatedExecutionQuote=await resolvePositionQuote(position.instrument.symbol,closingSide);
   const closed=await db.$transaction(tx=>closeSimulatedPositionTx(tx,user.id,positionId,user.id,currentUser.accountMode,validatedQuote),{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,maxWait:5_000,timeout:15_000});
   return NextResponse.json(jsonSafe(closed));
  }catch(error){
@@ -57,6 +59,7 @@ export async function POST(request:Request){
   if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
   if(error instanceof Error&&error.message==='POSITION_NOT_FOUND')return NextResponse.json({error:'Open position not found.'},{status:404});
   if(error instanceof Error&&error.message==='MARKET_QUOTE_UNAVAILABLE')return NextResponse.json({error:'A fresh market quote is unavailable. No position was closed.'},{status:503});
+  if(error instanceof Error&&error.message==='STALE_MARKET_QUOTE')return NextResponse.json({error:'The market quote is stale. Refresh market data before closing this position.'},{status:503});
   if(error instanceof Error&&error.message==='PROVIDER_POSITION_REQUIRES_PROVIDER_ORDER')return NextResponse.json({error:'This retained provider-linked position is not backed by a matching Aurevia Wallet asset. Contact support for reconciliation.'},{status:409});
   return NextResponse.json({error:error instanceof Error?error.message:'Close failed'},{status:400});
  }
