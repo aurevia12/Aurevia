@@ -193,6 +193,24 @@ describe('portfolio route provider valuation',()=>{
 		expect(result.externalValuationAvailable).toBe(false);
 	});
 
+	it('uses a fresh internal mark to value DEMO positions when providers are unavailable',async()=>{
+		mocks.userFindUnique.mockResolvedValue({accountMode:AccountMode.DEMO,status:'ACTIVE'});
+		mocks.accountFindUnique.mockResolvedValue({id:'demo-usd',startingBalance:new Prisma.Decimal(5000)});
+		mocks.positionFindMany.mockResolvedValue([{...paperPosition(new Date()),providerName:null}]);
+		mocks.marketQuote.mockRejectedValue(new Error('provider unavailable'));
+
+		const response=await GET();
+		const result=await response.json();
+
+		expect(response.status).toBe(200);
+		expect(result.positions[0]).toMatchObject({
+			currentPrice:'110',marketValue:'220',unrealizedPnl:'20',valuationStatus:'CURRENT',valuationSource:'Aurevia Internal',
+		});
+		expect(result.totalValue).toBe('470');
+		expect(result.marketDataMode).toBe('INTERNAL_SIMULATED');
+		expect(result.externalValuationAvailable).toBe(false);
+	});
+
 	it('values REAL position P/L from a fresh provider quote',async()=>{
 		mocks.positionFindMany.mockResolvedValue([{...paperPosition(new Date()),providerName:null}]);
 

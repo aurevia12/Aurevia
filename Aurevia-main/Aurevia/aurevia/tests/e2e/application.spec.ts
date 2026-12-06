@@ -2545,7 +2545,7 @@ test('DEMO trading supports cash-backed buy and owned-unit sell execution',async
 		await expect(instrument).toBeVisible();
 		await instrument.click();
 		await expect(tradePage.locator('.live-chart-data-status')).toContainText('SIMULATED · Aurevia DEMO');
-		await expect(tradePage.getByText('Demo price',{exact:true})).toBeVisible();
+		await expect(tradePage.getByText('Demo price',{exact:true}).first()).toBeVisible();
 		const startingWalletResponse=await tradePage.request.get('/api/wallet');
 		expect(startingWalletResponse.ok()).toBe(true);
 		const startingBalance=Number((await startingWalletResponse.json()).balance);

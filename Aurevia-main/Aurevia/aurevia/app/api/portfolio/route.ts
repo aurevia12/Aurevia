@@ -9,6 +9,7 @@ import {valueMarketMark} from '@/lib/portfolio-valuation';
 import {calculateAllocationPercentages,instrumentAssetCategory} from '@/lib/portfolio-metrics';
 import {jsonSafe} from '@/lib/serializers';
 import {getMarketAssetForTradingSymbol,isExternalMarketDataSource} from '@/lib/live-market';
+import {createDemoMarketAsset,createDemoMarketQuote} from '@/lib/demo-market-data';
 import {getMarketQuoteWithFallback,getAdditionalMarketProviderKeys} from '@/lib/market-data-service';
 import {getFreeMarketQuote} from '@/lib/free-market-quotes';
 import {getServerConfiguration} from '@/lib/config/env';
@@ -76,6 +77,13 @@ export async function GET(){
       return {instrumentId:instrument.id,price:new Prisma.Decimal(free.price),quotedAt:new Date(free.updatedAt),source:free.source,isStale:free.isStale};
      }
     }catch{/* no free quote */}
+    if(mode===AccountMode.DEMO){
+     const internalPrice=Number(instrument.price);
+     if(Number.isFinite(internalPrice)&&internalPrice>0){
+      const quote=createDemoMarketQuote(createDemoMarketAsset(asset,instrument),internalPrice);
+      return {instrumentId:instrument.id,price:new Prisma.Decimal(quote.price),quotedAt:new Date(quote.updatedAt),source:quote.source,isStale:false};
+     }
+    }
     return null;
    }));
    for(const quote of quotes)if(quote)providerMarks.set(quote.instrumentId,quote);
