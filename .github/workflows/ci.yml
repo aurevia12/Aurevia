@@ -127,7 +127,7 @@ jobs:
           --grep
           "(successful sign-in submits once and navigates to the dashboard once|sign-in experience remains responsive and exposes the existing account controls|signup recovers from a lost response|existing account can sign in without signup verification|account closure anonymizes login identity and retains financial and regulatory records|Deleted Items enforces admin access and supports audited soft delete, bulk restore, and permanent removal|market data routes fail closed when no live provider is configured|opening the dashboard from the wallet avoids loading its chart before overview data|DEMO trading supports cash-backed buy and owned-unit sell execution|account-mode changes initialize and isolate wallet, trade, history, and support state|REAL funding remains internal and orders fail closed without market data|DEMO deposits and withdrawals are unavailable in the wallet and rejected by the API|REAL withdrawal requests reserve balance until an attested payout debits once|REAL internal deposit request remains uncredited until administrator approval|DEMO order idempotency prevents duplicate fills and user history stays isolated|closing a DEMO position records a sell execution, reconciles portfolio, and notifies|PWA update button activates the waiting service worker|API smoke inventory covers every route handler method|safely handles an unauthenticated empty request)"
           --grep-invert
-          "(DEMO trading supports cash-backed buy and owned-unit sell execution|closing a DEMO position records a sell execution, reconciles portfolio, and notifies)"
+          "(DEMO trading supports cash-backed buy and owned-unit sell execution|DEMO order idempotency prevents duplicate fills and user history stays isolated|closing a DEMO position records a sell execution, reconciles portfolio, and notifies)"
           --retries=0
 
       - name: Verify DEMO execution with isolated fresh-provider quotes
@@ -136,7 +136,7 @@ jobs:
           --twelve-data-mock
           tests/e2e/application.spec.ts
           --grep
-          "(DEMO trading supports cash-backed buy and owned-unit sell execution|closing a DEMO position records a sell execution, reconciles portfolio, and notifies)"
+          "(DEMO trading supports cash-backed buy and owned-unit sell execution|DEMO order idempotency prevents duplicate fills and user history stays isolated|closing a DEMO position records a sell execution, reconciles portfolio, and notifies)"
           --retries=0
 
       - name: Upload safe diagnostics on failure
