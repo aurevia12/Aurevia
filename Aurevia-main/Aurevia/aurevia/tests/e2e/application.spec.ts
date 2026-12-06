@@ -673,7 +673,7 @@ test('portfolio timeframe controls filter authenticated snapshot history accessi
 	await loginAs(page,fixture('LEGACY_USER_EMAIL'),fixture('LEGACY_USER_PASSWORD'));
 	const instrument=(await page.request.get('/api/market').then(response=>response.json())).find((item:{price:number})=>Number(item.price)<100);
 	if(!instrument)throw new Error('The isolated market fixture has no affordable DEMO instrument.');
-	const position=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.price),observedAt:instrument.lastUpdatedAt||instrument.updatedAt}});
+	const position=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.demoQuote.price),observedAt:instrument.demoQuote.updatedAt}});
 	expect(position.status()).toBe(201);
 	const portfolio=await page.request.get('/api/portfolio').then(response=>response.json());
 	expect(Number(portfolio.totalValue)).toBeCloseTo(Number(portfolio.cashBalance)+Number(portfolio.positionValue)+Number(portfolio.investmentValue),2);
@@ -2598,7 +2598,7 @@ test('DEMO trading supports cash-backed buy and owned-unit sell execution',async
 		expect(positionsAfterSell).toHaveLength(0);
 		const freshMarkets=await tradePage.request.get('/api/market').then(response=>response.json());
 		const freshInstrument=freshMarkets.find((item:{symbol:string})=>item.symbol===symbol);
-		const oversell=await tradePage.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:freshInstrument.id,side:'SELL',type:'MARKET',quantity:1,expectedPrice:Number(freshInstrument.price),observedAt:freshInstrument.lastUpdatedAt}});
+		const oversell=await tradePage.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:freshInstrument.id,side:'SELL',type:'MARKET',quantity:1,expectedPrice:Number(freshInstrument.demoQuote.price),observedAt:freshInstrument.demoQuote.updatedAt}});
 		expect(oversell.status()).toBe(409);
 		expect((await oversell.json()).error).toBe('The sell quantity exceeds the available position or wallet asset balance.');
 		await tradePage.reload();
@@ -2675,7 +2675,7 @@ test('closing a DEMO position records a sell execution, reconciles portfolio, an
 	const instruments=await page.request.get('/api/market').then(response=>response.json());
 	const instrument=instruments.find((item:{symbol:string})=>item.symbol===fixture('INSTRUMENT_A'));
 	expect(instrument).toBeTruthy();
-	const buy=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.price),observedAt:instrument.lastUpdatedAt}});
+	const buy=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.demoQuote.price),observedAt:instrument.demoQuote.updatedAt}});
 	expect(buy.ok()).toBeTruthy();
 	expect((await buy.json()).status).toBe('FILLED');
 	const afterBuyWallet=await page.request.get('/api/wallet').then(response=>response.json());
@@ -3744,7 +3744,7 @@ test('DEMO order idempotency prevents duplicate fills and user history stays iso
 	const instrument=instruments.find((item:{symbol:string})=>item.symbol===symbol);
 	expect(instrument).toBeTruthy();
 	const key=randomUUID();
-	const payload={instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.price),observedAt:instrument.lastUpdatedAt};
+	const payload={instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.demoQuote.price),observedAt:instrument.demoQuote.updatedAt};
 	const first=await page.request.post('/api/orders',{headers:{'Idempotency-Key':key},data:payload});
 	const replay=await page.request.post('/api/orders',{headers:{'Idempotency-Key':key},data:{...payload,observedAt:new Date(Date.now()-60_000).toISOString()}});
 	expect(first.status()).toBe(201);
@@ -3762,7 +3762,7 @@ test('DEMO order idempotency prevents duplicate fills and user history stays iso
 
 	const updatedMarket=await page.request.get('/api/market').then(response=>response.json());
 	const updatedInstrument=updatedMarket.find((item:{symbol:string})=>item.symbol===symbol);
-	const secondBuy=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:updatedInstrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(updatedInstrument.price),observedAt:updatedInstrument.lastUpdatedAt}});
+	const secondBuy=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:updatedInstrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(updatedInstrument.demoQuote.price),observedAt:updatedInstrument.demoQuote.updatedAt}});
 	expect(secondBuy.status()).toBe(201);
 	position=(await page.request.get('/api/positions').then(response=>response.json()))[0];
 	expect(Number(position.quantity)).toBe(2);
@@ -3774,7 +3774,7 @@ test('DEMO order idempotency prevents duplicate fills and user history stays iso
 
 	const sellMarket=await page.request.get('/api/market').then(response=>response.json());
 	const sellInstrument=sellMarket.find((item:{symbol:string})=>item.symbol===symbol);
-	const partialSell=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:sellInstrument.id,side:'SELL',type:'MARKET',quantity:1,expectedPrice:Number(sellInstrument.price),observedAt:sellInstrument.lastUpdatedAt}});
+	const partialSell=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:sellInstrument.id,side:'SELL',type:'MARKET',quantity:1,expectedPrice:Number(sellInstrument.demoQuote.price),observedAt:sellInstrument.demoQuote.updatedAt}});
 	expect(partialSell.status()).toBe(201);
 	position=(await page.request.get('/api/positions').then(response=>response.json()))[0];
 	expect(Number(position.quantity)).toBe(1);

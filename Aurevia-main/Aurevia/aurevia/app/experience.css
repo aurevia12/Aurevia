@@ -6689,7 +6689,7 @@ body:has(.dashboard-sidebar) .user-dashboard-footnote{font-size:9px}
 .auth-signin-card .auth-assurance small{font-size:8px}
 .auth-signin-card :is(a,button,input):focus-visible,.auth-signin-story a:focus-visible{outline:2px solid #e6ce94;outline-offset:3px}
 
-@media(max-width:760px){
+@media(max-width:820px){
 	.auth-signin-scene{min-height:calc(100dvh - 64px);padding:28px 16px 42px}
 	.auth-signin-layout{width:min(520px,100%);grid-template-columns:minmax(0,1fr);gap:20px}
 	.auth-signin-story{padding:0}

@@ -220,6 +220,19 @@ describe('REAL internal wallet-funded order placement',()=>{
 		expect(mocks.createOrder).toHaveBeenCalledOnce();
 	});
 
+	it('uses an internal quote for a DEMO instrument without a provider asset',async()=>{
+		mocks.internalInstrument.mockResolvedValue({
+			...selectedInstrument,
+			id:'instrument-dynamic',
+			symbol:'E2E123ABC/USD',
+			name:'E2E simulated instrument',
+			baseAsset:'E2E123ABC',
+			quoteAsset:'USD',
+		});
+		const quote=await resolveDemoExecutionQuote('E2E123ABC/USD');
+		expect(quote).toMatchObject({price:100,source:'Aurevia Internal'});
+	});
+
 	it('does not replace a stale external quote with an internal DEMO mark',async()=>{
 		mocks.marketQuote.mockResolvedValue(providerQuote({
 			updatedAt:new Date(Date.now()-31_000).toISOString(),isStale:true,

@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {getMarket} from '@/lib/market';
 import {getMarketAssetForTradingSymbol,isExternalMarketDataSource} from '@/lib/live-market';
-import {createDemoMarketQuote} from '@/lib/demo-market-data';
+import {createDemoMarketAsset,createDemoMarketQuote} from '@/lib/demo-market-data';
 import {getMarketQuoteWithFallback,getAdditionalMarketProviderKeys} from '@/lib/market-data-service';
 import {getServerConfiguration} from '@/lib/config/env';
 import {jsonSafe} from '@/lib/serializers';
@@ -15,9 +15,19 @@ export async function GET(){
 		const providers=getAdditionalMarketProviderKeys(configuration.marketData);
 		const market=await Promise.all(instruments.map(async instrument=>{
 			const asset=getMarketAssetForTradingSymbol(instrument.symbol);
-			if(!asset)return {...instrument,price:null,source:'Unavailable',dataMode:'UNAVAILABLE' as const,marketStatus:'UNAVAILABLE',isStale:true,lastUpdatedAt:null};
 			const internalPrice=Number(instrument.price);
-			const demoQuote=Number.isFinite(internalPrice)&&internalPrice>0?createDemoMarketQuote(asset,internalPrice):undefined;
+			const demoAsset=createDemoMarketAsset(asset,instrument);
+			const demoQuote=Number.isFinite(internalPrice)&&internalPrice>0?createDemoMarketQuote(demoAsset,internalPrice):undefined;
+			if(!asset)return {
+				...instrument,
+				...(demoQuote?{demoQuote}:{}),
+				price:null,
+				source:'Unavailable',
+				dataMode:'UNAVAILABLE' as const,
+				marketStatus:'UNAVAILABLE',
+				isStale:true,
+				lastUpdatedAt:null,
+			};
 			try{
 				const quote=await getMarketQuoteWithFallback(asset,providers);
 				if(!isExternalMarketDataSource(quote.source))throw new Error('External market quote unavailable.');

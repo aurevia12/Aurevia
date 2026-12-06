@@ -10,7 +10,7 @@ import {availableWalletAmount,getRealWalletReservations,lockRealWalletCurrencies
 import {LEGACY_EXTERNAL_PROVIDER} from '@/lib/bitcoin-funding';
 import {getServerConfiguration} from '@/lib/config/env';
 import {getMarketAssetForTradingSymbol,isExternalMarketDataSource,MarketDataError} from '@/lib/live-market';
-import {createDemoMarketQuote} from '@/lib/demo-market-data';
+import {createDemoMarketAsset,createDemoMarketQuote} from '@/lib/demo-market-data';
 import {getAdditionalMarketProviderKeys,getMarketQuoteWithFallback} from '@/lib/market-data-service';
 
 export type PlaceOrderInput={instrumentId:string;side:OrderSide;type:OrderType;quantity:number;price?:number;stopPrice?:number;expectedPrice:number;observedAt:string};
@@ -62,10 +62,9 @@ export async function resolveDemoExecutionQuote(symbol:string,side?:OrderSide):P
  catch(error){
   if(!(error instanceof MarketDataError&&error.status===503)&&
    !(error instanceof Error&&error.message==='MARKET_QUOTE_UNAVAILABLE'))throw error;
-  const asset=getMarketAssetForTradingSymbol(symbol);
-  if(!asset)throw new Error('MARKET_QUOTE_UNAVAILABLE');
-  const instrument=await db.instrument.findFirst({where:{symbol,enabled:true},select:{price:true}});
+  const instrument=await db.instrument.findFirst({where:{symbol,enabled:true},select:{id:true,name:true,baseAsset:true,quoteAsset:true,price:true}});
   if(!instrument)throw new Error('MARKET_QUOTE_UNAVAILABLE');
+  const asset=createDemoMarketAsset(getMarketAssetForTradingSymbol(symbol),instrument);
   const quote=createDemoMarketQuote(asset,Number(instrument.price));
   assertExecutionQuote(quote,AccountMode.DEMO);
   return {price:quote.price,updatedAt:quote.updatedAt,source:quote.source};
