@@ -28,6 +28,23 @@ beforeEach(()=>{
 });
 
 describe('market-data provider selection and readiness',()=>{
+	it('uses in-process fixtures only for the isolated Twelve Data E2E environment',async()=>{
+		vi.stubEnv('AUREVIA_E2E_TWELVE_DATA_MOCK','1');
+		vi.stubEnv('AUREVIA_E2E_DATABASE_URL','postgresql://localhost/aurevia_e2e');
+		vi.stubEnv('TWELVE_DATA_API_KEY','aurevia-e2e-only-not-a-real-key');
+		const fetcher=vi.fn();
+		vi.stubGlobal('fetch',fetcher);
+		vi.resetModules();
+		const isolated=await import('@/lib/market-data/provider-manager');
+		const quote=await isolated.getConfiguredMarketQuote(getMarketAsset('BTC')!,{
+			twelveDataApiKey:'aurevia-e2e-only-not-a-real-key',
+			twelveDataBaseUrl:'https://api.twelvedata.com',
+			productionLicenseConfirmed:false,
+		});
+		expect(quote).toMatchObject({price:100,source:'Twelve Data',isStale:false});
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+
 	it('uses Twelve Data first and returns its normalized stock quote',async()=>{
 		const fetcher=vi.fn(async(_input:RequestInfo|URL)=>{
 			return new Response(JSON.stringify({
