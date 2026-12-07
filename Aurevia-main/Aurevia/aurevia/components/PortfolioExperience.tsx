@@ -3,7 +3,7 @@
 import {FormEvent,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {CSSProperties} from 'react';
 import {Area,AreaChart,CartesianGrid,Cell,Pie,PieChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
-import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bitcoin,Briefcase,BriefcaseBusiness,Building2,CircleDollarSign,Coins,FileClock,Gem,RefreshCw,ShieldCheck,TrendingUp} from 'lucide-react';
+import {ArrowDownLeft,ArrowLeftRight,ArrowUpRight,Bitcoin,Briefcase,BriefcaseBusiness,Building2,CircleDollarSign,Clock3,Coins,FileClock,Gem,RefreshCw,ShieldCheck,TrendingUp} from 'lucide-react';
 import Link from 'next/link';
 import {useSession} from 'next-auth/react';
 import Nav from '@/components/Nav';
@@ -172,6 +172,7 @@ export default function PortfolioExperience(){
 				<Link className="portfolio-action-card portfolio-action-card-featured" href="/kyc"><span className="portfolio-action-icon"><ShieldCheck size={18}/></span><span className="portfolio-action-copy"><b>Identity verification</b><small>Review your verification status and requirements.</small></span><ArrowUpRight className="portfolio-action-arrow" size={15}/></Link>
 				<Link className="portfolio-action-card portfolio-action-card-featured" href="/wallet?action=DEPOSIT"><span className="portfolio-action-icon"><ArrowDownLeft size={18}/></span><span className="portfolio-action-copy"><b>Deposit funds</b><small>Open your wallet and start a deposit request.</small></span><ArrowUpRight className="portfolio-action-arrow" size={15}/></Link>
 				<Link className="portfolio-action-card portfolio-action-card-featured" href="/wallet/convert"><span className="portfolio-action-icon"><ArrowLeftRight size={18}/></span><span className="portfolio-action-copy"><b>Convert assets</b><small>Open the wallet conversion workspace.</small></span><ArrowUpRight className="portfolio-action-arrow" size={15}/></Link>
+				<Link className="portfolio-action-card" href="/day2"><span className="portfolio-action-icon"><Clock3 size={18}/></span><span className="portfolio-action-copy"><b>Day2 replay</b><small>View the separate historical-data account and trading results.</small></span><ArrowUpRight className="portfolio-action-arrow" size={15}/></Link>
 				{data.accountMode==='REAL'&&<Link className="portfolio-action-card" href="/investments"><span className="portfolio-action-icon"><Briefcase size={18}/></span><span className="portfolio-action-copy"><b>Explore investments</b><small>Review available investment opportunities.</small></span><ArrowUpRight className="portfolio-action-arrow" size={15}/></Link>}
 				{data.accountMode==='REAL'&&<Link className="portfolio-action-card" href="/wallet/transactions"><span className="portfolio-action-icon"><FileClock size={18}/></span><span className="portfolio-action-copy"><b>Transaction history</b><small>Review recent wallet activity.</small></span><ArrowUpRight className="portfolio-action-arrow" size={15}/></Link>}
 				{data.accountMode==='REAL'&&<Link className="portfolio-action-card" href="/wallet?type=WITHDRAWAL"><span className="portfolio-action-icon"><ArrowUpRight size={18}/></span><span className="portfolio-action-copy"><b>Request withdrawal</b><small>Manage an eligible withdrawal request.</small></span><ArrowUpRight className="portfolio-action-arrow" size={15}/></Link>}

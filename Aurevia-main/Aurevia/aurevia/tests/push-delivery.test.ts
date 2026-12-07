@@ -126,4 +126,50 @@ describe('persistent Web Push delivery',()=>{
 		expect(mocks.sendNotification).not.toHaveBeenCalled();
 		expect(mocks.deliveryUpdate).toHaveBeenCalledWith(expect.objectContaining({where:{id:'delivery-1'},data:expect.objectContaining({status:'FAILED',lastErrorCode:'PREFERENCE_DISABLED'})}));
 	});
+
+	it('does not silently suppress security notifications when optional push categories are disabled',async()=>{
+		const securityNotification={id:'notification-1',type:'SECURITY',relatedEntity:null,actionUrl:'/settings#security'};
+		mocks.outboxFindUnique.mockResolvedValue({
+			id:'outbox-1',userId:'user-1',notification:{...securityNotification,user:{status:'ACTIVE'}},
+		});
+		mocks.preferenceFindUnique.mockResolvedValue({accountActivity:false,investmentUpdates:false,announcements:false});
+		mocks.deliveryFindUnique.mockResolvedValue({
+			id:'delivery-1',subscriptionId:'subscription-1',attempts:1,
+			subscription:{
+				id:'subscription-1',userId:'user-1',expiresAt:null,user:{status:'ACTIVE'},
+				...encryptBrowserSubscription({
+					endpoint:'https://fcm.googleapis.com/fcm/send/private-token',
+					keys:{p256dh:Buffer.alloc(65,1).toString('base64url'),auth:Buffer.alloc(16,2).toString('base64url')},
+				}),
+			},
+			outbox:{notification:securityNotification},
+		});
+
+		await processPushQueue();
+
+		expect(mocks.sendNotification).toHaveBeenCalledOnce();
+	});
+
+	it('delivers critical platform announcements despite optional announcement opt-out',async()=>{
+		const criticalNotice={id:'notification-1',type:'ANNOUNCEMENT',relatedEntity:'MANAGED_NOTICE_CRITICAL',actionUrl:'/notifications'};
+		mocks.outboxFindUnique.mockResolvedValue({
+			id:'outbox-1',userId:'user-1',notification:{...criticalNotice,user:{status:'ACTIVE'}},
+		});
+		mocks.preferenceFindUnique.mockResolvedValue({accountActivity:false,investmentUpdates:false,announcements:false});
+		mocks.deliveryFindUnique.mockResolvedValue({
+			id:'delivery-1',subscriptionId:'subscription-1',attempts:1,
+			subscription:{
+				id:'subscription-1',userId:'user-1',expiresAt:null,user:{status:'ACTIVE'},
+				...encryptBrowserSubscription({
+					endpoint:'https://fcm.googleapis.com/fcm/send/private-token',
+					keys:{p256dh:Buffer.alloc(65,1).toString('base64url'),auth:Buffer.alloc(16,2).toString('base64url')},
+				}),
+			},
+			outbox:{notification:criticalNotice},
+		});
+
+		await processPushQueue();
+
+		expect(mocks.sendNotification).toHaveBeenCalledOnce();
+	});
 });

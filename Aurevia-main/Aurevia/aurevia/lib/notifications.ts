@@ -1,8 +1,19 @@
 import {randomUUID} from 'node:crypto';
-import {NotificationType,Prisma,PrismaClient} from '@prisma/client';
+import {NotificationDeliveryChannel,NotificationType,Prisma,PrismaClient} from '@prisma/client';
 import {removeSimulatedLabels} from '@/lib/display-copy';
 
 type NotificationStore=PrismaClient|Prisma.TransactionClient;
+
+export async function enqueueNotificationDeliveries(tx:NotificationStore,notifications:Array<{id:string;userId:string}>){
+	if(!notifications.length)return;
+	await tx.notificationDelivery.createMany({
+		data:notifications.flatMap(notification=>[
+			{notificationId:notification.id,userId:notification.userId,channel:NotificationDeliveryChannel.EMAIL},
+			{notificationId:notification.id,userId:notification.userId,channel:NotificationDeliveryChannel.SMS},
+		]),
+		skipDuplicates:true,
+	});
+}
 
 async function resolveNotificationMode(tx:NotificationStore,relatedEntity?:string,relatedId?:string){
 	if(!relatedEntity||!relatedId)return null;
@@ -36,6 +47,7 @@ export async function createNotification(tx:NotificationStore,input:{
 		update:{},
 		create:{notificationId:notification.id,userId:input.userId},
 	});
+	await enqueueNotificationDeliveries(tx,[{id:notification.id,userId:input.userId}]);
 	return notification;
 }
 
@@ -66,4 +78,5 @@ export async function notifyActiveUsers(tx:NotificationStore,input:Omit<Paramete
 		data:inserted.map(notification=>({id:randomUUID(),notificationId:notification.id,userId:notification.userId})),
 		skipDuplicates:true,
 	});
+	await enqueueNotificationDeliveries(tx,inserted);
 }

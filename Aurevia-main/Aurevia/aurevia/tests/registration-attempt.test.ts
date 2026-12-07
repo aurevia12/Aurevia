@@ -13,6 +13,9 @@ const mocks=vi.hoisted(()=>({
 	managedNoticeFindFirst:vi.fn(),
 	managedNoticeFindMany:vi.fn(),
 	notificationCreateMany:vi.fn(),
+	notificationFindMany:vi.fn(),
+	pushOutboxCreateMany:vi.fn(),
+	notificationDeliveryCreateMany:vi.fn(),
 	kycCreate:vi.fn(),
 	initializePaperAccount:vi.fn(),
 }));
@@ -43,6 +46,9 @@ describe('immediate registration account creation',()=>{
 		mocks.managedNoticeFindFirst.mockResolvedValue(null);
 		mocks.managedNoticeFindMany.mockResolvedValue([]);
 		mocks.notificationCreateMany.mockResolvedValue({count:0});
+		mocks.notificationFindMany.mockResolvedValue([{id:'notice-notification',userId:'new-user'}]);
+		mocks.pushOutboxCreateMany.mockResolvedValue({count:1});
+		mocks.notificationDeliveryCreateMany.mockResolvedValue({count:2});
 		mocks.kycCreate.mockResolvedValue({});
 		mocks.initializePaperAccount.mockResolvedValue(undefined);
 	});
@@ -55,7 +61,9 @@ describe('immediate registration account creation',()=>{
 			termsAcceptance:{createMany:mocks.termsAcceptanceCreateMany},
 			registrationLegalAcceptance:{createMany:mocks.legalAcceptanceCreateMany},
 			managedNotice:{findFirst:mocks.managedNoticeFindFirst,findMany:mocks.managedNoticeFindMany},
-			notification:{createMany:mocks.notificationCreateMany},
+			notification:{createMany:mocks.notificationCreateMany,findMany:mocks.notificationFindMany},
+			pushOutbox:{createMany:mocks.pushOutboxCreateMany},
+			notificationDelivery:{createMany:mocks.notificationDeliveryCreateMany},
 			kycProfile:{create:mocks.kycCreate},
 		} as unknown as Prisma.TransactionClient;
 
@@ -120,7 +128,9 @@ describe('immediate registration account creation',()=>{
 			termsAcceptance:{createMany:mocks.termsAcceptanceCreateMany},
 			registrationLegalAcceptance:{createMany:mocks.legalAcceptanceCreateMany},
 			managedNotice:{findFirst:mocks.managedNoticeFindFirst,findMany:mocks.managedNoticeFindMany},
-			notification:{createMany:mocks.notificationCreateMany},
+			notification:{createMany:mocks.notificationCreateMany,findMany:mocks.notificationFindMany},
+			pushOutbox:{createMany:mocks.pushOutboxCreateMany},
+			notificationDelivery:{createMany:mocks.notificationDeliveryCreateMany},
 			kycProfile:{create:mocks.kycCreate},
 		} as unknown as Prisma.TransactionClient;
 		await createImmediateRegistration(tx,{

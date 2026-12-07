@@ -264,9 +264,9 @@ describe('market-data provider selection and readiness',()=>{
 		});
 		const twelveData=readiness.find(provider=>provider.id==='twelveData');
 
-		expect(readiness).toHaveLength(4);
+		expect(readiness).toHaveLength(5);
 		expect(readiness.filter(provider=>provider.configured)).toHaveLength(1);
-		expect(twelveData).toMatchObject({configured:true,status:'CONNECTED'});
+		expect(twelveData).toMatchObject({configured:true,status:'STALE_DATA'});
 		expect(twelveData?.responseTimeMs).toEqual(expect.any(Number));
 		expect(JSON.stringify(readiness)).not.toContain(key);
 	});

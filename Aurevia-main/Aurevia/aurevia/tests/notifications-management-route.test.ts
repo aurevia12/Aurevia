@@ -32,7 +32,7 @@ beforeEach(()=>{
 	mocks.requireUser.mockResolvedValue({id:'owner-1'});
 	mocks.userFindUnique.mockResolvedValue({accountMode:'DEMO',status:'ACTIVE'});
 	mocks.managedNoticeFindMany.mockResolvedValue([]);
-	mocks.notificationFindMany.mockResolvedValue([{id:'notice-1',title:'Account update',message:'An update is available.',isRead:false,pushOutbox:[]}]);
+	mocks.notificationFindMany.mockResolvedValue([{id:'notice-1',title:'Account update',message:'An update is available.',isRead:false,deliveries:[],pushOutbox:null}]);
 	mocks.notificationFindFirst.mockResolvedValue(null);
 	mocks.notificationUpdateMany.mockResolvedValue({count:1});
 	mocks.notificationDeleteMany.mockResolvedValue({count:1});
@@ -57,6 +57,21 @@ describe('notification retention controls',()=>{
 		}));
 	});
 
+	it('returns provider statuses in user history without exposing provider details',async()=>{
+		mocks.notificationFindMany.mockResolvedValueOnce([{
+			id:'notice-1',title:'Account update',message:'An update is available.',isRead:false,
+			deliveries:[{channel:'EMAIL',status:'FAILED'}],
+			pushOutbox:{id:'push-outbox-1',status:'COMPLETED',deliveries:[{status:'SENT'}]},
+		}]);
+		const response=await GET(new Request('https://aurevia.test/api/notifications?limit=8'));
+		const result=await response.json();
+		expect(result.notifications[0].deliveryStatuses).toEqual([
+			{channel:'EMAIL',status:'FAILED'},
+			{channel:'WEB_PUSH',status:'SENT'},
+		]);
+		expect(JSON.stringify(result)).not.toContain('providerMessageId');
+	});
+
 	it('limits inbox visibility to currently published user-visible notices',async()=>{
 		mocks.managedNoticeFindMany.mockResolvedValueOnce([{
 			id:'public-notice',title:'Service update',content:'A service update is available.',
@@ -73,8 +88,9 @@ describe('notification retention controls',()=>{
 		const inboxQuery=mocks.notificationFindMany.mock.calls[0]?.[0];
 		expect(inboxQuery?.where.AND).toContainEqual({OR:[
 			{relatedEntity:null},
-			{relatedEntity:{not:'MANAGED_NOTICE'}},
+			{relatedEntity:{notIn:['MANAGED_NOTICE','MANAGED_NOTICE_CRITICAL']}},
 			{relatedEntity:'MANAGED_NOTICE',relatedId:{in:['public-notice:2026-11-10T12:00:00.000Z']}},
+			{relatedEntity:'MANAGED_NOTICE_CRITICAL',relatedId:{in:['public-notice:2026-11-10T12:00:00.000Z']}},
 		]});
 	});
 

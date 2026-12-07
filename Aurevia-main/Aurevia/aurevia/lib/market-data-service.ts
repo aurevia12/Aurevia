@@ -1,6 +1,6 @@
 import {MARKET_ASSETS,MarketDataError,TIMEFRAMES,isExternalMarketDataSource,type LiveMarketAsset,type MarketQuote,type TimeframeId} from '@/lib/live-market';
 import type {ServerConfiguration} from '@/lib/config/env';
-import {getConfiguredMarketHistory,getConfiguredMarketIndicator,getConfiguredMarketQuote,getConfiguredMarketSearch,type MarketProviderKeys} from '@/lib/market-data/provider-manager';
+import {getConfiguredMarketHistory,getConfiguredMarketIndicator,getConfiguredMarketQuote,getConfiguredMarketSearch,type MarketHistoryRange,type MarketProviderKeys} from '@/lib/market-data/provider-manager';
 import type {TwelveDataIndicator} from '@/lib/providers/twelve-data-market-data';
 import {getFreeMarketQuote} from '@/lib/free-market-quotes';
 import {normalizeChartCandles} from '@/lib/chart-candles';
@@ -148,9 +148,9 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 }
 
 export async function getMarketHistoryWithFallback(
-	asset:LiveMarketAsset,timeframe:TimeframeId,providers:MarketProviderKeys,
+	asset:LiveMarketAsset,timeframe:TimeframeId,providers:MarketProviderKeys,range?:MarketHistoryRange,
 ){
-	const history=await getConfiguredMarketHistory(asset,timeframe,providers);
+	const history=await getConfiguredMarketHistory(asset,timeframe,providers,range);
 	if(!history?.candles.length||!isExternalMarketDataSource(history.source)){
 		throw new MarketDataError('No eligible external historical-data provider is currently available.',503);
 	}

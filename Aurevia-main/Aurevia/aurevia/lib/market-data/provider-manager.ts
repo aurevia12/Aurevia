@@ -5,11 +5,11 @@ import type {LiveMarketAsset,MarketCandle,MarketQuote,TimeframeId} from '@/lib/l
 import {TIMEFRAMES} from '@/lib/live-market';
 import {TwelveDataMarketProvider} from '@/lib/providers/twelve-data-market-data';
 import type {TwelveDataIndicator} from '@/lib/providers/twelve-data-market-data';
-import {AlphaVantageMarketProvider,BinanceMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,supportsBinanceHistoryAsset} from '@/lib/providers/fallback-market-data';
-import type {MarketProviderHttpError} from '@/lib/providers/market-data-http';
+import {AlphaVantageMarketProvider,BinanceMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,MassiveMarketProvider,supportsBinanceHistoryAsset,supportsMassiveHistoryAsset} from '@/lib/providers/fallback-market-data';
+import {MarketProviderHttpError} from '@/lib/providers/market-data-http';
 import {aggregateChartCandles,chartIntervalSeconds,normalizeChartCandles} from '@/lib/chart-candles';
 import {getLatestTwelveDataPrice} from '@/lib/market-data/twelve-data-stream';
-import {getFreeMarketHistory} from '@/lib/free-market-quotes';
+import {getFreeMarketHistory,getFreeMarketTopOfBook,getMassiveProviderDiagnostic} from '@/lib/free-market-quotes';
 
 export type MarketProviderKeys={
 	binanceApiKey?:string;
@@ -27,10 +27,10 @@ export type MarketProviderKeys={
 	fmpApiKey?:string;
 };
 
-type ProviderId='twelveData'|'finnhub'|'alphaVantage'|'fmp'|'binance'|'yahoo';
+type ProviderId='massive'|'twelveData'|'finnhub'|'alphaVantage'|'fmp'|'binance'|'yahoo';
 type ProviderState={
 	fingerprint:string;
-	status:'CONNECTED'|'ERROR';
+	status:'CONNECTED'|'STALE_DATA'|'ERROR';
 	checkedAt:string;
 	responseTimeMs:number;
 	lastSuccessfulRequestAt?:string;
@@ -39,8 +39,10 @@ type ProviderState={
 	errorCode?:string;
 	rateLimitErrors:number;
 	providerErrors:number;
+	httpStatus?:number;
 };
 type CachedHistory={candles:MarketCandle[];source:string;exchange:string|null;freshUntil:number};
+export type MarketHistoryRange={start:Date;end:Date;completedOnly?:boolean};
 type ProviderAnomaly={
 	kind:'QUOTE_DISCREPANCY'|'HISTORY_DISCREPANCY';
 	symbol:string;
@@ -67,8 +69,9 @@ type Adapter={
 	getMarketState?:()=>Promise<unknown[]>;
 };
 
-const providerHealth=new LRUCache<ProviderId,ProviderState>({max:6,ttl:10*60_000});
+const providerHealth=new LRUCache<ProviderId,ProviderState>({max:7,ttl:10*60_000});
 const symbolFailures=new LRUCache<string,true>({max:2_000,ttl:10*60_000});
+const staleQuoteCooldowns=new LRUCache<string,true>({max:500,ttl:30_000});
 const quoteCache=new LRUCache<string,MarketQuote>({max:400,ttl:30_000});
 const pendingQuoteRequests=new Map<string,Promise<MarketQuote>>();
 const quoteObservations=new LRUCache<string,{price:number;source:string;updatedAt:string}>({max:400,ttl:5*60_000});
@@ -96,6 +99,7 @@ export function isIsolatedTwelveDataMockEnvironment(){
 	return isolatedTwelveDataMock;
 }
 const limiters={
+	massive:new Bottleneck({maxConcurrent:1,minTime:1_000,highWater:8,strategy:Bottleneck.strategy.OVERFLOW}),
 	twelveData:new Bottleneck({
 		maxConcurrent:isolatedTwelveDataMock?20:1,
 		minTime:isolatedTwelveDataMock?0:8_000,
@@ -136,6 +140,29 @@ function isolatedMockHistory(asset:LiveMarketAsset,from:string,to:string,interva
 // Adapter order is the failover priority; each successful response remains a single-provider dataset.
 function adapters(keys:MarketProviderKeys):Adapter[]{
 	return [
+		...(keys.massiveApiKey?[{
+			id:'massive' as const,name:'Massive',key:keys.massiveApiKey,baseUrl:keys.massiveApiBaseUrl,
+			categories:['INDEX','STOCK','FOREX','CRYPTO'] as const,
+			quoteCategories:['STOCK'] as const,
+			historyIntervals:['1m','3m','5m','15m','30m','1h','4h','1d','1wk','1mo'],
+			getQuote:async(asset:LiveMarketAsset)=>{
+				const book=await getFreeMarketTopOfBook(asset,{
+					massiveApiKey:keys.massiveApiKey,massiveApiBaseUrl:keys.massiveApiBaseUrl,
+				});
+				if(!book){
+					const diagnostic=getMassiveProviderDiagnostic(keys.massiveApiKey!,keys.massiveApiBaseUrl);
+					throw new MarketProviderHttpError('Massive',diagnostic.httpStatus??undefined,diagnostic.errorCode??'PROVIDER_REJECTED');
+				}
+				return {
+					asset,price:(book.bid+book.ask)/2,bid:book.bid,ask:book.ask,change:0,changePercent:0,
+					changeKnown:false,marketStatus:'UNKNOWN',previousClose:null,open:null,volume:null,dayLow:null,dayHigh:null,
+					fiftyTwoWeekLow:null,fiftyTwoWeekHigh:null,updatedAt:book.updatedAt,isStale:book.isStale,
+					sparkline:[],source:'Massive',
+				} satisfies MarketQuote;
+			},
+			getHistory:(asset:LiveMarketAsset,from:string,to:string,interval:string)=>
+				new MassiveMarketProvider({apiKey:keys.massiveApiKey!,baseUrl:keys.massiveApiBaseUrl}).getHistory(asset,from,to,interval),
+		}]:[]),
 		...(keys.twelveDataApiKey?[{
 			id:'twelveData' as const,name:'Twelve Data',key:keys.twelveDataApiKey,baseUrl:keys.twelveDataBaseUrl,
 			categories:['STOCK','FOREX','CRYPTO'] as const,supportsExchange:true,historyIntervals:['1m','5m','15m','30m','1h','1wk','1mo','1d'],
@@ -191,7 +218,7 @@ function recordFailure(adapter:Adapter,error:unknown,responseTimeMs:number){
 	const errorCode=providerErrorCode(error);
 	const current=providerHealth.get(adapter.id);
 	const sameCredential=current?.fingerprint===fingerprint(adapter.key);
-	const providerUnavailable=['AUTHENTICATION_FAILED','SUBSCRIPTION_RESTRICTED','RATE_LIMITED','NETWORK_OR_TIMEOUT','PROVIDER_SERVER_ERROR','INVALID_PROVIDER_RESPONSE','PROVIDER_REJECTED'].includes(errorCode);
+	const providerUnavailable=['AUTHENTICATION_FAILED','CREDENTIAL_REJECTED','SUBSCRIPTION_RESTRICTED','PLAN_OR_PRODUCT_ENTITLEMENT_REQUIRED','DATA_ENTITLEMENT_RESTRICTED','EXCHANGE_AGREEMENT_REQUIRED','ACCESS_FORBIDDEN_UNSPECIFIED','RATE_LIMITED','NETWORK_OR_TIMEOUT','PROVIDER_SERVER_ERROR','INVALID_PROVIDER_RESPONSE','PROVIDER_REJECTED'].includes(errorCode);
 	const retryAfter=(error instanceof Error&&'retryAfterMs'in error&&typeof error.retryAfterMs==='number')
 		?error.retryAfterMs:undefined;
 	const rateLimitErrors=(sameCredential?current.rateLimitErrors:0)+(errorCode==='RATE_LIMITED'?1:0);
@@ -203,6 +230,7 @@ function recordFailure(adapter:Adapter,error:unknown,responseTimeMs:number){
 		...(sameCredential&&current.lastSuccessfulRequestAt?{lastSuccessfulRequestAt:current.lastSuccessfulRequestAt}:{}),
 		...(sameCredential&&current.lastDataAt?{lastDataAt:current.lastDataAt}:{}),
 		...(providerUnavailable?{failureUntil:now+cooldown}:{}),errorCode,
+		...(error&&typeof error==='object'&&'status'in error&&typeof error.status==='number'?{httpStatus:error.status}:{}),
 		rateLimitErrors,
 		providerErrors:(sameCredential?current.providerErrors:0)+1,
 	});
@@ -214,9 +242,13 @@ function recordSuccess(adapter:Adapter,result:unknown,responseTimeMs:number){
 	const sameCredential=current?.fingerprint===fingerprint(adapter.key);
 	const dataAt=result&&typeof result==='object'&&'updatedAt'in result&&typeof result.updatedAt==='string'
 		?result.updatedAt
-		:undefined;
+		:Array.isArray(result)&&result.length>0&&typeof result[result.length-1]?.time==='number'
+			?new Date(result[result.length-1].time*1_000).toISOString()
+			:undefined;
+	const dataAge=dataAt?Date.now()-Date.parse(dataAt):undefined;
+	const staleQuote=Boolean(result&&typeof result==='object'&&'asset'in result&&dataAge!==undefined&&dataAge>5*60_000);
 	providerHealth.set(adapter.id,{
-		fingerprint:fingerprint(adapter.key),status:'CONNECTED',checkedAt:now,lastSuccessfulRequestAt:now,
+		fingerprint:fingerprint(adapter.key),status:staleQuote?'STALE_DATA':'CONNECTED',checkedAt:now,lastSuccessfulRequestAt:now,
 		responseTimeMs,
 		...(dataAt?{lastDataAt:dataAt}:sameCredential&&current.lastDataAt?{lastDataAt:current.lastDataAt}:{}),
 		rateLimitErrors:sameCredential?current.rateLimitErrors:0,
@@ -368,7 +400,8 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 	}
 	let staleQuote:MarketQuote|null=null;
 	for(const adapter of candidates){
-		if(isCircuitOpen(adapter)||isSymbolCircuitOpen(adapter,'quote',asset))continue;
+		if(isCircuitOpen(adapter)||isSymbolCircuitOpen(adapter,'quote',asset)||
+			staleQuoteCooldowns.has(symbolFailureKey(adapter,'quote',asset)))continue;
 		const cacheKey=`${adapter.id}:${fingerprint(adapter.key)}:${asset.exchange??'DEFAULT'}:${asset.ticker}:${asset.id}`;
 		const cached=quoteCache.get(cacheKey);
 		if(cached){
@@ -385,6 +418,7 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 				if(isFreshQuote(quote,asset)){recordQuoteObservation(asset,quote);return quote}
 				if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
 					staleQuote={...quote,isStale:true,staleReason:'Provider quote is older than five minutes.'};
+					staleQuoteCooldowns.set(symbolFailureKey(adapter,'quote',asset),true);
 				}
 			}catch{continue}
 			continue;
@@ -417,21 +451,26 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 }
 
 export async function getConfiguredMarketHistory(
-	asset:LiveMarketAsset,timeframe:TimeframeId,keys:MarketProviderKeys,
+	asset:LiveMarketAsset,timeframe:TimeframeId,keys:MarketProviderKeys,range?:MarketHistoryRange,
 ):Promise<{candles:MarketCandle[];source:string;exchange:string|null;isStale:boolean;staleReason?:string}|null>{
 	const selection=TIMEFRAMES.find(item=>item.id===timeframe)??TIMEFRAMES[0];
-	const end=new Date();
+	const end=range?.end??new Date();
 	const daysByRange:Record<string,number>={'1d':1,'5d':5,'1mo':31,'3mo':92,'1y':366,'5y':1827};
-	const start=selection.range==='ytd'
+	const start=range?.start??(selection.range==='ytd'
 		?new Date(Date.UTC(end.getUTCFullYear(),0,1))
-		:new Date(end.getTime()-(daysByRange[selection.range]??1)*86_400_000);
+		:new Date(end.getTime()-(daysByRange[selection.range]??1)*86_400_000));
+	if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||start>=end||end.getTime()>Date.now()+5_000)return null;
 	const candidates=adapters(keys).filter(adapter=>
 		adapter.getHistory&&adapter.categories.includes(asset.type)&&(!asset.exchange||adapter.supportsExchange)&&
 		(adapter.id!=='binance'||supportsBinanceHistoryAsset(asset))&&
+		(adapter.id!=='massive'||supportsMassiveHistoryAsset(asset))&&
 		(adapter.id!=='twelveData'||process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed),
 	);
 	const providerScope=candidates.map(adapter=>`${adapter.id}:${fingerprint(adapter.key)}`).join(',');
-	const cacheKey=`${providerScope}:${asset.exchange??'DEFAULT'}:${asset.ticker}:${asset.id}:${timeframe}:${selection.interval}`;
+	const rangeKey=range
+		?`${start.toISOString()}:${end.toISOString()}:${range.completedOnly?'completed':'all'}`
+		:selection.range;
+	const cacheKey=`${providerScope}:${asset.exchange??'DEFAULT'}:${asset.ticker}:${asset.id}:${timeframe}:${selection.interval}:${rangeKey}`;
 	const cached=historyCache.get(cacheKey);
 	if(cached&&cached.freshUntil>Date.now()){
 		return {candles:cached.candles,source:cached.source,exchange:cached.exchange,isStale:false};
@@ -463,15 +502,19 @@ export async function getConfiguredMarketHistory(
 					const raw=await adapter.getHistory!(asset,start.toISOString(),end.toISOString(),sourceInterval);
 					const normalized=normalizeChartCandles(raw);
 					if(!raw.length||normalized.length!==raw.length)throw new Error('NO_HISTORICAL_DATA');
-					if(normalized.some(candle=>candle.time*1_000>end.getTime()+5_000)){
-						throw new Error('INVALID_PROVIDER_RESPONSE');
-					}
-					if(sourceInterval==='1m'&&selection.interval==='3m')return aggregateChartCandles(normalized,'3m');
-					if(sourceInterval==='1h'&&selection.interval==='4h')return aggregateChartCandles(normalized,'4h');
+					const intervalMs=chartIntervalSeconds(sourceInterval)*1_000;
+					const eligible=normalized.filter(candle=>{
+						const openedAt=candle.time*1_000;
+						return openedAt>=start.getTime()&&openedAt<end.getTime()&&
+							(!range?.completedOnly||openedAt+intervalMs<=Math.min(end.getTime(),Date.now()));
+					});
+					if(!eligible.length)throw new Error('NO_HISTORICAL_DATA');
+					if(sourceInterval==='1m'&&selection.interval==='3m')return aggregateChartCandles(eligible,'3m');
+					if(sourceInterval==='1h'&&selection.interval==='4h')return aggregateChartCandles(eligible,'4h');
 					if(sourceInterval==='1d'&&['1wk','1mo'].includes(selection.interval)){
-						return aggregateChartCandles(normalized,selection.interval as '1wk'|'1mo');
+						return aggregateChartCandles(eligible,selection.interval as '1wk'|'1mo');
 					}
-					return normalized;
+					return eligible;
 				},0,()=>isSymbolCircuitOpen(adapter,'history',asset));
 				if(!candles.length)throw new Error('NO_HISTORICAL_DATA');
 				const historyTtlMs=Math.min(5*60_000,Math.max(15_000,chartIntervalSeconds(selection.interval)*1_000/4));
@@ -572,6 +615,7 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 	const configured=adapters(keys);
 	const byId=new Map(configured.map(adapter=>[adapter.id,adapter]));
 	const specs=[
+		{id:'massive' as const,name:'Massive',variable:'MASSIVE_API_KEY',categories:['INDEX','STOCK','FOREX','CRYPTO'],capabilities:['stock_nbbo','historical_ohlcv'],rateLimit:'Requests are paced to one per second; subscription and exchange entitlements vary.'},
 		{id:'twelveData' as const,name:'Twelve Data',variable:'TWELVE_DATA_API_KEY',categories:['STOCK','FOREX','CRYPTO'],capabilities:['quotes','intraday_candles','daily_weekly_monthly_history','symbol_search','technical_indicators','market_state'],rateLimit:'Requests are paced to one every 8 seconds; plan quotas and symbol access vary.'},
 		{id:'finnhub' as const,name:'Finnhub',variable:'FINNHUB_API_KEY',categories:['STOCK'],capabilities:['stock_quotes','stock_candles'],rateLimit:'Requests are paced to one per second; plan quotas and symbol access vary.'},
 		{id:'fmp' as const,name:'Financial Modeling Prep',variable:'FMP_API_KEY',categories:['STOCK','INDEX'],capabilities:['stock_quotes','index_quotes','historical_candles'],rateLimit:'Requests are paced to one per second; plan quotas and symbol access vary.'},
@@ -584,14 +628,18 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 			return {...spec,configured:true,status:'LICENSE_REVIEW_REQUIRED' as const,checkedAt:null,responseTimeMs:null};
 		}
 		const current=providerHealth.get(spec.id);
-		if(!options.force&&current?.fingerprint===fingerprint(adapter.key)&&current.status==='CONNECTED'){
-			return {...spec,configured:true,status:'CONNECTED' as const,checkedAt:current.checkedAt,
+		if(!options.force&&current?.fingerprint===fingerprint(adapter.key)&&
+			(current.status==='CONNECTED'||current.status==='STALE_DATA')){
+			return {...spec,configured:true,status:current.status,checkedAt:current.checkedAt,
+				...(current.status==='STALE_DATA'?{errorCode:'STALE_DATA'}:{}),
 				responseTimeMs:current.responseTimeMs,
 				lastSuccessfulRequestAt:current.lastSuccessfulRequestAt??null,lastDataAt:current.lastDataAt??null,
+				dataAgeMs:current.lastDataAt?Math.max(0,Date.now()-Date.parse(current.lastDataAt)):null,
 				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors};
 		}
 		if(!options.force&&current?.fingerprint===fingerprint(adapter.key)&&current.status==='ERROR'&&(current.failureUntil??0)>Date.now()){
 			return {...spec,configured:true,status:'ERROR' as const,checkedAt:current.checkedAt,errorCode:current.errorCode,
+				httpStatus:current.httpStatus??null,
 				responseTimeMs:current.responseTimeMs,
 				lastSuccessfulRequestAt:current.lastSuccessfulRequestAt??null,lastDataAt:current.lastDataAt??null,
 				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors};
@@ -602,13 +650,16 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 				id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK',currency:'USD',
 			}));
 			const health=providerHealth.get(spec.id);
-			return {...spec,configured:true,status:'CONNECTED' as const,checkedAt:health?.checkedAt??new Date().toISOString(),
+			const status=health?.status==='STALE_DATA'?'STALE_DATA' as const:'CONNECTED' as const;
+			return {...spec,configured:true,status,...(status==='STALE_DATA'?{errorCode:'STALE_DATA'}:{}),checkedAt:health?.checkedAt??new Date().toISOString(),
 				responseTimeMs:health?.responseTimeMs??null,
 				lastSuccessfulRequestAt:health?.lastSuccessfulRequestAt??null,lastDataAt:health?.lastDataAt??null,
+				dataAgeMs:health?.lastDataAt?Math.max(0,Date.now()-Date.parse(health.lastDataAt)):null,
 				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0};
 		}catch(error){
 			const health=providerHealth.get(spec.id);
 			return {...spec,configured:true,status:'ERROR' as const,checkedAt:health?.checkedAt??new Date().toISOString(),errorCode:errorCode(error),
+				httpStatus:health?.httpStatus??(error&&typeof error==='object'&&'status'in error&&typeof error.status==='number'?error.status:null),
 				responseTimeMs:health?.responseTimeMs??null,
 				lastSuccessfulRequestAt:health?.lastSuccessfulRequestAt??null,lastDataAt:health?.lastDataAt??null,
 				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0};

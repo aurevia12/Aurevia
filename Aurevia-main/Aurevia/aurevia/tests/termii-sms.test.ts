@@ -29,4 +29,24 @@ describe('Termii SMS delivery',()=>{
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify({message:'sent'}),{status:200})));
     await expect(sendTermiiSms('+2348012345678','Test')).rejects.toBeInstanceOf(TermiiSmsDeliveryError);
   });
+
+  it('rejects invalid phone numbers before calling Termii',async()=>{
+    process.env.TERMII_API_KEY='test-key';process.env.TERMII_SENDER_ID='AUREVIA';process.env.TERMII_BASE_URL='https://api.ng.termii.com';process.env.TERMII_SMS_ENABLED='true';
+    const fetchMock=vi.fn();
+    vi.stubGlobal('fetch',fetchMock);
+    await expect(sendTermiiSms('2348012345678','Test')).rejects.toMatchObject({
+      failureStage:'configuration',providerCode:'INVALID_RECIPIENT',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves a numeric provider retry-after on rate limits',async()=>{
+    process.env.TERMII_API_KEY='test-key';process.env.TERMII_SENDER_ID='AUREVIA';process.env.TERMII_BASE_URL='https://api.ng.termii.com';process.env.TERMII_SMS_ENABLED='true';
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response(JSON.stringify({code:'rate_limited'}),{
+      status:429,headers:{'retry-after':'90'},
+    })));
+    await expect(sendTermiiSms('+2348012345678','Test')).rejects.toMatchObject({
+      failureStage:'provider_response',httpStatus:429,retryAfterSeconds:90,
+    });
+  });
 });

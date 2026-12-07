@@ -10,6 +10,9 @@ const mocks=vi.hoisted(()=>({
 	managedNoticeUpdateMany:vi.fn(),
 	userFindMany:vi.fn(),
 	notificationCreateMany:vi.fn(),
+	notificationFindMany:vi.fn(),
+	pushOutboxCreateMany:vi.fn(),
+	notificationDeliveryCreateMany:vi.fn(),
 	termsAcceptanceFindMany:vi.fn(),
 	termsAcceptanceCount:vi.fn(),
 	legalAcceptanceFindMany:vi.fn(),
@@ -60,6 +63,9 @@ beforeEach(()=>{
 	mocks.managedNoticeUpdateMany.mockResolvedValue({count:1});
 	mocks.userFindMany.mockResolvedValue([{id:'user-1'},{id:'user-2'}]);
 	mocks.notificationCreateMany.mockResolvedValue({count:2});
+	mocks.notificationFindMany.mockResolvedValue([{id:'notification-1',userId:'user-1'},{id:'notification-2',userId:'user-2'}]);
+	mocks.pushOutboxCreateMany.mockResolvedValue({count:2});
+	mocks.notificationDeliveryCreateMany.mockResolvedValue({count:4});
 	mocks.termsAcceptanceFindMany.mockResolvedValue([]);
 	mocks.termsAcceptanceCount.mockResolvedValue(0);
 	mocks.legalAcceptanceFindMany.mockResolvedValue([]);
@@ -72,7 +78,9 @@ beforeEach(()=>{
 			findFirst:mocks.managedNoticeFindFirst,create:mocks.managedNoticeCreate,updateMany:mocks.managedNoticeUpdateMany,
 		},
 		user:{findMany:mocks.userFindMany},
-		notification:{createMany:mocks.notificationCreateMany},
+		notification:{createMany:mocks.notificationCreateMany,findMany:mocks.notificationFindMany},
+		pushOutbox:{createMany:mocks.pushOutboxCreateMany},
+		notificationDelivery:{createMany:mocks.notificationDeliveryCreateMany},
 		auditLog:{create:mocks.auditLogCreate},
 	}));
 });
@@ -144,6 +152,16 @@ describe('admin Notices & Conditions API',()=>{
 				expect.objectContaining({userId:'user-2',relatedEntity:'MANAGED_NOTICE',type:'ANNOUNCEMENT'}),
 			]),
 		}));
+		expect(mocks.pushOutboxCreateMany).toHaveBeenCalledWith({data:expect.arrayContaining([
+			{notificationId:'notification-1',userId:'user-1'},
+			{notificationId:'notification-2',userId:'user-2'},
+		]),skipDuplicates:true});
+		expect(mocks.notificationDeliveryCreateMany).toHaveBeenCalledWith({data:expect.arrayContaining([
+			{notificationId:'notification-1',userId:'user-1',channel:'EMAIL'},
+			{notificationId:'notification-1',userId:'user-1',channel:'SMS'},
+			{notificationId:'notification-2',userId:'user-2',channel:'EMAIL'},
+			{notificationId:'notification-2',userId:'user-2',channel:'SMS'},
+		]),skipDuplicates:true});
 	});
 
 	it('does not allow modifying a policy document after it has been published',async()=>{

@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {AlphaVantageMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider} from '@/lib/providers/fallback-market-data';
+import {AlphaVantageMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,MassiveMarketProvider,supportsMassiveHistoryAsset} from '@/lib/providers/fallback-market-data';
 import {TwelveDataMarketProvider} from '@/lib/providers/twelve-data-market-data';
 
 const asset={id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK' as const,currency:'USD'};
@@ -166,6 +166,50 @@ describe('market-data provider adapters',()=>{
 		]);
 		expect(String(fetcher.mock.calls[0][0])).toContain('function=TIME_SERIES_DAILY');
 		expect(String(fetcher.mock.calls[0][0])).toContain('apikey=alpha-test-secret');
+	});
+
+	it('requests normalized Massive stock history with UTC bounds and server-side authentication',async()=>{
+		const key='massive-history-test-key';
+		const timestamp=Date.now()-120_000;
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({
+			results:[{t:timestamp,o:190,h:193,l:189,c:192.5,v:1000}],
+		}),{status:200}));
+		const provider=new MassiveMarketProvider({apiKey:key,fetcher});
+
+		await expect(provider.getHistory(asset,new Date(timestamp-60_000).toISOString(),
+			new Date(timestamp+60_000).toISOString(),'1m')).resolves.toEqual([
+			{time:Math.floor(timestamp/1000),open:190,high:193,low:189,close:192.5,volume:1000},
+		]);
+		const [url,options]=fetcher.mock.calls[0];
+		expect(String(url)).toContain('/v2/aggs/ticker/AAPL/range/1/minute/');
+		expect(String(url)).toContain('adjusted=true');
+		expect(String(url)).toContain('sort=asc');
+		expect(String(url)).not.toContain(key);
+		expect(options?.headers).toMatchObject({Authorization:`Bearer ${key}`});
+	});
+
+	it('keeps supported Massive history symbols explicit and rejects unsupported intervals before requesting',async()=>{
+		const forex={id:'EURUSD',ticker:'EURUSD=X',name:'Euro / US Dollar',type:'FOREX' as const,currency:'USD'};
+		const unsupported={id:'XYZ',ticker:'XYZ-USD',name:'Unsupported asset',type:'CRYPTO' as const,currency:'USD'};
+		const fetcher=vi.fn();
+		const provider=new MassiveMarketProvider({apiKey:'massive-unsupported-test-key',fetcher});
+
+		expect(supportsMassiveHistoryAsset(asset)).toBe(true);
+		expect(supportsMassiveHistoryAsset(forex)).toBe(true);
+		expect(supportsMassiveHistoryAsset(unsupported)).toBe(false);
+		await expect(provider.getHistory(asset,'2026-11-01','2026-11-02','2m')).rejects.toThrow('does not support');
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+
+	it('reports Massive historical entitlement failures without leaking credentials or retrying',async()=>{
+		const key='massive-history-private-key';
+		const fetcher=vi.fn().mockResolvedValue(new Response('forbidden',{status:403}));
+		const provider=new MassiveMarketProvider({apiKey:key,fetcher});
+
+		const error=await provider.getHistory(asset,'2026-11-01','2026-11-02','1m').catch(value=>value);
+		expect(error).toMatchObject({code:'SUBSCRIPTION_RESTRICTED',status:403});
+		expect(error.message).not.toContain(key);
+		expect(fetcher).toHaveBeenCalledOnce();
 	});
 
 });

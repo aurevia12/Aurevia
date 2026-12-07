@@ -90,6 +90,7 @@ function configureVapid(){
 
 function preferenceEnabled(notification:{type:NotificationType;relatedEntity:string|null} ,preferences:{accountActivity:boolean;investmentUpdates:boolean;announcements:boolean}){
 	if(notification.relatedEntity==='PUSH_TEST')return true;
+	if(notification.type===NotificationType.SECURITY||notification.relatedEntity==='MANAGED_NOTICE_CRITICAL')return true;
 	if(notification.type===NotificationType.ANNOUNCEMENT)return preferences.announcements;
 	if(notification.relatedEntity==='INVESTMENT'||notification.type===NotificationType.TRADE||notification.type===NotificationType.MARKET)return preferences.investmentUpdates;
 	return preferences.accountActivity;

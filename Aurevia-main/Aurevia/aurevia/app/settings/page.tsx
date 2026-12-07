@@ -6,6 +6,7 @@ import Link from 'next/link';
 import {Activity,Bell,ChevronRight,CreditCard,Download,FileText,HeartHandshake,KeyRound,MessageCircle,Search,Settings2,ShieldCheck,Store,Trash2,UserRound,WalletCards} from 'lucide-react';
 import Nav from '@/components/Nav';
 import BrowserPushSettings from '@/components/BrowserPushSettings';
+import NotificationChannelPreferences from '@/components/NotificationChannelPreferences';
 import NotificationSoundSettingsPanel from '@/components/NotificationSoundSettings';
 import ThemeToggle from '@/components/ThemeToggle';
 import ProfileAvatar,{notifyProfileAvatarUpdated} from '@/components/ProfileAvatar';
@@ -228,6 +229,7 @@ export default function Settings(){
 					<AppearanceSettings />
 					<AccountAppPreferences/>
 					<NotificationSoundSettingsPanel/>
+					<NotificationChannelPreferences/>
 					<BrowserPushSettings/>
 				</div>}
 			</div>

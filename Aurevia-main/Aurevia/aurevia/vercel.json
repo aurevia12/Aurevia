@@ -12,6 +12,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/notification-delivery",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/news-feed",
       "schedule": "*/15 * * * *"
     }

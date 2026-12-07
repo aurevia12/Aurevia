@@ -2,6 +2,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import Nav from "@/components/Nav";
 import { useLocale } from "@/lib/i18n-context";
 import {MARKET_ASSETS,TIMEFRAMES,getMarketAssetForTradingSymbol,isExternalMarketDataSource,isMarketExecutionQuoteSource,type MarketQuote,type TimeframeId} from "@/lib/live-market";
@@ -684,7 +685,7 @@ export default function Trade() {
     <div data-section="trade">
       <Nav />
       <main className="trade-terminal trade-workspace">
-        <header className="account-heading trade-page-heading"><div><span className="account-kicker">{accountMode==='LOADING'?translate('restoringAccountMode'):`${accountMode} ACCOUNT · ${translate('tradingWorkspace')}`}</span><h1>{translate('tradeMarkets')}</h1></div><span className={`status-pill ${accountMode==='REAL'?'mode-real':'mode-demo'}`}>{accountMode==='LOADING'?'RESTORING':accountMode==='REAL'?'REAL ONLY':'DEMO ACCOUNT'}</span></header>
+        <header className="account-heading trade-page-heading"><div><span className="account-kicker">{accountMode==='LOADING'?translate('restoringAccountMode'):`${accountMode} ACCOUNT · ${translate('tradingWorkspace')}`}</span><h1>{translate('tradeMarkets')}</h1></div><div className="flex flex-wrap items-center gap-2"><Link className="btn bg-gold text-black" href="/day2">Day2 replay</Link><span className={`status-pill ${accountMode==='REAL'?'mode-real':'mode-demo'}`}>{accountMode==='LOADING'?'RESTORING':accountMode==='REAL'?'REAL ONLY':'DEMO ACCOUNT'}</span></div></header>
         {(accountMode==='REAL'||accountMode==='DEMO')?<>
         <div className="trade-workspace-grid grid gap-4 xl:grid-cols-[1fr_340px]">
           <section className="trade-market-card card min-h-[650px] p-5">

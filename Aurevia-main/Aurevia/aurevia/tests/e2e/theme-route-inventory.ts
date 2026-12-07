@@ -32,6 +32,7 @@ export const authenticatedRoutes=[
 	'/community',
 	'/dashboard',
 	'/deleted-items',
+	'/day2',
 	'/investments',
 	'/kyc',
 	'/markets',

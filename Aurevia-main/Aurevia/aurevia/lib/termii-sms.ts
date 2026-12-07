@@ -1,4 +1,5 @@
 import {getServerConfiguration} from '@/lib/config/env';
+import {isValidE164} from '@/lib/registration-validation';
 
 export class TermiiSmsDeliveryError extends Error {
   constructor(
@@ -6,6 +7,7 @@ export class TermiiSmsDeliveryError extends Error {
     readonly httpStatus:number|null,
     readonly providerCode:string|null=null,
     readonly underlyingErrorType:string|null=null,
+    readonly retryAfterSeconds:number|undefined=undefined,
   ) {
     super('SMS_DELIVERY_FAILED');
     this.name='TermiiSmsDeliveryError';
@@ -26,8 +28,8 @@ export async function sendTermiiSms(recipient:string,content:string){
   if(!config.termiiConfigured||!config.termiiApiKey||!config.termiiSenderId||!config.termiiBaseUrl){
     throw new TermiiSmsDeliveryError('configuration',null);
   }
-  const to=recipient.replace(/^\+/,'');
-  if(!/^\d{8,15}$/.test(to))throw new TermiiSmsDeliveryError('configuration',null,'INVALID_RECIPIENT');
+  if(!isValidE164(recipient))throw new TermiiSmsDeliveryError('configuration',null,'INVALID_RECIPIENT');
+  const to=recipient.slice(1);
   let response:Response;
   try{
     response=await fetch(`${config.termiiBaseUrl}/api/sms/send`,{
@@ -49,7 +51,14 @@ export async function sendTermiiSms(recipient:string,content:string){
     throw new TermiiSmsDeliveryError('transport',null,null,error instanceof Error?error.name:'UnknownError');
   }
   const result=await response.json().catch(()=>null) as {message_id?:unknown;code?:unknown;message?:unknown}|null;
-  if(!response.ok)throw new TermiiSmsDeliveryError('provider_response',response.status,safeProviderCode(result));
+  if(!response.ok){
+    const retryAfter=response.headers.get('retry-after');
+    const seconds=retryAfter?Number(retryAfter):NaN;
+    const retryAfterDate=retryAfter?Date.parse(retryAfter):NaN;
+    const retryDelay=Number.isFinite(seconds)?seconds:Number.isFinite(retryAfterDate)?(retryAfterDate-Date.now())/1000:NaN;
+    const retryAfterSeconds=Number.isFinite(retryDelay)?Math.min(Math.max(Math.ceil(retryDelay),1),3600):undefined;
+    throw new TermiiSmsDeliveryError('provider_response',response.status,safeProviderCode(result),null,retryAfterSeconds);
+  }
   const messageId=typeof result?.message_id==='string'||typeof result?.message_id==='number'?String(result.message_id):'';
   if(!messageId||messageId.length>180)throw new TermiiSmsDeliveryError('invalid_response',response.status);
   return messageId;

@@ -37,7 +37,7 @@ describe('shared outbound email delivery',()=>{
 			subject:'Account security',
 			text:'Test message',
 			html:'<p>Safe HTML</p>',
-		})).resolves.toEqual({sent:true,provider:'brevo'});
+		})).resolves.toEqual({sent:true,provider:'brevo',providerMessageId:'mock-id'});
 
 		expect(fetchMock).toHaveBeenCalledWith('https://api.brevo.com/v3/smtp/email',expect.objectContaining({
 			method:'POST',
@@ -152,7 +152,7 @@ describe('shared outbound email delivery',()=>{
 		vi.stubGlobal('fetch',fetchMock);
 
 		await expect(sendEmail({to:'person@example.invalid',subject:'Test',text:'Test'}))
-			.resolves.toEqual({sent:true,provider:'brevo'});
+			.resolves.toEqual({sent:true,provider:'brevo',providerMessageId:'mock-id'});
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 
 		fetchMock.mockReset().mockResolvedValue(new Response('rate limited',{status:429}));
@@ -165,6 +165,20 @@ describe('shared outbound email delivery',()=>{
 		expect(isEmailConfigured()).toBe(false);
 		await expect(sendEmail({to:'person@example.invalid',subject:'Test',text:'Test'}))
 			.resolves.toMatchObject({sent:false,reason:'not-configured',provider:'none'});
+	});
+
+	it('rejects invalid recipient addresses and successful responses without a provider message id',async()=>{
+		vi.stubEnv('BREVO_API_KEY','test-brevo-key');
+		vi.stubEnv('BREVO_SENDER_EMAIL','verified@example.invalid');
+		vi.stubEnv('BREVO_SENDER_NAME','Aurevia');
+		const fetchMock=vi.fn().mockResolvedValue(new Response(JSON.stringify({}),{status:201}));
+		vi.stubGlobal('fetch',fetchMock);
+
+		await expect(sendEmail({to:'not-an-email',subject:'Test',text:'Test'}))
+			.resolves.toMatchObject({sent:false,reason:'invalid-recipient'});
+		expect(fetchMock).not.toHaveBeenCalled();
+		await expect(sendEmail({to:'person@example.invalid',subject:'Test',text:'Test'}))
+			.resolves.toMatchObject({sent:false,reason:'invalid-response',providerCode:'MESSAGE_ID_MISSING'});
 	});
 
 	it('falls back to Brevo SMTP when the API rejects the request',async()=>{
@@ -185,7 +199,7 @@ describe('shared outbound email delivery',()=>{
 			to:'person@example.invalid',
 			subject:'Account security',
 			text:'Test message',
-		})).resolves.toEqual({sent:true,provider:'smtp'});
+		})).resolves.toEqual({sent:true,provider:'smtp',providerMessageId:'smtp-message-id'});
 		expect(smtpMocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({
 			host:'smtp-relay.brevo.com',
 			port:587,

@@ -102,7 +102,7 @@ export type MarketProviderDiagnostic={
 	providerCode?:string;
 };
 export type MarketHistoryDiagnostics={
-	selectedProvider:'Twelve Data'|'Finnhub'|'Alpha Vantage'|'Financial Modeling Prep'|'Binance'|'Yahoo Finance'|'none';
+	selectedProvider:'Massive'|'Twelve Data'|'Finnhub'|'Alpha Vantage'|'Financial Modeling Prep'|'Binance'|'Yahoo Finance'|'none';
 	providers:Record<string,MarketProviderDiagnostic>;
 };
 
@@ -118,8 +118,9 @@ export function getMarketAsset(id:string){
 }
 
 export function getMarketAssetForTradingSymbol(symbol:string){
-	const normalized=symbol.toUpperCase().replace(/[^A-Z0-9]/g,'');
-	return MARKET_ASSETS.find(asset=>[asset.id,asset.ticker].some(value=>value.toUpperCase().replace(/[^A-Z0-9]/g,'')===normalized));
+	const normalize=(value:string)=>value.toUpperCase().replace(/=X$/,'').replace(/[^A-Z0-9]/g,'');
+	const normalized=normalize(symbol);
+	return MARKET_ASSETS.find(asset=>[asset.id,asset.ticker].some(value=>normalize(value)===normalized));
 }
 
 export function isExternalMarketDataSource(source:string){

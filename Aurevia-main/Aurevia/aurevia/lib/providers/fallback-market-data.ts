@@ -2,6 +2,7 @@ import type {LiveMarketAsset,MarketCandle,MarketQuote} from '@/lib/live-market';
 import {MarketProviderHttpError,candlesFromRows,finiteNumber,normalizedTimestamp,requestMarketProviderJson} from './market-data-http';
 
 type ProviderOptions={apiKey:string;fetcher?:typeof fetch};
+type MassiveProviderOptions=ProviderOptions&{baseUrl?:string};
 type QuoteFields={
 	price:unknown;
 	change?:unknown;
@@ -18,6 +19,36 @@ const fmpIndexSymbols:Record<string,string>={
 	DJI:'^DJI',SPX:'^GSPC',NASDAQ:'^IXIC',SP100:'^OEX',NDX:'^NDX',
 	DAX:'^GDAXI',IBEX:'^IBEX',NIKKEI:'^N225',MERV:'^MERV',
 };
+const massiveIndexSymbols:Record<string,string>={
+	DJI:'I:DJI',SPX:'I:SPX',NASDAQ:'I:COMP',SP100:'I:OEX',NDX:'I:NDX',
+};
+const massiveCryptoSymbols:Record<string,string>={
+	BTC:'X:BTC-USD',ETH:'X:ETH-USD',SOL:'X:SOL-USD',XRP:'X:XRP-USD',DOGE:'X:DOGE-USD',
+	ADA:'X:ADA-USD',AVAX:'X:AVAX-USD',LINK:'X:LINK-USD',LTC:'X:LTC-USD',DOT:'X:DOT-USD',
+	BNB:'X:BNB-USD',SHIB:'X:SHIB-USD',
+};
+const massiveIntervals:Record<string,{multiplier:number;timespan:string}>={
+	'1m':{multiplier:1,timespan:'minute'},'3m':{multiplier:3,timespan:'minute'},
+	'5m':{multiplier:5,timespan:'minute'},'15m':{multiplier:15,timespan:'minute'},
+	'30m':{multiplier:30,timespan:'minute'},'1h':{multiplier:1,timespan:'hour'},
+	'4h':{multiplier:4,timespan:'hour'},'1d':{multiplier:1,timespan:'day'},
+	'1wk':{multiplier:1,timespan:'week'},'1mo':{multiplier:1,timespan:'month'},
+};
+
+function massiveTicker(asset:LiveMarketAsset){
+	if(asset.type==='STOCK'&&/^[A-Z][A-Z0-9.-]{0,14}$/i.test(asset.ticker))return asset.ticker.toUpperCase();
+	if(asset.type==='INDEX')return massiveIndexSymbols[asset.id.toUpperCase()];
+	if(asset.type==='CRYPTO'&&asset.currency==='USD')return massiveCryptoSymbols[asset.id.toUpperCase()];
+	if(asset.type==='FOREX'){
+		const pair=asset.ticker.toUpperCase().replace(/=X$/,'').replace(/[^A-Z]/g,'');
+		if(/^[A-Z]{6}$/.test(pair))return `C:${pair}`;
+	}
+	return undefined;
+}
+
+export function supportsMassiveHistoryAsset(asset:LiveMarketAsset){
+	return Boolean(massiveTicker(asset));
+}
 
 function quoteFromFields(asset:LiveMarketAsset,source:string,fields:QuoteFields):MarketQuote{
 	const price=finiteNumber(fields.price);
@@ -142,6 +173,57 @@ export class FinnhubMarketProvider{
 			}];
 		});
 		return candlesFromRows(rows,{time:'time',open:'open',high:'high',low:'low',close:'close',volume:'volume'});
+	}
+}
+
+export class MassiveMarketProvider{
+	readonly name='Massive';
+	constructor(private readonly options:MassiveProviderOptions){}
+	async getHistory(asset:LiveMarketAsset,from:string,to:string,interval:string):Promise<MarketCandle[]>{
+		const ticker=massiveTicker(asset);
+		const selection=massiveIntervals[interval];
+		const start=Date.parse(from),end=Date.parse(to);
+		if(!ticker||!selection||!Number.isFinite(start)||!Number.isFinite(end)||start>=end){
+			throw new Error('Massive does not support this instrument, interval, or history range.');
+		}
+		const baseUrl=this.options.baseUrl||'https://api.massive.com';
+		const base=new URL(baseUrl);
+		const candles:MarketCandle[]=[];
+		let nextUrl:string|undefined;
+		for(let page=0;page<4;page++){
+			const url=nextUrl?new URL(nextUrl):new URL(
+				`v2/aggs/ticker/${encodeURIComponent(ticker)}/range/${selection.multiplier}/${selection.timespan}/${start}/${end}`,
+				`${base.origin}/`,
+			);
+			if(url.origin!==base.origin)throw new MarketProviderHttpError(this.name,undefined,'INVALID_PROVIDER_RESPONSE');
+			if(!nextUrl){
+				url.searchParams.set('adjusted','true');
+				url.searchParams.set('sort','asc');
+				url.searchParams.set('limit','50000');
+			}
+			const data=await requestMarketProviderJson(
+				this.name,url.toString(),this.options.fetcher,{'Authorization':`Bearer ${this.options.apiKey}`},
+			);
+			const rows=data.results;
+			if(rows!==undefined&&!Array.isArray(rows)){
+				throw new MarketProviderHttpError(this.name,undefined,'INVALID_PROVIDER_RESPONSE');
+			}
+			for(const row of (rows??[]) as unknown[]){
+				if(!row||typeof row!=='object'||Array.isArray(row))continue;
+				const values=row as Record<string,unknown>;
+				const timestamp=finiteNumber(values.t);
+				if(timestamp===null||timestamp<0)continue;
+				candles.push(...candlesFromRows([{
+					time:new Date(timestamp).toISOString(),
+					open:values.o,high:values.h,low:values.l,close:values.c,volume:values.v,
+				}],{time:'time',open:'open',high:'high',low:'low',close:'close',volume:'volume'}));
+			}
+			const candidate=data.next_url;
+			if(typeof candidate!=='string'||!candidate)break;
+			nextUrl=new URL(candidate,base).toString();
+		}
+		if(!candles.length)throw new MarketProviderHttpError(this.name,undefined,'NO_HISTORICAL_DATA');
+		return candles;
 	}
 }
 

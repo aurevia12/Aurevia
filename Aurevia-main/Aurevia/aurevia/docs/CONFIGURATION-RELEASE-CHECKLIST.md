@@ -20,6 +20,10 @@
 | SMS verification | `TERMII_SMS_ENABLED`, `TERMII_API_KEY`, `TERMII_SENDER_ID`, `TERMII_BASE_URL` | SMS is disabled and the API key/sender ID are absent. No SMS was sent. |
 | Encryption | `AI_SECRETS_ENCRYPTION_KEY`, `KYC_ENCRYPTION_KEY`, `TOTP_ENCRYPTION_KEY`, `WITHDRAWAL_DESTINATION_ENCRYPTION_KEY`, `PUSH_SUBSCRIPTION_ENCRYPTION_KEY` | Present. Validate key format and preserve the original keys during deployment; never rotate without the corresponding encrypted-data recovery plan. |
 
+The durable email/SMS notification queue is processed by `GET /api/cron/notification-delivery` with `Authorization: Bearer $CRON_SECRET`; the route is scheduled every minute in `vercel.json`. A Render deployment needs an authorized cron job calling the same endpoint. `SENT` means the provider accepted the request and returned its message identifier; it does not guarantee delivery to a recipient's device. Web Push uses the existing `NEXT_PUBLIC_VAPID_PUBLIC_KEY` variable (not `VAPID_PUBLIC_KEY`) together with server-only `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT`.
+
+**Local name-only re-check (2026-12-07):** Brevo key and sender variables, Termii key/base URL/sender variables, the existing VAPID variables, and the push-subscription encryption key are present in the local environment. The Termii enable switch is unset, and the configured sender value has a valid format only; registration and provider authentication were not re-verified. No credentials were printed or provider requests sent. Render and Codespaces settings were not accessible for independent inspection from this workspace.
+
 ## Required manual actions
 
 1. In the main Supabase project's server environment, set its project URL as `SUPABASE_URL` and its modern secret key as server-only `SUPABASE_SECRET_KEY` (or use the legacy `SUPABASE_SERVICE_ROLE_KEY`). Never expose either elevated key to the browser or put a publishable/anon key in a service-role variable.

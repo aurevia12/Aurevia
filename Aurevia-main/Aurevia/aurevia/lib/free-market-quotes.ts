@@ -45,6 +45,18 @@ export type FreeTopOfBook={
 	isStale:boolean;
 };
 
+export type MassiveProviderDiagnostic={
+	configured:boolean;
+	status:'NOT_CONFIGURED'|'NOT_CHECKED'|'CONNECTED'|'ERROR';
+	endpoint:string|null;
+	checkedAt:string|null;
+	httpStatus:number|null;
+	errorCode:string|null;
+	dataTimestamp:string|null;
+	dataAgeMs:number|null;
+	remainingQuota:string|null;
+};
+
 const MAX_QUOTE_AGE_MS=5*60_000;
 const BINANCE_PUBLIC_API_BASE_URL='https://data-api.binance.vision/api/v3';
 const MASSIVE_API_BASE_URL='https://api.massive.com';
@@ -58,6 +70,7 @@ const COINGECKO_RATE_LIMIT_FALLBACK_MS=60_000;
 const COINGECKO_MAX_RATE_LIMIT_COOLDOWN_MS=5*60_000;
 const FREE_PROVIDER_MAX_COOLDOWN_MS=15*60_000;
 const freeProviderCooldowns=new Map<string,{until:number;failures:number}>();
+const massiveDiagnostics=new Map<string,Omit<MassiveProviderDiagnostic,'configured'|'dataAgeMs'>&{dataTimestamp:string|null}>();
 const coinGeckoResponseCache=new Map<string,{value:unknown;expiresAt:number}>();
 const coinGeckoResponseRequests=new Map<string,Promise<unknown|null>>();
 let coinGeckoRequestQueue:Promise<void>=Promise.resolve();
@@ -66,6 +79,7 @@ let coinGeckoRateLimitedUntil=0;
 
 export function resetFreeProviderCooldownsForTests(){
 	freeProviderCooldowns.clear();
+	massiveDiagnostics.clear();
 }
 
 function quoteTimestamp(value:unknown,multiplier=1){
@@ -244,6 +258,39 @@ function providerCooldownKey(url:string,headers:Record<string,string>){
 	return `${new URL(url).hostname}:${createHash('sha256').update(credential).digest('hex')}`;
 }
 
+function massiveDiagnosticKey(apiKey:string,apiBaseUrl=MASSIVE_API_BASE_URL){
+	return providerCooldownKey(`${apiBaseUrl.replace(/\/+$/,'')}/v2/last/nbbo/AAPL`,{Authorization:`Bearer ${apiKey}`});
+}
+
+export function getMassiveProviderDiagnostic(apiKey='',apiBaseUrl=MASSIVE_API_BASE_URL):MassiveProviderDiagnostic{
+	if(!apiKey)return {
+		configured:false,status:'NOT_CONFIGURED',endpoint:null,checkedAt:null,httpStatus:null,errorCode:null,
+		dataTimestamp:null,dataAgeMs:null,remainingQuota:null,
+	};
+	const key=massiveDiagnosticKey(apiKey,apiBaseUrl);
+	const diagnostic=massiveDiagnostics.get(key);
+	return {
+		configured:true,status:diagnostic?.status??'NOT_CHECKED',
+		endpoint:diagnostic?.endpoint??'/v2/last/nbbo/AAPL',
+		checkedAt:diagnostic?.checkedAt??null,httpStatus:diagnostic?.httpStatus??null,
+		errorCode:diagnostic?.errorCode??null,dataTimestamp:diagnostic?.dataTimestamp??null,
+		dataAgeMs:diagnostic?.dataTimestamp?Math.max(0,Date.now()-Date.parse(diagnostic.dataTimestamp)):null,
+		remainingQuota:diagnostic?.remainingQuota??null,
+	};
+}
+
+function setMassiveDiagnostic(
+	key:string,
+	diagnostic:Omit<MassiveProviderDiagnostic,'configured'|'dataAgeMs'>,
+){
+	massiveDiagnostics.delete(key);
+	massiveDiagnostics.set(key,diagnostic);
+	if(massiveDiagnostics.size>100){
+		const oldest=massiveDiagnostics.keys().next().value;
+		if(oldest!==undefined)massiveDiagnostics.delete(oldest);
+	}
+}
+
 function providerRetryAfter(response:Response){
 	const value=response.headers.get('retry-after')?.trim();
 	if(!value)return 0;
@@ -324,6 +371,7 @@ async function fetchMassiveJson(url:string,apiKey:string,symbol:string):Promise<
 	if(cooldown&&cooldown.until>Date.now())return null;
 	const controller=new AbortController();
 	const timer=setTimeout(()=>controller.abort(),2_000);
+	const endpoint=new URL(url).pathname;
 	try{
 		const response=await fetch(url,{
 			signal:controller.signal,
@@ -336,22 +384,38 @@ async function fetchMassiveJson(url:string,apiKey:string,symbol:string):Promise<
 		});
 		if(!response.ok){
 			const responseBody=await response.text();
+			const errorCode=classifyMassiveHttpFailure(response.status,responseBody);
 			if(response.status===429||response.status===401||response.status===403||response.status>=500){
 				setFreeProviderCooldown(cooldownKey,providerRetryAfter(response));
 			}
+			setMassiveDiagnostic(cooldownKey,{
+				status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,errorCode,
+				dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
+				remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
+			});
 			console.warn('[market-data] Massive provider request failed.',{
 				provider:'Massive',
 				symbol,
 				httpStatus:response.status,
-				errorCode:classifyMassiveHttpFailure(response.status,responseBody),
+				errorCode,
 			});
 			return null;
 		}
 		freeProviderCooldowns.delete(cooldownKey);
+		setMassiveDiagnostic(cooldownKey,{
+			status:'CONNECTED',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,errorCode:null,
+			dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
+			remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
+		});
 		try{
 			return await response.json();
 		}catch{
 			setFreeProviderCooldown(cooldownKey);
+			setMassiveDiagnostic(cooldownKey,{
+				status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,
+				errorCode:'INVALID_PROVIDER_RESPONSE',dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
+				remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
+			});
 			console.warn('[market-data] Massive provider returned invalid JSON.',{
 				provider:'Massive',symbol,errorCode:'INVALID_PROVIDER_RESPONSE',
 			});
@@ -359,6 +423,10 @@ async function fetchMassiveJson(url:string,apiKey:string,symbol:string):Promise<
 		}
 	}catch{
 		setFreeProviderCooldown(cooldownKey);
+		setMassiveDiagnostic(cooldownKey,{
+			status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:null,errorCode:'NETWORK_OR_TIMEOUT',
+			dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,remainingQuota:null,
+		});
 		console.warn('[market-data] Massive provider request failed.',{
 			provider:'Massive',symbol,errorCode:'REQUEST_FAILED',
 		});
@@ -422,12 +490,33 @@ async function topOfBookMassive(
 		status?:string;
 		results?:{p?:number;P?:number;t?:number};
 	}|null;
-	if(data?.status!=='OK')return null;
+	if(data?.status!=='OK'){
+		const key=massiveDiagnosticKey(apiKey,apiBaseUrl);
+		setMassiveDiagnostic(key,{
+			status:'ERROR',endpoint:new URL(url).pathname,checkedAt:new Date().toISOString(),httpStatus:200,
+			errorCode:'PROVIDER_REJECTED',dataTimestamp:massiveDiagnostics.get(key)?.dataTimestamp??null,
+			remainingQuota:massiveDiagnostics.get(key)?.remainingQuota??null,
+		});
+		return null;
+	}
 	const bid=data?.results?.p;
 	const ask=data?.results?.P;
 	const timestamp=quoteTimestamp(data?.results?.t,1e-6);
 	if(typeof bid!=='number'||!Number.isFinite(bid)||bid<=0||
-		typeof ask!=='number'||!Number.isFinite(ask)||ask<=0||bid>ask||!timestamp)return null;
+		typeof ask!=='number'||!Number.isFinite(ask)||ask<=0||bid>ask||!timestamp){
+		const key=massiveDiagnosticKey(apiKey,apiBaseUrl);
+		setMassiveDiagnostic(key,{
+			status:'ERROR',endpoint:new URL(url).pathname,checkedAt:new Date().toISOString(),httpStatus:200,
+			errorCode:'INVALID_PROVIDER_RESPONSE',dataTimestamp:massiveDiagnostics.get(key)?.dataTimestamp??null,
+			remainingQuota:massiveDiagnostics.get(key)?.remainingQuota??null,
+		});
+		return null;
+	}
+	const key=massiveDiagnosticKey(apiKey,apiBaseUrl);
+	setMassiveDiagnostic(key,{
+		status:'CONNECTED',endpoint:new URL(url).pathname,checkedAt:new Date().toISOString(),httpStatus:200,errorCode:null,
+		dataTimestamp:timestamp.updatedAt,remainingQuota:massiveDiagnostics.get(key)?.remainingQuota??null,
+	});
 	return {bid,ask,...timestamp,source:'Massive',timestampKind:'PROVIDER'};
 }
 

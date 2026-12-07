@@ -24,6 +24,16 @@ enum AccountMode {
   REAL
 }
 
+enum Day2ReplayStatus {
+  WAITING
+  RUNNING
+  COMPLETED
+}
+
+enum Day2OrderStatus {
+  FILLED
+}
+
 enum GenderSelection {
   FEMALE
   MALE
@@ -272,6 +282,19 @@ enum PushDeliveryStatus {
   FAILED
 }
 
+enum NotificationDeliveryChannel {
+  EMAIL
+  SMS
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  SKIPPED
+}
+
 enum VerificationChannel {
   EMAIL
   SMS
@@ -402,6 +425,9 @@ model User {
   updatedAt                        DateTime                          @updatedAt
   orders                           Order[]
   positions                        Position[]
+  day2Accounts                     Day2Account[]
+  day2Orders                       Day2Order[]
+  day2Positions                    Day2Position[]
   funding                          FundingRequest[]
   initiatedFundingApprovals        FundingRequest[]                  @relation("FundingApprovalInitiator")
   initiatedWithdrawalCompletions   FundingRequest[]                  @relation("WithdrawalCompletionInitiator")
@@ -422,8 +448,10 @@ model User {
   notifications                    Notification[]
   activityVisibilityPreferences    ActivityVisibilityPreference[]
   pushPreference                   PushPreference?
+  notificationPreference           NotificationPreference?
   pushSubscriptions                PushSubscription[]
   pushOutbox                       PushOutbox[]
+  notificationDeliveries           NotificationDelivery[]
   kycEmailOutbox                   KycEmailOutbox[]
   withdrawalApprovalSmsOutbox      WithdrawalApprovalSmsOutbox[]
   verificationCode                 VerificationCode?
@@ -731,6 +759,7 @@ model Notification {
   dedupeKey     String           @unique
   createdAt     DateTime         @default(now())
   pushOutbox    PushOutbox?
+  deliveries    NotificationDelivery[]
 
   @@index([userId, isRead, createdAt])
   @@index([userId, archivedAt, createdAt])
@@ -765,6 +794,20 @@ model PushPreference {
   updatedAt         DateTime @updatedAt
 }
 
+model NotificationPreference {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emailEnabled          Boolean  @default(true)
+  smsEnabled            Boolean  @default(false)
+  tradingAlerts         Boolean  @default(true)
+  securityAlerts        Boolean  @default(true)
+  accountAlerts         Boolean  @default(true)
+  marketingAnnouncements Boolean @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
 model PushSubscription {
   id           String         @id @default(cuid())
   userId       String
@@ -797,6 +840,28 @@ model PushOutbox {
   deliveries     PushDelivery[]
 
   @@index([status, nextAttemptAt, createdAt])
+}
+
+model NotificationDelivery {
+  id                String                       @id @default(cuid())
+  notificationId    String
+  notification      Notification                 @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel           NotificationDeliveryChannel
+  status            NotificationDeliveryStatus   @default(PENDING)
+  attempts          Int                          @default(0)
+  nextAttemptAt     DateTime                     @default(now())
+  lockedAt          DateTime?
+  deliveredAt       DateTime?
+  providerMessageId String?                      @db.VarChar(180)
+  lastErrorCode     String?                      @db.VarChar(80)
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
+
+  @@unique([notificationId, channel])
+  @@index([status, nextAttemptAt, createdAt])
+  @@index([userId, channel, createdAt])
 }
 
 model KycEmailOutbox {
@@ -1093,6 +1158,135 @@ model Instrument {
   orders     Order[]
   positions  Position[]
   candles    Candle[]
+  day2Datasets Day2MarketDataset[]
+  day2Orders Day2Order[]
+  day2Positions Day2Position[]
+}
+
+model Day2ReplayControl {
+  id               Int               @id @default(1)
+  currentSessionId String?           @unique
+  currentSession   Day2ReplaySession? @relation(fields: [currentSessionId], references: [id], onDelete: Restrict)
+  updatedAt        DateTime          @updatedAt
+}
+
+model Day2ReplaySession {
+  id                String             @id @default(cuid())
+  historicalStartAt DateTime
+  historicalEndAt   DateTime
+  replayStartedAt   DateTime?
+  status            Day2ReplayStatus   @default(WAITING)
+  completedAt       DateTime?
+  createdAt         DateTime           @default(now())
+  control           Day2ReplayControl?
+  datasets          Day2MarketDataset[]
+  accounts          Day2Account[]
+  orders            Day2Order[]
+  positions         Day2Position[]
+
+  @@index([status, createdAt])
+}
+
+model Day2MarketDataset {
+  id                String           @id @default(cuid())
+  sessionId         String
+  session           Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  instrumentId      String
+  instrument        Instrument       @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
+  symbol            String
+  assetType         String
+  currency          String
+  source            String
+  exchange          String?
+  takerFee          Decimal          @db.Decimal(10, 6)
+  historicalStartAt DateTime
+  historicalEndAt   DateTime
+  retrievedAt       DateTime         @default(now())
+  firstCandleAt     DateTime
+  lastCandleAt      DateTime
+  candleCount       Int
+  gapCount          Int              @default(0)
+  datasetHash       String           @db.Char(64)
+  candles           Json
+  orders            Day2Order[]
+  positions         Day2Position[]
+
+  @@unique([sessionId, instrumentId])
+  @@index([instrumentId])
+  @@index([sessionId, symbol])
+}
+
+model Day2Account {
+  id              String           @id @default(cuid())
+  userId          String
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId       String
+  session         Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  startingBalance Decimal          @db.Decimal(30, 10)
+  cashBalance     Decimal          @db.Decimal(30, 10)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  orders          Day2Order[]
+  positions       Day2Position[]
+
+  @@unique([userId, sessionId])
+  @@index([sessionId])
+}
+
+model Day2Order {
+  id                  String           @id @default(cuid())
+  userId              String
+  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId           String
+  session             Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  account             Day2Account      @relation(fields: [userId, sessionId], references: [userId, sessionId], onDelete: Cascade)
+  datasetId           String
+  dataset             Day2MarketDataset @relation(fields: [datasetId], references: [id], onDelete: Restrict)
+  instrumentId        String
+  instrument          Instrument       @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
+  side                OrderSide
+  status              Day2OrderStatus  @default(FILLED)
+  quantity            Decimal          @db.Decimal(30, 10)
+  fillPrice           Decimal          @db.Decimal(30, 10)
+  fee                 Decimal          @db.Decimal(30, 10)
+  allocatedEntryFees  Decimal          @default(0) @db.Decimal(30, 10)
+  realizedPnl         Decimal          @default(0) @db.Decimal(30, 10)
+  percentageReturn    Decimal?         @db.Decimal(20, 10)
+  candleOpenedAt      DateTime
+  historicalAt        DateTime
+  dataSource          String
+  idempotencyKey      String           @unique
+  createdAt           DateTime         @default(now())
+
+  @@index([userId, sessionId, createdAt])
+  @@index([datasetId])
+  @@index([instrumentId])
+}
+
+model Day2Position {
+  id                  String           @id @default(cuid())
+  userId              String
+  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId           String
+  session             Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  account             Day2Account      @relation(fields: [userId, sessionId], references: [userId, sessionId], onDelete: Cascade)
+  datasetId           String
+  dataset             Day2MarketDataset @relation(fields: [datasetId], references: [id], onDelete: Restrict)
+  instrumentId        String
+  instrument          Instrument       @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
+  quantity            Decimal          @db.Decimal(30, 10)
+  entryPrice          Decimal          @db.Decimal(30, 10)
+  entryFeesRemaining  Decimal          @default(0) @db.Decimal(30, 10)
+  realizedPnl         Decimal          @default(0) @db.Decimal(30, 10)
+  status              PositionStatus   @default(OPEN)
+  openedAt            DateTime
+  closedAt            DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  @@index([userId, sessionId, status])
+  @@index([datasetId])
+  @@index([instrumentId])
 }
 
 model Candle {

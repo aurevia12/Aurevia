@@ -6,7 +6,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import {useSession} from 'next-auth/react';
 import {Camera,CheckCircle2,ChevronLeft,ChevronRight,LoaderCircle,RefreshCw,ScanLine,ShieldCheck,SwitchCamera,Upload,Zap} from 'lucide-react';
-import {parseKycIdentityInformation} from '@/lib/kyc-identity';
+import {parseKycIdentityInformation} from '@/lib/kyc-identity-validation';
 import {getKycImageValidationError} from '@/lib/kyc-client-validation';
 import {encryptedFileOverheadBytes} from '@/lib/file-encryption';
 import {encryptPrivateFileUpload,loadPrivateFileEncryptionContext,validateKycImageForEncryption} from '@/lib/private-file-client';

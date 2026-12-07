@@ -1,14 +1,17 @@
 import {getServerConfiguration} from './config/env';
 import {renderAureviaEmail} from './email-template';
+import {z} from 'zod';
 
 export type EmailProvider='brevo'|'smtp'|'none';
-export type EmailFailureReason='not-configured'|'failed'|'timeout'|'network-error'|'provider-rejected';
+export type EmailFailureReason='not-configured'|'failed'|'timeout'|'network-error'|'provider-rejected'|'invalid-recipient'|'invalid-sender'|'invalid-response';
 export type EmailDelivery={
 	sent:boolean;
 	reason?:EmailFailureReason;
 	provider?:EmailProvider;
 	httpStatus?:number;
 	providerCode?:string;
+	providerMessageId?:string;
+	retryAfterSeconds?:number;
 };
 export type EmailDeliveryStatus='sent'|'not-configured'|'failed';
 
@@ -30,6 +33,18 @@ function safeProviderCode(value:unknown){
 		:undefined;
 }
 
+function retryAfterSeconds(response:Response){
+	const value=response.headers.get('retry-after');
+	if(!value)return undefined;
+	const seconds=Number(value);
+	if(Number.isFinite(seconds))return Math.min(Math.max(Math.ceil(seconds),1),3600);
+	const date=Date.parse(value);
+	if(!Number.isFinite(date))return undefined;
+	return Math.min(Math.max(Math.ceil((date-Date.now())/1000),1),3600);
+}
+
+const emailAddressSchema=z.email().max(254);
+
 /** True when Brevo API or SMTP is configured in env. */
 export function isEmailConfigured(){
 	return getServerConfiguration().email.configured;
@@ -46,6 +61,7 @@ export function isBrevoEmailDeliveryAvailable(){
 
 export async function sendEmail(input:{to:string;subject:string;text:string;html?:string},options:{brevoOnly?:boolean}={}):Promise<EmailDelivery>{
 	const config=getServerConfiguration().email;
+	if(!emailAddressSchema.safeParse(input.to).success)return {sent:false,reason:'invalid-recipient'};
 
 	const subject=input.subject.replace(/[\r\n]+/g,' ').slice(0,200);
 	const html=input.html||renderAureviaEmail({
@@ -55,6 +71,7 @@ export async function sendEmail(input:{to:string;subject:string;text:string;html
 
 	async function sendBrevoApi():Promise<EmailDelivery>{
 		if(!config.brevoApiKey||!config.senderEmail||!config.senderName)return {sent:false,provider:'brevo',reason:'not-configured'};
+		if(!emailAddressSchema.safeParse(config.senderEmail).success)return {sent:false,provider:'brevo',reason:'invalid-sender'};
 		try{
 		let response:Response|undefined;
 		for(let attempt=0;attempt<2;attempt++){
@@ -85,6 +102,7 @@ export async function sendEmail(input:{to:string;subject:string;text:string;html
 		if(!response)throw new Error('Brevo did not return a response.');
 		if(!response.ok){
 			const result=await response.clone().json().catch(()=>null) as unknown;
+			const retryDelay=retryAfterSeconds(response);
 			console.error('Brevo transactional email delivery failed.',{
 				httpStatus:response.status,
 				...(safeProviderCode(result)?{providerCode:safeProviderCode(result)}:{}),
@@ -95,9 +113,14 @@ export async function sendEmail(input:{to:string;subject:string;text:string;html
 				reason:'provider-rejected',
 				httpStatus:response.status,
 				...(safeProviderCode(result)?{providerCode:safeProviderCode(result)}:{}),
+				...(retryDelay?{retryAfterSeconds:retryDelay}:{}),
 			};
 		}
-		return {sent:true,provider:'brevo'};
+		const result=await response.json().catch(()=>null) as {messageId?:unknown}|null;
+		if(typeof result?.messageId!=='string'||!result.messageId.trim()||result.messageId.length>180){
+			return {sent:false,provider:'brevo',reason:'invalid-response',httpStatus:response.status,providerCode:'MESSAGE_ID_MISSING'};
+		}
+		return {sent:true,provider:'brevo',providerMessageId:result.messageId};
 	}catch(error){
 		const timedOut=error instanceof Error&&error.name==='TimeoutError';
 		const reason=timedOut?'timeout':'network-error';
@@ -122,14 +145,17 @@ export async function sendEmail(input:{to:string;subject:string;text:string;html
 				greetingTimeout:8_000,
 				socketTimeout:8_000,
 			});
-			await transporter.sendMail({
+			const result=await transporter.sendMail({
 				from:config.smtpFrom,
 				to:input.to,
 				subject,
 				text:input.text,
 				html,
 			});
-			return {sent:true,provider:'smtp'};
+			if(typeof result.messageId!=='string'||!result.messageId.trim()||result.messageId.length>180){
+				return {sent:false,provider:'smtp',reason:'invalid-response',providerCode:'MESSAGE_ID_MISSING'};
+			}
+			return {sent:true,provider:'smtp',providerMessageId:result.messageId};
 		}catch(error){
 			const details=error&&typeof error==='object'?error as Record<string,unknown>:{};
 			const responseCode=Number(details.responseCode);

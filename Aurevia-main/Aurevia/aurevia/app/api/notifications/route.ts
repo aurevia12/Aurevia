@@ -45,8 +45,11 @@ export async function GET(req:Request){
 		const visibleManagedNoticeFilter={
 			OR:[
 				{relatedEntity:null},
-				{relatedEntity:{not:'MANAGED_NOTICE'}},
-				...(activeNoticeRefs.length?[{relatedEntity:'MANAGED_NOTICE',relatedId:{in:activeNoticeRefs}}]:[]),
+				{relatedEntity:{notIn:['MANAGED_NOTICE','MANAGED_NOTICE_CRITICAL']}},
+				...(activeNoticeRefs.length?[
+					{relatedEntity:'MANAGED_NOTICE',relatedId:{in:activeNoticeRefs}},
+					{relatedEntity:'MANAGED_NOTICE_CRITICAL',relatedId:{in:activeNoticeRefs}},
+				]:[]),
 			],
 		};
 		const modeWhere={userId:user.id,OR:[{accountMode:account.accountMode},{accountMode:null}],AND:[
@@ -54,11 +57,39 @@ export async function GET(req:Request){
 			...(hiddenIds.length?[{id:{notIn:hiddenIds}}]:[]),
 		]};
 		const [notifications,unreadCount,latestUnread]=await Promise.all([
-			db.notification.findMany({where:{...modeWhere,archivedAt:archived?{not:null}:null},include:{pushOutbox:{select:{id:true}}},orderBy:{createdAt:'desc'},take:limit}),
+			db.notification.findMany({
+				where:{...modeWhere,archivedAt:archived?{not:null}:null},
+				include:{
+					deliveries:{select:{channel:true,status:true}},
+					pushOutbox:{select:{id:true,status:true,deliveries:{select:{status:true}}}},
+				},
+				orderBy:{createdAt:'desc'},
+				take:limit,
+			}),
 			db.notification.count({where:{...modeWhere,isRead:false}}),
 			db.notification.findFirst({where:{...modeWhere,isRead:false,archivedAt:null},orderBy:{createdAt:'desc'},select:{createdAt:true}}),
 		]);
-		return NextResponse.json(jsonSafe({accountMode:account.accountMode,notifications:notifications.map(({pushOutbox,...notification})=>({...notification,title:removeSimulatedLabels(notification.title),message:removeSimulatedLabels(notification.message),canDelete:notification.isRead&&!pushOutbox})),unreadCount,latestUnreadAt:latestUnread?.createdAt??null}),{headers:{'Cache-Control':'private, no-store'}});
+		return NextResponse.json(jsonSafe({accountMode:account.accountMode,notifications:notifications.map(({pushOutbox,deliveries,...notification})=>({
+			...notification,
+			title:removeSimulatedLabels(notification.title),
+			message:removeSimulatedLabels(notification.message),
+			canDelete:notification.isRead&&!pushOutbox,
+			deliveryStatuses:[
+				...deliveries.map(delivery=>({channel:delivery.channel,status:delivery.status})),
+				...(pushOutbox?[{
+					channel:'WEB_PUSH',
+					status:pushOutbox.status==='SKIPPED'
+						?'SKIPPED'
+						:pushOutbox.deliveries.some(delivery=>delivery.status==='PENDING'||delivery.status==='PROCESSING')
+							?'PENDING'
+							:pushOutbox.deliveries.some(delivery=>delivery.status==='SENT')
+								?'SENT'
+								:pushOutbox.deliveries.some(delivery=>delivery.status==='FAILED')
+									?'FAILED'
+									:'SKIPPED',
+				}]:[]),
+			],
+		})),unreadCount,latestUnreadAt:latestUnread?.createdAt??null}),{headers:{'Cache-Control':'private, no-store'}});
 	}catch(error){
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
 		if(error instanceof Error&&error.message==='FORBIDDEN')return NextResponse.json({error:'Forbidden'},{status:403});

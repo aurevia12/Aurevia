@@ -29,6 +29,7 @@ function transaction(overrides:Record<string,unknown>={}){
 		pushOutbox:{deleteMany:vi.fn().mockResolvedValue({count:0})},
 		pushSubscription:{deleteMany:vi.fn().mockResolvedValue({count:0})},
 		pushPreference:{deleteMany:vi.fn().mockResolvedValue({count:0})},
+		notificationPreference:{deleteMany:vi.fn().mockResolvedValue({count:0})},
 		kycEmailOutbox:{deleteMany:vi.fn().mockResolvedValue({count:0})},
 		withdrawalApprovalSmsOutbox:{deleteMany:vi.fn().mockResolvedValue({count:0})},
 		activityVisibilityPreference:{deleteMany:vi.fn().mockResolvedValue({count:0})},
@@ -61,6 +62,7 @@ describe('safe permanent account deactivation',()=>{
 		expect(tx.kycDocument).toHaveProperty('count');
 		expect(tx.taxCaseDocument).toHaveProperty('count');
 		expect(tx.notification.deleteMany).toHaveBeenCalledWith({where:{userId:'user-1'}});
+		expect(tx.notificationPreference.deleteMany).toHaveBeenCalledWith({where:{userId:'user-1'}});
 		expect(tx.withdrawalApprovalSmsOutbox.deleteMany).toHaveBeenCalledWith({where:{userId:'user-1'}});
 		expect(tx.auditLog.create).toHaveBeenCalledWith({data:expect.objectContaining({
 			actorId:'admin-1',action:'ADMIN_ACCOUNT_PERMANENTLY_DELETED',entity:'USER',entityId:'user-1',

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import {useSession,signOut} from 'next-auth/react';
 import {usePathname,useRouter} from 'next/navigation';
-import {ArrowLeft,ArrowLeftRight,ArrowRight,Award,Bell,BookOpen,Bot,BriefcaseBusiness,ChartNoAxesCombined,CreditCard,FileText,HeartHandshake,History,House,Landmark,LayoutDashboard,LineChart,LogOut,Mail,Menu,MoreHorizontal,Newspaper,PhoneCall,Radio,Search,Settings,ShieldCheck,Trash2,UserRound,Wallet,X} from 'lucide-react';
+import {ArrowLeft,ArrowLeftRight,ArrowRight,Award,Bell,BookOpen,Bot,BriefcaseBusiness,ChartNoAxesCombined,Clock3,CreditCard,FileText,HeartHandshake,History,House,Landmark,LayoutDashboard,LineChart,LogOut,Mail,Menu,MoreHorizontal,Newspaper,PhoneCall,Radio,Search,Settings,ShieldCheck,Trash2,UserRound,Wallet,X} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import AureviaIcon from '@/components/AureviaIcon';
 import NotificationBell from '@/components/NotificationBell';
@@ -24,6 +24,7 @@ const moreMenuGroups=[
  {title:'Markets & trading',links:[
   {href:'/markets',label:'Markets',icon:LineChart},
   {href:'/trade',label:'Trade',icon:ArrowLeftRight},
+  {href:'/day2',label:'Day2',icon:Clock3},
   {href:'/portfolio',label:'Portfolio',icon:ChartNoAxesCombined},
   {href:'/investments',label:'Investments',icon:BriefcaseBusiness},
   {href:'/orders',label:'Orders',icon:History},
@@ -81,6 +82,7 @@ export default function Nav(){
   {href:'/dashboard',label:'Dashboard',group:'Overview'},
    {href:'/markets',label:'Markets',group:'Investing'},
    {href:'/trade',label:'Trade',group:'Investing'},
+   {href:'/day2',label:'Day2 replay',group:'Investing'},
    {href:'/portfolio',label:'Portfolio',group:'Investing'},
    {href:'/investments',label:'Investments',group:'Investing'},
    {href:'/orders',label:'Orders & activity',group:'Investing'},
