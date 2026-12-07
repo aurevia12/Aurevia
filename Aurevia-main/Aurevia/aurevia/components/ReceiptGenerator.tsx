@@ -17,6 +17,7 @@ export type ReceiptData={
 	accountMode?:'DEMO'|'REAL';
 	simulated?:boolean;
 	isWithdrawal?:boolean;
+	internalLedgerOnly?:boolean;
 	createdAt:string;
 	reviewedAt?:string|null;
 	completedAt?:string|null;
@@ -79,12 +80,16 @@ export default function ReceiptGenerator({receipt}:{receipt:ReceiptData}){
 	};
 	const kind=currentReceipt.type||'DEPOSIT';
 	const isWithdrawal=currentReceipt.isWithdrawal===true||kind==='WITHDRAWAL';
-	const isSuccessful=currentReceipt.status==='COMPLETED';
+	const internalWithdrawal=isWithdrawal&&(currentReceipt.internalLedgerOnly===true||currentReceipt.method.startsWith('Internal REAL withdrawal request'));
+	const isSuccessful=currentReceipt.status==='COMPLETED'&&(!isWithdrawal||internalWithdrawal);
 	const isFailed=currentReceipt.status==='REJECTED'||currentReceipt.status==='FAILED'||currentReceipt.status==='CANCELLED'||currentReceipt.status==='REVERSED';
-	const statusLabel=currentReceipt.status==='APPROVED'&&isWithdrawal
-		?'Approved · payout not confirmed'
+	const statusLabel=currentReceipt.status==='APPROVED'&&internalWithdrawal
+		?'Approved · internal ledger posting pending'
+		:currentReceipt.status==='APPROVED'&&isWithdrawal
+		?'Approved · legacy record'
 		:currentReceipt.status==='APPROVED'?'Approved'
-		:currentReceipt.status==='COMPLETED'&&isWithdrawal?'Completed · admin-recorded payout'
+		:currentReceipt.status==='COMPLETED'&&internalWithdrawal?'Completed · internal ledger withdrawal'
+		:currentReceipt.status==='COMPLETED'&&isWithdrawal?'Completed · legacy record'
 		:currentReceipt.status==='COMPLETED'?'Completed · ledger record'
 		:currentReceipt.status==='REJECTED'?'Rejected'
 		:currentReceipt.status==='FAILED'?'Failed'
@@ -94,13 +99,13 @@ export default function ReceiptGenerator({receipt}:{receipt:ReceiptData}){
 		:currentReceipt.status==='PROCESSING'?'Processing'
 		:'Pending';
 	const receiptTitle=kind==='WITHDRAWAL'
-		?currentReceipt.status==='COMPLETED'?'Withdrawal transaction receipt':'Withdrawal request receipt'
+		?currentReceipt.status==='COMPLETED'&&internalWithdrawal?'Withdrawal transaction receipt':'Withdrawal request receipt'
 		:kind==='DEPOSIT'
 			?currentReceipt.status==='COMPLETED'?'Deposit transaction receipt':'Deposit request receipt'
 			:kind==='CREDIT'?'Account credit receipt':'Account debit receipt';
 	const transactionLabel=kind==='CREDIT'?'Account credit':kind==='DEBIT'?'Account debit':kind==='WITHDRAWAL'?'Withdrawal':'Deposit';
-	const recipientName=currentReceipt.recipientName||currentReceipt.destinationName||(isWithdrawal?'Saved destination':'Aurevia internal ledger');
-	const recipientNumber=currentReceipt.recipientNumber||currentReceipt.destinationNumber||(isWithdrawal?'Sensitive destination details are masked':'Internal account entry');
+	const recipientName=currentReceipt.recipientName||currentReceipt.destinationName||(isWithdrawal&&!internalWithdrawal?'Legacy saved destination':'Aurevia internal ledger');
+	const recipientNumber=currentReceipt.recipientNumber||currentReceipt.destinationNumber||(isWithdrawal&&!internalWithdrawal?'Historical details masked':'Internal ledger entry');
 	const gateway=currentReceipt.gateway||(currentReceipt.accountMode==='REAL'?'Internal Aurevia ledger':'DEMO practice ledger');
 	const fileName=`aurevia-${kind.toLowerCase()}-${currentReceipt.status.toLowerCase()}-${currentReceipt.id}`;
 	const numericAmount=Number(currentReceipt.amount);
@@ -109,15 +114,21 @@ export default function ReceiptGenerator({receipt}:{receipt:ReceiptData}){
 	const feeLabel=numericFee!==null&&Number.isFinite(numericFee)?amountLabel(numericFee,currentReceipt.currency):'Not recorded';
 	const explanation=isWithdrawal
 		?currentReceipt.status==='COMPLETED'
-			?'An administrator recorded the processing reference and corresponding Aurevia ledger debit. This record does not independently verify a bank or blockchain provider.'
+				?internalWithdrawal
+					?'An administrator posted the withdrawal within Aurevia’s internal ledger. No money was sent to a bank, payment provider, or blockchain network.'
+					:'A legacy record indicates a withdrawal was completed. This receipt does not verify any external transfer or settlement.'
 			:currentReceipt.status==='APPROVED'
-				?'The request is approved and the amount remains reserved. No external payout has been confirmed.'
+					?internalWithdrawal
+						?'The request is approved and the amount remains reserved for an internal ledger posting. No external payment will occur.'
+						:'A legacy withdrawal request is approved and the amount remains reserved. No external transfer is verified.'
 				:currentReceipt.status==='PROCESSING'
-					?'The request is being processed. This status is not proof of payment.'
+						?internalWithdrawal
+							?'The internal ledger request is being processed. No external payment is initiated.'
+							:'The request is being processed. This status is not proof of payment.'
 					:currentReceipt.status==='REVERSED'
 						?'The transaction was reversed in the account ledger. This receipt does not represent a current completed transfer or credit.'
 					:isFailed
-						?'The request did not complete. This receipt does not represent a successful payout.'
+						?'The request did not complete. This receipt does not represent a completed internal ledger debit or external transfer.'
 						:'This confirms receipt of your withdrawal request only. It is not proof of payment.'
 		:currentReceipt.status==='COMPLETED'
 			?currentReceipt.feeTreatment==='DEDUCTED'?'The transaction is recorded as completed in Aurevia’s account ledger. The shown fee was deducted from the requested amount; this is not a bank or payment-provider receipt.':'The transaction is recorded as completed in Aurevia’s account ledger. This is an internal account record, not a bank or payment-provider receipt.'
@@ -130,9 +141,11 @@ export default function ReceiptGenerator({receipt}:{receipt:ReceiptData}){
 					:'This receipt confirms a request in Aurevia’s internal account workflow. No completed transfer or credit is represented.';
 	const statusHeading=isSuccessful?'Transaction Successful':isFailed?`Transaction ${statusLabel}`:statusLabel;
 	const subtitle=isSuccessful
-		?(isWithdrawal?'The recorded withdrawal is complete.':'The recorded ledger transaction is complete.')
+		?(internalWithdrawal?'The internal ledger withdrawal is complete; no external payment occurred.':isWithdrawal?'The recorded withdrawal is complete.':'The recorded ledger transaction is complete.')
 		:currentReceipt.status==='REVERSED'?'This ledger transaction was reversed.'
 		:isFailed?'This transaction was not completed.'
+			:currentReceipt.status==='COMPLETED'&&isWithdrawal&&!internalWithdrawal?'This legacy status does not verify an external settlement.'
+			:currentReceipt.status==='APPROVED'&&internalWithdrawal?'The request is approved; the internal ledger posting is not complete.'
 			:currentReceipt.status==='APPROVED'?'The request is approved; completion is not confirmed.'
 				:'Your request is recorded and its current status is shown below.';
 	const rows:Array<{label:string;value:string;emphasis?:boolean}>=[
@@ -147,14 +160,14 @@ export default function ReceiptGenerator({receipt}:{receipt:ReceiptData}){
 		{label:'DATE & TIME',value:dateLabel(currentReceipt.createdAt)},
 	];
 		if(currentReceipt.network==='BITCOIN_MAINNET'){
-			rows.push({label:'NETWORK',value:'Bitcoin mainnet (BTC)'});
-			if(currentReceipt.referenceInfo)rows.push({label:'DEPOSIT TIME SUBMITTED',value:currentReceipt.referenceInfo});
-			if(currentReceipt.senderInfo)rows.push({label:'SENDER DETAILS · UNVERIFIED',value:currentReceipt.senderInfo});
-			if(currentReceipt.destinationInfo)rows.push({label:'CONFIGURED BTC DESTINATION',value:currentReceipt.destinationInfo});
+			rows.push({label:'LEGACY NETWORK METADATA',value:'Bitcoin mainnet (BTC)'});
+			if(currentReceipt.referenceInfo)rows.push({label:'LEGACY SUBMITTED DATE/TIME',value:currentReceipt.referenceInfo});
+			if(currentReceipt.senderInfo)rows.push({label:'LEGACY SENDER DETAILS · UNVERIFIED',value:currentReceipt.senderInfo});
+			if(currentReceipt.destinationInfo)rows.push({label:'LEGACY DESTINATION SNAPSHOT · UNVERIFIED',value:currentReceipt.destinationInfo});
 		}
-	if(isWithdrawal)rows.splice(1,0,{label:'DESTINATION',value:`${recipientName} · ${recipientNumber}`});
-	if(currentReceipt.processingReference)rows.splice(rows.length-2,0,{label:'PROCESSING REFERENCE',value:currentReceipt.processingReference});
-	if(currentReceipt.creditedAmount!==undefined&&currentReceipt.creditedAmount!==null)rows.splice(2,0,{label:isWithdrawal?'NET PAYOUT':'LEDGER CREDIT',value:amountLabel(currentReceipt.creditedAmount,currentReceipt.creditedCurrency||currentReceipt.currency)});
+	if(isWithdrawal&&!internalWithdrawal)rows.splice(1,0,{label:'LEGACY DESTINATION · UNVERIFIED',value:`${recipientName} · ${recipientNumber}`});
+	if(currentReceipt.processingReference&&!internalWithdrawal)rows.splice(rows.length-2,0,{label:'LEGACY PROCESSING REFERENCE · UNVERIFIED',value:currentReceipt.processingReference});
+	if(currentReceipt.creditedAmount!==undefined&&currentReceipt.creditedAmount!==null)rows.splice(2,0,{label:internalWithdrawal?'NET LEDGER DEBIT':isWithdrawal?'NET PAYOUT':'LEDGER CREDIT',value:amountLabel(currentReceipt.creditedAmount,currentReceipt.creditedCurrency||currentReceipt.currency)});
 	const description=explanation;
 
 	async function exportPdf(){

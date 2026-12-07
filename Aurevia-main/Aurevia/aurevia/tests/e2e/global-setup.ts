@@ -59,7 +59,6 @@ export default async function globalSetup(){
 	const symbols=[`E2E${runId.slice(0,6).toUpperCase()}A/USD`,`E2E${runId.slice(0,6).toUpperCase()}B/USD`];
 	const cryptoSymbol=`BTC${runId.slice(0,6).toUpperCase()}/USD`;
 	const instrumentIds:string[]=[];
-	let paymentMethodId:string|undefined;
 	const stateFile=join(tmpdir(),'aurevia-e2e-state.json');
 
 	const state={runId,userId,adminId,reviewerId,legacyUserId,investorId,deletionUserId,deletionEmail,userEmail,adminEmail,reviewerEmail,legacyUserEmail,investorEmail,userPassword,adminPassword,reviewerPassword,legacyUserPassword,investorPassword,deletionPassword,registrationEmail,registrationPassword,instrumentIds,symbols};
@@ -83,8 +82,6 @@ export default async function globalSetup(){
 	process.env.AUREVIA_E2E_CRYPTO_INSTRUMENT=cryptoSymbol;
 
 	try{
-		const paymentMethod=await db.paymentMethod.create({data:{name:`E2E internal payment ${runId}`,demoOnly:true,currencies:['USD'],minimumAmount:1,maximumAmount:10000,displayOrder:999}});
-		paymentMethodId=paymentMethod.id;
 		await db.user.create({data:{id:userId,email:userEmail,name:'Temporary E2E User',country:'Test',passwordHash:await bcrypt.hash(userPassword,10),accountMode:AccountMode.DEMO,status:UserStatus.ACTIVE,verifiedAt:new Date()}});
 		await db.user.create({data:{id:adminId,email:adminEmail,name:'Temporary E2E Administrator',country:'Test',passwordHash:await bcrypt.hash(adminPassword,10),role:Role.ADMIN,accountMode:AccountMode.DEMO,status:UserStatus.ACTIVE}});
 		await db.user.create({data:{id:reviewerId,email:reviewerEmail,name:'Temporary E2E Reviewer',country:'Test',passwordHash:await bcrypt.hash(reviewerPassword,10),role:Role.ADMIN,accountMode:AccountMode.DEMO,status:UserStatus.ACTIVE}});
@@ -155,17 +152,17 @@ export default async function globalSetup(){
 		process.env.AUREVIA_E2E_REAL_DEPOSIT_NO_PROOF_ID=realDepositWithoutReceiptId;
 		process.env.AUREVIA_E2E_REAL_WITHDRAWAL_ID=realWithdrawalId;
 		process.env.AUREVIA_E2E_REAL_DETAIL_ID=realDetailId;
-				const cleanupState={runId,userId,adminId,reviewerId,legacyUserId,investorId,deletionUserId,deletionEmail,registrationEmail,instrumentIds,paymentMethodId};
+				const cleanupState={runId,userId,adminId,reviewerId,legacyUserId,investorId,deletionUserId,deletionEmail,registrationEmail,instrumentIds};
 		await writeFile(stateFile,JSON.stringify(cleanupState),{encoding:'utf8',mode:0o600});
 	}catch(error){
-				await cleanup(db,{...state,paymentMethodId}).catch(()=>undefined);
+				await cleanup(db,state).catch(()=>undefined);
 		throw error;
 	}finally{
 		await db.$disconnect();
 	}
 }
 
-export async function cleanup(db:PrismaClient,state:{userId:string;adminId:string;reviewerId?:string;legacyUserId?:string;investorId?:string;deletionUserId?:string;deletionEmail?:string;registrationEmail?:string;instrumentIds:string[];paymentMethodId?:string}){
+export async function cleanup(db:PrismaClient,state:{userId:string;adminId:string;reviewerId?:string;legacyUserId?:string;investorId?:string;deletionUserId?:string;deletionEmail?:string;registrationEmail?:string;instrumentIds:string[]}){
 	const registeredUser=state.registrationEmail?await db.user.findUnique({where:{email:state.registrationEmail},select:{id:true}}):null;
 	const replacementUser=state.deletionEmail?await db.user.findUnique({where:{email:state.deletionEmail},select:{id:true}}):null;
 	const isolatedUsers=await db.user.findMany({where:{email:{startsWith:'aurevia-e2e-'}},select:{id:true}});
@@ -186,5 +183,4 @@ export async function cleanup(db:PrismaClient,state:{userId:string;adminId:strin
 	await db.termsAcceptance.deleteMany({where:{userId:{in:userIds}}});
 	await db.user.deleteMany({where:{id:{in:userIds}}});
 	if(state.instrumentIds.length)await db.instrument.deleteMany({where:{id:{in:state.instrumentIds}}});
-	if(state.paymentMethodId)await db.paymentMethod.deleteMany({where:{id:state.paymentMethodId}});
 }

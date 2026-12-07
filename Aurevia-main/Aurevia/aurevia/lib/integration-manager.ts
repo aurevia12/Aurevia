@@ -11,7 +11,7 @@ import {supabaseApiKeyHeaders} from '@/lib/supabase-api-key-headers';
 import nodemailer from 'nodemailer-secure';
 
 export type IntegrationStatus='CONNECTED'|'CONNECTING'|'DISCONNECTED'|'INVALID_CREDENTIALS'|'RATE_LIMITED'|'PROVIDER_ERROR'|'CONFIGURATION_REQUIRED'|'PENDING_ADMIN_APPROVAL'|'NOT_CONFIGURED'|'NOT_CHECKED'|'DISABLED';
-export type IntegrationId='openai'|'openrouter'|'gemini'|'groq'|'twelve_data'|'currency'|'supabase_auth'|'supabase_storage'|'brevo'|'termii'|'browser_push'|'gnews'|'payment'|'database'|'totp'|'akedly'|'aurevia_kyc';
+export type IntegrationId='openai'|'openrouter'|'gemini'|'groq'|'twelve_data'|'currency'|'supabase_auth'|'supabase_storage'|'brevo'|'termii'|'browser_push'|'gnews'|'database'|'totp'|'akedly'|'aurevia_kyc';
 export type IntegrationCheck={id:IntegrationId;name:string;status:IntegrationStatus;detail:string;feature:string;documentation:string;checkedAt:string;canTest:boolean;responseTimeMs:number;lastSuccessfulConnectionAt:string|null;lastFailedConnectionAt:string|null};
 
 const docs:Record<IntegrationId,string>={
@@ -19,7 +19,7 @@ const docs:Record<IntegrationId,string>={
 	twelve_data:'https://twelvedata.com/docs',currency:'https://twelvedata.com/docs#exchange-rate',
 	supabase_auth:'https://supabase.com/docs/guides/auth',supabase_storage:'https://supabase.com/docs/guides/storage',brevo:'https://developers.brevo.com/docs/send-a-transactional-email',
 	termii:'https://developers.termii.com/',browser_push:'https://developer.mozilla.org/en-US/docs/Web/API/Push_API',
-	gnews:'https://docs.gnews.io/',payment:'https://render.com/docs/configure-environment-variables',database:'https://supabase.com/docs/guides/database/connecting-to-postgres',totp:'https://datatracker.ietf.org/doc/html/rfc6238',
+	gnews:'https://docs.gnews.io/',database:'https://supabase.com/docs/guides/database/connecting-to-postgres',totp:'https://datatracker.ietf.org/doc/html/rfc6238',
 	akedly:'https://docs.akedly.io/authentication/v2',
 	aurevia_kyc:'https://github.com/aurevia31/Aurevia',
 };
@@ -322,8 +322,7 @@ async function checkIntegrationProbe(id:IntegrationId,aiEngineStatus?:Promise<Ai
 		if(!isPushSubscriptionEncryptionAvailable())return item(id,'Browser push','CONFIGURATION_REQUIRED','PUSH_SUBSCRIPTION_ENCRYPTION_KEY must be a valid 32-byte Base64 key.','Web push notifications',false);
 		return checkConfiguredOnly(id,'Browser push',true,'Web push notifications','VAPID keys, subject, and subscription encryption key are required.');
 	}
-	const payment=getServerConfiguration().payment;
-	return item('payment','Payment processing',payment.configured?'PENDING_ADMIN_APPROVAL':'NOT_CONFIGURED',payment.configured?'Credentials exist, but external payment processing remains disabled and requires explicit production approval.':'External payment processing is not configured or enabled.','External deposits and payouts',false);
+	throw new Error('INTEGRATION_ID_UNHANDLED');
 }
 
 export async function checkIntegration(id:IntegrationId,aiEngineStatus?:Promise<AiEngineStatus>,options:{force?:boolean}={}):Promise<IntegrationCheck>{
@@ -351,7 +350,7 @@ let inventoryInFlight:Promise<IntegrationCheck[]>|null=null;
 export async function getIntegrationInventory(aiStatus?:Promise<AiEngineStatus>):Promise<IntegrationCheck[]>{
 	if(inventoryCache&&inventoryCache.expiresAt>Date.now())return inventoryCache.value;
 	if(inventoryInFlight)return inventoryInFlight;
-	const ids:IntegrationId[]=['openai','openrouter','gemini','groq','twelve_data','currency','supabase_auth','supabase_storage','brevo','termii','browser_push','gnews','payment','database','totp','akedly','aurevia_kyc'];
+	const ids:IntegrationId[]=['openai','openrouter','gemini','groq','twelve_data','currency','supabase_auth','supabase_storage','brevo','termii','browser_push','gnews','database','totp','akedly','aurevia_kyc'];
 	const aiEngineStatus=aiStatus||getAiEngineStatus();
 	inventoryInFlight=Promise.all(ids.map(id=>checkIntegration(id,aiEngineStatus))).then(value=>{
 		inventoryCache={value,expiresAt:Date.now()+30_000};
@@ -361,7 +360,7 @@ export async function getIntegrationInventory(aiStatus?:Promise<AiEngineStatus>)
 }
 
 export function isIntegrationId(value:unknown):value is IntegrationId{
-	return typeof value==='string'&&['openai','openrouter','gemini','groq','twelve_data','currency','supabase_auth','supabase_storage','brevo','termii','browser_push','gnews','payment','database','totp','akedly','aurevia_kyc'].includes(value);
+	return typeof value==='string'&&['openai','openrouter','gemini','groq','twelve_data','currency','supabase_auth','supabase_storage','brevo','termii','browser_push','gnews','database','totp','akedly','aurevia_kyc'].includes(value);
 }
 
 export function mapAiStatusForDisplay(value:string){return aiStatus(value)}

@@ -10,7 +10,8 @@ import {formatUsd} from '@/lib/currency-format';
 import {useDisplayCurrency} from '@/lib/display-currency-context';
 
 type FundingRecord={id:string;type:'DEPOSIT'|'WITHDRAWAL';method:string;amount:string|number;currency:string;status:string;accountMode:'DEMO'|'REAL';createdAt:string;updatedAt:string};
-type WalletData={accountMode:'DEMO'|'REAL';transactions:FundingRecord[];type:Filter;page:number;pageSize:number;pageCount:number;filteredCount:number;totalCount:number;pendingCount:number;totalUsdDeposits:string|number;totalUsdWithdrawals:string|number};
+type LedgerActivity={id:string;reference:string;description:string;accountMode:'DEMO'|'REAL';currency:string;direction:'IN'|'OUT'|'MIXED';amount:string|number;netAmount:string|number;createdAt:string};
+type WalletData={accountMode:'DEMO'|'REAL';transactions:FundingRecord[];ledgerActivity:LedgerActivity[];type:Filter;page:number;pageSize:number;pageCount:number;filteredCount:number;totalCount:number;pendingCount:number;totalUsdDeposits:string|number;totalUsdWithdrawals:string|number};
 type Filter='ALL'|'DEPOSIT'|'WITHDRAWAL';
 
 const statusLabels:Record<string,string>={PENDING:'Pending',PENDING_REVIEW:'Pending review',PROCESSING:'Processing',APPROVED:'Approved',COMPLETED:'Completed',REJECTED:'Rejected',CANCELLED:'Cancelled'};
@@ -71,6 +72,7 @@ export default function TransactionsPage(){
 	const transactions=pageIsCurrent?data.transactions:[];
 	const pageCount=data?.pageCount??1;
 	const displayValues=transactions.filter(item=>item.currency.toUpperCase()==='USD').slice(0,5).map(item=>({label:`${item.type==='DEPOSIT'?'Deposit':'Withdrawal'} · ${item.method}`,amount:String(item.amount)}));
+	const ledgerActivity=pageIsCurrent?(data?.ledgerActivity||[]).filter(item=>!item.reference.startsWith('FUNDING:')):[];
 
 	return <><Nav/><main className="account-page transaction-history-page wallet-transactions-page">
 		<Link href="/dashboard" className="text-link"><ArrowLeft size={15}/> Back to account</Link>
@@ -88,6 +90,15 @@ export default function TransactionsPage(){
 			<div className="mb-3 flex justify-end"><button type="button" className="text-link" disabled={!historyPreferenceReady} onClick={()=>setHistoryVisibility(true)}>Hide history</button></div>
 			<div className="transaction-history-filters" role="group" aria-label="Filter transactions">{(['ALL','DEPOSIT','WITHDRAWAL'] as const).map(value=><button key={value} type="button" aria-pressed={filter===value} onClick={()=>{setFilter(value);setPage(1)}}>{value==='ALL'?'All':value==='DEPOSIT'?'Deposits':'Withdrawals'}</button>)}</div>
 			{error?<div className="account-empty transaction-history-error" role="alert"><p>{error}</p><button type="button" className="text-link" onClick={()=>void load(true)}><RefreshCw size={14}/> Retry</button></div>:loading&&!pageIsCurrent?<div className="account-empty" role="status">Loading history…</div>:transactions.length?<><div className="transaction-history-list">{transactions.map(item=><Link className="transaction-history-row" href={`/wallet/transactions/${encodeURIComponent(item.id)}`} key={item.id}><span className={`transaction-history-icon ${item.type==='DEPOSIT'?'is-deposit':'is-withdrawal'}`}>{item.type==='DEPOSIT'?<ArrowDownLeft size={17}/>:<ArrowUpRight size={17}/>}</span><span className="transaction-history-main"><b>{item.type==='DEPOSIT'?'Deposit':'Withdrawal'} · {item.method}</b><small>{item.id}</small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></span><span className="transaction-history-amount">{money(item.amount,item.currency,formatDisplayUsd)}<small className={`status-pill status-${item.status.toLowerCase().replaceAll('_','-')}`}>{statusLabels[item.status]||item.status.replaceAll('_',' ')}</small></span></Link>)}</div><div className="activity-pagination"><span>Page {page} of {pageCount} · {data?.filteredCount??0} requests</span><div className="flex gap-2"><button type="button" className="button-secondary" disabled={page<=1} onClick={()=>setPage(value=>Math.max(1,value-1))}><ArrowLeft size={13}/>Previous</button><button type="button" className="button-secondary" disabled={page>=pageCount} onClick={()=>setPage(value=>Math.min(pageCount,value+1))}>Next<ArrowUpRight size={13}/></button></div></div></>:<div className="notification-empty-state"><WalletCards size={25} aria-hidden="true"/><h3>{data?.totalCount?'No matching requests':'No transactions yet'}</h3><p>{data?.totalCount?'Choose another filter to see your requests.':'Funding requests will appear here after you submit them.'}</p><Link href="/wallet" className="text-link">Open wallet</Link></div>}
+		</section>
+		<section className="account-panel card p-5 wallet-transactions-panel" aria-labelledby="wallet-ledger-history-heading">
+			<div className="account-panel-title"><div><span className="account-kicker">DOUBLE-ENTRY WALLET</span><h2 id="wallet-ledger-history-heading"><WalletCards size={17} className="gold"/> Ledger activity</h2><p className="account-panel-subtitle">Trading, investments, internal transfers, payments, fees, admin adjustments, and other posted wallet entries for this {data?.accountMode||'account'} mode.</p></div><span className={`status-pill ${data?.accountMode==='REAL'?'mode-real':'mode-demo'}`}>{data?.accountMode||'ACCOUNT'} LEDGER</span></div>
+			{ledgerActivity.length?<div className="transaction-history-list">{ledgerActivity.map(item=><div className="transaction-history-row" key={`${item.id}:${item.currency}`}>
+				<span className={`transaction-history-icon ${item.direction==='IN'?'is-deposit':'is-withdrawal'}`}>{item.direction==='IN'?<ArrowDownLeft size={17}/>:<ArrowUpRight size={17}/>}</span>
+				<span className="transaction-history-main"><b>{item.description}</b><small>{item.reference}</small><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></span>
+				<span className="transaction-history-amount">{money(item.amount,item.currency,formatDisplayUsd)}<small>{item.direction==='IN'?'Credit':item.direction==='OUT'?'Debit':'Mixed'} · Posted</small><a className="text-link" href={`/api/wallet/transactions/${encodeURIComponent(item.id)}/receipt`}>Download receipt</a></span>
+			</div>)}</div>:<div className="notification-empty-state"><WalletCards size={25} aria-hidden="true"/><h3>No posted ledger activity</h3><p>Completed trades, investments, transfers, payments, and wallet adjustments will appear here. Day2 replay is kept separate.</p></div>}
+			<p className="account-panel-subtitle mt-3">Receipts are CSV records of internal Aurevia ledger entries. They do not prove an external bank deposit, payment, or payout.</p>
 		</section>
 		</>}
 	</main></>;

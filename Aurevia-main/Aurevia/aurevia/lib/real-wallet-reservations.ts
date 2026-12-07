@@ -13,23 +13,27 @@ export type WalletReservations={
 	unboundedBuyReservation:boolean;
 };
 
-export async function lockRealWalletCurrencies(tx:Prisma.TransactionClient,userId:string,currencies:string[]){
+export async function lockWalletCurrencies(tx:Prisma.TransactionClient,userId:string,accountMode:AccountMode,currencies:string[]){
 	const normalized=[...new Set(currencies.map(currency=>currency.trim().toUpperCase()))].sort();
 	const accounts=[];
-	for(const currency of normalized)accounts.push(await ensureUserLedger(tx,userId,AccountMode.REAL,currency));
+	for(const currency of normalized)accounts.push(await ensureUserLedger(tx,userId,accountMode,currency));
 	for(const account of accounts){
 		await tx.$queryRaw`SELECT "id" FROM "LedgerAccount" WHERE "id" = ${account.id} FOR UPDATE`;
 	}
 	return accounts;
 }
 
-export async function getRealWalletReservations(
-	tx:TransactionClient,userId:string,currency:string,excludeOrderId?:string,excludeWithdrawalRequestId?:string,
+export async function lockRealWalletCurrencies(tx:Prisma.TransactionClient,userId:string,currencies:string[]){
+	return lockWalletCurrencies(tx,userId,AccountMode.REAL,currencies);
+}
+
+export async function getWalletReservations(
+	tx:TransactionClient,userId:string,accountMode:AccountMode,currency:string,excludeOrderId?:string,excludeWithdrawalRequestId?:string,
 ):Promise<WalletReservations>{
 	const normalized=currency.toUpperCase();
 	const [orders,withdrawals]=await Promise.all([
 		tx.order.findMany({
-			where:{userId,accountMode:AccountMode.REAL,status:{in:reservingOrderStatuses},...(excludeOrderId?{id:{not:excludeOrderId}}:{})},
+			where:{userId,accountMode,status:{in:reservingOrderStatuses},...(excludeOrderId?{id:{not:excludeOrderId}}:{})},
 			select:{
 				id:true,side:true,quantity:true,filledQuantity:true,providerReservedAmount:true,
 				price:true,stopPrice:true,averageFillPrice:true,providerName:true,settlementCurrency:true,
@@ -37,7 +41,7 @@ export async function getRealWalletReservations(
 			},
 		}),
 		tx.fundingRequest.aggregate({
-			where:{userId,accountMode:AccountMode.REAL,currency:normalized,type:FundingType.WITHDRAWAL,status:{in:reservingWithdrawalStatuses},...(excludeWithdrawalRequestId?{id:{not:excludeWithdrawalRequestId}}:{})},
+			where:{userId,accountMode,currency:normalized,type:FundingType.WITHDRAWAL,status:{in:reservingWithdrawalStatuses},...(excludeWithdrawalRequestId?{id:{not:excludeWithdrawalRequestId}}:{})},
 			_sum:{amount:true},
 		}),
 	]);
@@ -52,7 +56,7 @@ export async function getRealWalletReservations(
 		if(order.side===OrderSide.BUY&&quoteCurrency===normalized){
 			if(order.providerReservedAmount&&order.quantity.gt(0)){
 				buy=buy.plus(order.providerReservedAmount.mul(remaining).div(order.quantity));
-			}else if(order.providerName){
+			}else{
 				const referencePrice=order.price??order.stopPrice;
 				if(!referencePrice?.isFinite()||referencePrice.lte(0))unboundedBuyReservation=true;
 				else buy=buy.plus(remaining.mul(referencePrice).mul(new Decimal(1).plus(order.instrument.takerFee)));
@@ -66,6 +70,12 @@ export async function getRealWalletReservations(
 		withdrawals:withdrawals._sum.amount??new Decimal(0),
 		unboundedBuyReservation,
 	};
+}
+
+export async function getRealWalletReservations(
+	tx:TransactionClient,userId:string,currency:string,excludeOrderId?:string,excludeWithdrawalRequestId?:string,
+){
+	return getWalletReservations(tx,userId,AccountMode.REAL,currency,excludeOrderId,excludeWithdrawalRequestId);
 }
 
 export function availableWalletAmount(balance:Prisma.Decimal,reservations:WalletReservations){

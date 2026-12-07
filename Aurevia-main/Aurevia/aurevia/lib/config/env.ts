@@ -65,13 +65,6 @@ export type ServerConfiguration = {
     appUrl: string;
     configured: boolean;
   };
-  payment: {
-    provider: string;
-    apiUrl: string;
-    apiKey: string;
-    webhookSecret: string;
-    configured: boolean;
-  };
   marketData: {
     configured: boolean;
     binanceApiKey:string;
@@ -280,7 +273,6 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
   const termiiCredentialsConfigured=Boolean(env('TERMII_API_KEY',source)&&/^[A-Za-z0-9]{3,11}$/.test(termiiSenderId)&&termiiBaseUrlValid);
   const termiiSmsEnabled=booleanEnv('TERMII_SMS_ENABLED',source);
   const termiiConfigured=termiiSmsEnabled&&termiiCredentialsConfigured;
-  const paymentConfigured = Boolean(env('PAYMENT_PROVIDER', source) && env('PAYMENT_API_URL', source) && env('PAYMENT_API_KEY', source));
   const binanceApiKey=env('BINANCE_API_KEY',source);
   const coingeckoApiKey=env('COINGECKO_API_KEY',source);
   const coinMarketCapApiKey=env('COINMARKETCAP_API_KEY',source);
@@ -418,13 +410,6 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
       configured:termiiConfigured,
       termiiConfigured,
     },
-    payment: {
-      provider: env('PAYMENT_PROVIDER', source),
-      apiUrl: env('PAYMENT_API_URL', source),
-      apiKey: env('PAYMENT_API_KEY', source),
-      webhookSecret: env('PAYMENT_WEBHOOK_SECRET', source),
-      configured: paymentConfigured,
-    },
     marketData: {
       configured: marketDataConfigured,
       binanceApiKey,
@@ -530,6 +515,5 @@ export function configurationSummary(config: ServerConfiguration) {
     },
     akedlyConfigured: config.akedly.configured,
     kycConfigured: config.kyc.configured,
-    paymentConfigured: config.payment.configured,
   };
 }

@@ -6,7 +6,7 @@ import {useSession} from 'next-auth/react';
 import {formatUsd} from '@/lib/currency-format';
 import {openPrivateFile} from '@/lib/private-file-client';
 
-type FundingRecord={id:string;type:string;method:string;amount:string|number;creditedAmount:string|number|null;creditedCurrency:string|null;feeAmount:string|number|null;feePercent:string|number|null;currency:string;status:string;accountMode:string;transactionReference:string|null;referenceInfo:string|null;senderInfo:string|null;destinationInfo:string|null;network:string|null;note:string|null;verifiedAt:string|null;createdAt:string;reviewedAt:string|null;settledAt:string|null;settlementReference:string|null;hasReceipt:boolean;user:{id:string;name:string|null;email:string};paymentMethod:{name:string}|null};
+type FundingRecord={id:string;type:string;method:string;amount:string|number;creditedAmount:string|number|null;creditedCurrency:string|null;feeAmount:string|number|null;feePercent:string|number|null;currency:string;status:string;accountMode:string;transactionReference:string|null;verifiedAt:string|null;createdAt:string;reviewedAt:string|null;settledAt:string|null;settlementReference:string|null;hasReceipt:boolean;user:{id:string;name:string|null;email:string};paymentMethod:{name:string}|null};
 type Result={items:FundingRecord[];total:number;page:number;pageSize:number;totalPages:number};
 type Props={title:string;description:string;type:'DEPOSIT'|'WITHDRAWAL';initialStatuses:string};
 
@@ -71,14 +71,14 @@ export default function AdminFundingRecordsPanel({title,description,type,initial
 		{error&&<div className="account-callout mb-3" role="alert">{error}</div>}
 		<div className="mb-2 text-sm muted" aria-live="polite">{loading?'Loading records…':`${result.total} records`}</div>
 		<div className="overflow-x-auto rounded-md border border-white/10">
-			<table className="account-table min-w-[940px]"><thead><tr><th>Request</th><th>User</th><th>Method</th><th>Amount</th><th>Status</th><th>Recorded</th><th>Receipt</th><th>Actions</th></tr></thead><tbody>
+			<table className="account-table min-w-[940px]"><thead><tr><th>Request</th><th>User</th><th>Recorded method</th><th>Amount</th><th>Status</th><th>Recorded</th><th>Receipt</th><th>Actions</th></tr></thead><tbody>
                 {result.items.map(item=><tr key={item.id}>
-					<td><span className="font-mono text-xs">{item.id}</span>{item.transactionReference&&<small className="block break-all muted">{item.transactionReference}</small>}{item.network==='BITCOIN_MAINNET'&&<details className="mt-1"><summary className="text-link">BTC submission details</summary><dl className="mt-2 grid gap-1 text-xs"><div><dt className="muted">Network</dt><dd>Bitcoin mainnet (BTC)</dd></div>{item.referenceInfo&&<div><dt className="muted">Reported deposit time</dt><dd className="break-words">{item.referenceInfo}</dd></div>}{item.senderInfo&&<div><dt className="muted">Sender details · unverified</dt><dd className="whitespace-pre-wrap break-words">{item.senderInfo}</dd></div>}{item.destinationInfo&&<div><dt className="muted">Configured destination</dt><dd className="break-all">{item.destinationInfo}</dd></div>}{item.note&&<div><dt className="muted">User note</dt><dd className="break-words">{item.note}</dd></div>}</dl></details>}</td>
+					<td><span className="font-mono text-xs">{item.id}</span>{item.transactionReference&&<small className="block break-all muted">Historical user reference · unverified: {item.transactionReference}</small>}</td>
 					<td>{item.user.name||item.user.email}<small className="block muted">{item.user.email} · {item.accountMode}</small></td>
-					<td>{item.paymentMethod?.name||item.method}</td>
+					<td>{item.paymentMethod?.name||item.method}<small className="block muted">Recorded label; not an active provider configuration</small></td>
 					<td>{item.currency==='USD'?formatUsd(item.amount):`${Number(item.amount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:8})} ${item.currency}`}{item.feeAmount!==null&&item.feeAmount!==undefined&&<small className="block muted">Fee {item.feePercent??10}% · {item.currency==='USD'?formatUsd(item.feeAmount):`${Number(item.feeAmount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:8})} ${item.currency}`}</small>}{item.creditedAmount!==null&&item.creditedCurrency&&<small className="block muted">Credited {item.creditedCurrency==='USD'?formatUsd(item.creditedAmount):`${Number(item.creditedAmount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:8})} ${item.creditedCurrency}`}</small>}</td>
 					<td><span className="status-pill">{item.status.replaceAll('_',' ')}{item.verifiedAt?' · VERIFIED':''}</span></td>
-					<td>{new Date(item.settledAt||item.reviewedAt||item.createdAt).toLocaleString()}{item.settlementReference&&<small className="block break-all muted">{item.settlementReference}</small>}</td>
+					<td>{new Date(item.settledAt||item.reviewedAt||item.createdAt).toLocaleString()}{item.settlementReference&&<small className="block break-all muted">Recorded reference · does not prove external settlement: {item.settlementReference}</small>}</td>
 					<td>{item.hasReceipt?<button type="button" className="text-link" onClick={()=>void openReceipt(item.id)}><ExternalLink size={13}/> Open</button>:'—'}</td>
 					<td><button type="button" className="text-link text-loss" aria-label="Delete funding request" onClick={()=>void deleteFunding(item.id)}><Trash2 size={14}/><span className="sr-only">Delete funding request</span></button></td>
 				</tr>)}

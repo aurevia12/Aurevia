@@ -16,6 +16,10 @@
       "schedule": "* * * * *"
     },
     {
+      "path": "/api/cron/wallet-scheduled-payments",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/news-feed",
       "schedule": "*/15 * * * *"
     }

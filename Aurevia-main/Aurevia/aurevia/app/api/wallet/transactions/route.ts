@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {requireUser} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {jsonSafe} from '@/lib/serializers';
+import {getWalletLedgerActivity} from '@/lib/wallet-history';
 
 const pageSize=20;
 const pageSchema=z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -51,10 +52,12 @@ export async function GET(request:Request){
 			.filter(item=>item.type===type&&item.currency.toUpperCase()==='USD')
 			.reduce((sum,item)=>sum.plus(item._sum.amount??0),new Prisma.Decimal(0));
 
+		const ledgerActivity=await getWalletLedgerActivity(user.id,currentUser.accountMode,100);
 		return NextResponse.json(jsonSafe({
 			accountMode:currentUser.accountMode,
 			type:parsedType.data,
 			transactions,
+			ledgerActivity,
 			page,
 			pageSize,
 			pageCount,

@@ -6,7 +6,7 @@ import {AccountMode,EntryType,NotificationType,OrderSide,OrderStatus,OrderType,P
 import {createNotification} from '@/lib/notifications';
 import {assertFreshQuote,assertMinimumUsdNotional,assertSellableQuantity,averageEntryPrice,realizedSpotPnl} from '@/lib/trading-policy';
 import {getDemoAiConfig} from '@/lib/demo-ai-config';
-import {availableWalletAmount,getRealWalletReservations,lockRealWalletCurrencies,roundWalletAmount} from '@/lib/real-wallet-reservations';
+import {availableWalletAmount,getRealWalletReservations,lockRealWalletCurrencies,lockWalletCurrencies,roundWalletAmount} from '@/lib/real-wallet-reservations';
 import {LEGACY_EXTERNAL_PROVIDER} from '@/lib/bitcoin-funding';
 import {getServerConfiguration} from '@/lib/config/env';
 import {getMarketAssetForTradingSymbol,isExternalMarketDataSource} from '@/lib/live-market';
@@ -76,6 +76,9 @@ export async function executeOrderTx(tx:Prisma.TransactionClient,orderId:string,
  if(order.accountMode!==AccountMode.DEMO)throw new Error('ORDER_ACCOUNT_UNAVAILABLE');
  const quantity=order.quantity.minus(order.filledQuantity); if(quantity.lte(0))throw new Error('ORDER_FILLED');
  assertExecutionQuote(quote);
+ const settlementCurrency=(order.settlementCurrency||order.instrument.quoteAsset).toUpperCase();
+ const baseCurrency=order.instrument.baseAsset.toUpperCase();
+ await lockWalletCurrencies(tx,order.userId,order.accountMode,[settlementCurrency,baseCurrency]);
  let fillPrice=new Prisma.Decimal(quote.price);
  if(fillPrice.lte(0))throw new Error('INVALID_PRICE');
  if(order.accountMode===AccountMode.DEMO){
@@ -468,6 +471,7 @@ export async function placeOrder(userId:string,accountMode:AccountMode,input:Pla
    const prior=await tx.order.findUnique({where:{idempotencyKey},include:{executions:true,instrument:true}});
    if(prior){if(!matchesOrder(prior,userId,accountMode,input))throw new Error('IDEMPOTENCY_KEY_REUSED');return prior;}
    const inst=await tx.instrument.findUnique({where:{id:input.instrumentId}}); if(!inst||!inst.enabled)throw new Error('INSTRUMENT_UNAVAILABLE');
+   await lockWalletCurrencies(tx,userId,accountMode,[inst.quoteAsset,inst.baseAsset]);
    assertOrderQuoteMatchesInput(input,quote);
    const market=quote.price; const marketDecimal=new Prisma.Decimal(market);
    const price=input.price===undefined?undefined:Number(input.price); const stop=input.stopPrice===undefined?undefined:Number(input.stopPrice);

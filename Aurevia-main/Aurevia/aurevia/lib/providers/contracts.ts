@@ -116,13 +116,4 @@ export interface IdentityComplianceProvider{
 	healthCheck():Promise<{connected:boolean;checkedAt:string}>;
 }
 
-export interface FundingProvider{
-	readonly name:string;
-	verifyDeposit(reference:string):Promise<{confirmed:boolean;providerReference:string;amount:string;currency:string;confirmedAt:string}>;
-	submitWithdrawal(request:{userId:string;amount:string;currency:string;destinationReference:string},idempotencyKey:string):Promise<{providerReference:string;status:'PENDING'|'COMPLETED'|'FAILED';submittedAt:string}>;
-	getWithdrawalStatus(providerReference:string):Promise<{status:'PENDING'|'COMPLETED'|'FAILED';updatedAt:string}>;
-	verifyWebhook(rawBody:string,signature:string):Promise<boolean>;
-	healthCheck():Promise<{connected:boolean;checkedAt:string}>;
-}
-
 export type ProviderConnectionState='NOT_CONFIGURED'|'CONFIGURED'|'CONNECTED'|'ERROR'|'DISABLED';

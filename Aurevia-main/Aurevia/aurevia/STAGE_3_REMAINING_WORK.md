@@ -27,5 +27,5 @@
 - Financial funding and withdrawal decisions.
 - Account deletion.
 - Tier promotion.
-- External payout confirmation.
+- Verify the staged internal REAL withdrawal ledger-posting workflow end to end; no external payout or settlement is performed.
 - Production provider and migration deployment.

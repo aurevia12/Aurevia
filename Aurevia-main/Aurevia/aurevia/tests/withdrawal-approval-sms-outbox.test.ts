@@ -85,7 +85,7 @@ describe('withdrawal approval SMS outbox',()=>{
 		expect(result).toEqual({sent:1,retried:0,skipped:0,paused:false});
 		expect(mocks.send).toHaveBeenCalledOnce();
 		expect(mocks.send).toHaveBeenCalledWith('+14155552671',
-			'Aurevia: Your withdrawal request withdrawal-1 has been approved. Amount: 30000 USD. Fee: 3000 USD. Net payout: 27000 USD. Approval does not necessarily mean funds have arrived. Thank you for using Aurevia.',
+			'Aurevia: Your internal wallet withdrawal request withdrawal-1 has been approved. Amount: 30000 USD. Fee: 3000 USD. Net ledger debit: 27000 USD. No external payment is made.',
 		);
 		expect(mocks.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
 			data:expect.objectContaining({status:WithdrawalApprovalSmsStatus.SENT,sentAt:now,providerMessageId:'termii-message-1'}),

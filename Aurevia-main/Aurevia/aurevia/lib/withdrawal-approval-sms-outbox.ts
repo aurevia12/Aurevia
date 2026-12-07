@@ -44,7 +44,7 @@ function buildApprovalMessage(item:{
 	currency:string;
 	netCurrency:string;
 }){
-	return `Aurevia: Your withdrawal request ${item.reference} has been approved. Amount: ${formatAmount(item.amount)} ${item.currency}. Fee: ${formatAmount(item.feeAmount)} ${item.currency}. Net payout: ${formatAmount(item.netAmount)} ${item.netCurrency}. Approval does not necessarily mean funds have arrived. Thank you for using Aurevia.`;
+	return `Aurevia: Your internal wallet withdrawal request ${item.reference} has been approved. Amount: ${formatAmount(item.amount)} ${item.currency}. Fee: ${formatAmount(item.feeAmount)} ${item.currency}. Net ledger debit: ${formatAmount(item.netAmount)} ${item.netCurrency}. No external payment is made.`;
 }
 
 function errorCode(error:unknown){

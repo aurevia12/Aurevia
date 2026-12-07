@@ -1,18 +1,6 @@
 import {Prisma} from '@prisma/client';
 
-export const BTC_FUNDING_METHOD='BTC deposit · manual verification';
 export const LEGACY_EXTERNAL_PROVIDER='alpaca-paper';
-
-export function normalizeBitcoinTransactionId(value:string){
-	const normalized=value.trim().toLowerCase();
-	return /^[a-f0-9]{64}$/.test(normalized)?normalized:null;
-}
-
-export function validateBitcoinDepositAmount(value:Prisma.Decimal|number|string){
-	const amount=new Prisma.Decimal(value);
-	if(!amount.isFinite()||amount.lte(0)||amount.gt('100000000')||amount.decimalPlaces()>8)throw new Error('INVALID_BTC_AMOUNT');
-	return amount;
-}
 
 export type PaperOrderCollateralRecord={
 	instrumentId:string;

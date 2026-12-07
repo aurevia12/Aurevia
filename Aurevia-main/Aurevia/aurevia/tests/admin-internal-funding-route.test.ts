@@ -154,12 +154,12 @@ describe('administrator-controlled REAL funding route',()=>{
 		expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({action:'FUNDING_REJECTED'})}));
 	});
 
-	it('requires REAL withdrawals to use the separate externally confirmed lifecycle',async()=>{
+	it('requires REAL withdrawals to use the separate internal ledger lifecycle',async()=>{
 		currentFunding=makeRequest({type:FundingType.WITHDRAWAL,method:'Internal REAL withdrawal request',amount:new Prisma.Decimal('10.00'),transactionReference:null});
 		const response=await PATCH(reviewRequest('APPROVED'));
 		const body=await response.json();
 		expect(response.status).toBe(409);
-		expect(body.error).toContain('approve, process, and externally confirmed');
+		expect(body.error).toContain('approval, processing, and internal ledger confirmation');
 		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();
 	});
 

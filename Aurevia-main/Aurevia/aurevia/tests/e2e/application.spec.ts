@@ -12,7 +12,6 @@ import {db} from '../../lib/db';
 import {balance as ledgerBalance,ensureSystemAccount,ensureUserLedger,initializeDemoAccount,initializePaperAccount,postDoubleEntry} from '../../lib/ledger';
 import {deleteAccountData} from '../../lib/account-deletion';
 import {settleMaturedSimulatedInvestments} from '../../lib/demo-investment-settlement';
-import {SIMULATED_BTC_ADDRESS_SETTING} from '../../lib/config/simulated-bitcoin-address';
 import {CURRENT_TERMS_VERSION} from '../../lib/policy-consent';
 import {currentMandatoryTermsWhere} from '../../lib/managed-notice-policy';
 import {REGISTRATION_LEGAL_DOCUMENTS} from '../../lib/registration-legal';
@@ -2409,7 +2408,7 @@ test('REAL funding remains internal and orders fail closed without market data',
 		const statusResponse=await adminPage.request.get('/api/admin/providers/status');
 		expect(statusResponse.ok()).toBe(true);
 		const status=await statusResponse.json();
-		expect(status.internalSimulation).toMatchObject({adminAuthorization:'AVAILABLE',externalBrokerExecution:'DISABLED',externalPaymentProcessing:'DISABLED',externalInvestmentSettlement:'DISABLED',externalMoneyMovement:'DISABLED'});
+		expect(status.internalSimulation).toMatchObject({adminAuthorization:'AVAILABLE',accountLedger:'AVAILABLE',simulatedDepositsAndWithdrawals:'AVAILABLE',simulatedInvestmentSettlement:'AVAILABLE'});
 		expect(status.internalSimulation.accountLedger).toBe('AVAILABLE');
 		expect(status.internalSimulation.simulatedDepositsAndWithdrawals).toBe('AVAILABLE');
 		expect(status.marketData.usedForOrderExecution).toBe(false);
@@ -2494,13 +2493,13 @@ test('Wallet shows the internal funding workflow only in REAL Mode and survives 
 		await expect(page.getByRole('button',{name:'Show balance'})).toBeVisible();
 		await page.getByRole('button',{name:'Show balance'}).click();
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
-		await page.route('**/api/payment-methods',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Payment methods are temporarily unavailable.'})}));
+		await page.route('**/api/funding/options',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Internal wallet options are temporarily unavailable.'})}));
 		await page.getByRole('button',{name:'Refresh wallet'}).click();
 		await expect(page.getByText('Loading wallet data…')).toHaveCount(0);
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
 		await expect(page.locator('.wallet-page-heading')).toContainText('DEMO · VIRTUAL');
 		await expect(page.locator('.wallet-balance-foot')).toContainText('Practice account · no real funds');
-		await page.unroute('**/api/payment-methods');
+		await page.unroute('**/api/funding/options');
 		await page.route('**/api/wallet',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Wallet data is temporarily unavailable.'})}));
 		await page.getByRole('button',{name:'Refresh wallet'}).click();
 		await expect(page.getByText('Loading wallet data…')).toHaveCount(0);
@@ -2512,14 +2511,14 @@ test('Wallet shows the internal funding workflow only in REAL Mode and survives 
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
 		await selectAccountMode(page,'REAL');
 		await page.goto('/wallet?action=DEPOSIT');
-		const methods=await page.request.get('/api/payment-methods').then(response=>response.json());
-		expect(methods).toMatchObject({methods:[],fundingStatus:'AVAILABLE',simulationAvailable:true,realFundingAvailable:true,realWithdrawalAvailable:true,manualDepositReviewAvailable:true,externalPaymentProcessing:'DISABLED',internalLedgerOnly:true});
+		const options=await page.request.get('/api/funding/options').then(response=>response.json());
+		expect(options).toMatchObject({accountMode:'REAL',fundingStatus:'AVAILABLE',simulationAvailable:true,realFundingAvailable:true,realWithdrawalAvailable:true,manualDepositReviewAvailable:true,internalLedgerOnly:true});
 		await expect(page.getByRole('button',{name:'Submit internal credit request'})).toBeVisible();
 		await expect(page.getByLabel('Amount',{exact:true})).toBeVisible();
-		await expect(page.getByLabel('Request reference (optional)')).toBeVisible();
+		await expect(page.getByLabel('Note (optional)')).toBeVisible();
 		await expect(page.getByLabel('Bitcoin address')).toHaveCount(0);
 		await expect(page.getByLabel('Bitcoin transaction reference')).toHaveCount(0);
-		await expect(page.locator('input[type="file"]')).toHaveCount(1);
+		await expect(page.locator('input[type="file"]')).toHaveCount(0);
 		await expect(page.getByLabel('Amount',{exact:true})).toHaveAttribute('required','');
 		await expect(page.getByRole('button',{name:'Submit internal credit request'})).toBeEnabled();
 		await expect(page.getByRole('alert').filter({hasText:'Wallet data is temporarily unavailable'})).toHaveCount(0);
@@ -2789,11 +2788,8 @@ test('administrative balance adjustments require authorization and confirmation 
 test('DEMO accounts cannot access investments while REAL investments remain internal without market data',async({browser,page})=>{
 	const adminContext=await browser.newContext();
 	const adminPage=await adminContext.newPage();
-	const priorBitcoinAddress=await db.systemSetting.findUnique({where:{key:SIMULATED_BTC_ADDRESS_SETTING},select:{value:true}});
 	try{
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
-		const clearedBitcoinAddress=await adminPage.request.put('/api/admin/settings',{data:{key:SIMULATED_BTC_ADDRESS_SETTING,value:''}});
-		expect(clearedBitcoinAddress.status()).toBe(200);
 		const opportunityResponse=await adminPage.request.post('/api/admin/investments',{data:{title:'E2E internal opportunity',category:'Test allocation',description:'Disposable investment terms for isolated Playwright coverage.',assetSymbol:null,minimumAmount:100,maximumAmount:10000,targetReturnPercent:8,durationDays:30,startsAt:null,maturesAt:null,riskLevel:'MODERATE',status:'AVAILABLE',demoEligible:false,realEligible:true,requiresApproval:true,targetPrice:null,stopPrice:null}});
 		expect(opportunityResponse.status()).toBe(201);
 		const opportunity=await opportunityResponse.json();
@@ -2823,12 +2819,12 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 		await seedRealWalletForTest(investorId,'1000.00');
 		const realWalletAfterAllocation=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(realWalletAfterAllocation.balance).toBe(String(initialRealBalance+1000));
-			const unavailableMethods=await page.request.get('/api/payment-methods').then(response=>response.json());
-				expect(unavailableMethods).toMatchObject({methods:[],fundingStatus:'AVAILABLE',simulationAvailable:true,realFundingAvailable:true,realWithdrawalAvailable:true,manualDepositReviewAvailable:true,internalLedgerOnly:true});
+			const availableOptions=await page.request.get('/api/funding/options').then(response=>response.json());
+				expect(availableOptions).toMatchObject({accountMode:'REAL',fundingStatus:'AVAILABLE',simulationAvailable:true,realFundingAvailable:true,realWithdrawalAvailable:true,manualDepositReviewAvailable:true,internalLedgerOnly:true});
 			const existingFunding=await page.request.get('/api/wallet').then(response=>response.json());
 			const blockedFunding=await page.request.post('/api/wallet',depositPostOptions(randomUUID(),{type:'DEPOSIT',paymentMethodId:'not-configured',amount:10,currency:'USD',transactionReference:`E2E-${randomUUID()}`}));
 			expect(blockedFunding.status()).toBe(400);
-			expect((await blockedFunding.json()).error).toContain('External payment methods are disabled');
+			expect((await blockedFunding.json()).error).toContain('provide only the internal wallet request fields');
 			expect(await page.request.get('/api/wallet').then(async response=>(await response.json()).transactions.length)).toBe(existingFunding.transactions.length);
 			const nonUsdDeposit=await page.request.post('/api/wallet',{headers:{'Idempotency-Key':randomUUID()},data:{type:'DEPOSIT',amount:0.001,currency:'BTC'}});
 			expect(nonUsdDeposit.status()).toBe(400);
@@ -2837,9 +2833,9 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 			await page.getByRole('link',{name:'Deposit'}).click();
 			await expect(page.getByRole('button',{name:'Submit internal credit request'})).toBeVisible();
 			await expect(page.getByLabel('Amount',{exact:true})).toBeVisible();
-			await expect(page.getByLabel('Request reference (optional)')).toBeVisible();
+			await expect(page.getByLabel('Note (optional)')).toBeVisible();
 			await expect(page.getByLabel('BTC address')).toHaveCount(0);
-			await expect(page.getByLabel('Optional supporting attachment')).toBeVisible();
+			await expect(page.locator('input[type="file"]')).toHaveCount(0);
 		await page.goto('/investments');
 		await expect(page.getByText('Internal allocations only. Funds are reserved until settlement; modeled returns are not guaranteed.')).toBeVisible();
 		const selectedTheme=await page.locator('html').getAttribute('data-theme-name');
@@ -2892,9 +2888,6 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 			await expect.poll(async()=>Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(finalRealBalance);
 		await expectNoHorizontalOverflow(page);
 	}finally{
-		if(adminPage.isClosed()===false){
-			await adminPage.request.put('/api/admin/settings',{data:{key:SIMULATED_BTC_ADDRESS_SETTING,value:priorBitcoinAddress?.value||''}}).catch(()=>undefined);
-		}
 		await adminContext.close();
 	}
 });
@@ -3804,8 +3797,8 @@ test('DEMO deposits and withdrawals are unavailable in the wallet and rejected b
 	await selectAccountMode(page,'DEMO');
 	const user=await page.request.get('/api/profile').then(response=>response.json());
 	const walletBefore=await page.request.get('/api/wallet').then(response=>response.json());
-	const methods=await page.request.get('/api/payment-methods').then(response=>response.json());
-	expect(methods).toMatchObject({btcAddress:null,fundingStatus:'DISABLED',realFundingAvailable:false,realWithdrawalAvailable:false});
+	const options=await page.request.get('/api/funding/options').then(response=>response.json());
+	expect(options).toMatchObject({accountMode:'DEMO',fundingStatus:'DEMO',realFundingAvailable:false,realWithdrawalAvailable:false,internalLedgerOnly:true});
 	const fundingCount=await db.fundingRequest.count({where:{userId:user.id,accountMode:'DEMO'}});
 	await page.goto('/wallet?action=DEPOSIT');
 	await expect(page.getByRole('status').filter({hasText:'Deposits and withdrawals are available in REAL Mode only.'})).toBeVisible();
@@ -3837,7 +3830,7 @@ test('DEMO deposits and withdrawals are unavailable in the wallet and rejected b
 	expect(Number(walletAfter.balance)).toBe(Number(walletBefore.balance));
 });
 
-test('REAL withdrawal requests reserve balance until an attested payout debits once',async({browser,page})=>{
+test('REAL withdrawal requests reserve balance until internal ledger posting occurs once',async({browser,page})=>{
 	const isolated=await createIsolatedDemoUser('real-withdrawal');
 	const user=await db.user.findUniqueOrThrow({where:{email:isolated.email}});
 	await db.user.update({where:{id:user.id},data:{accountMode:'REAL',kycStatus:'APPROVED',verifiedAt:new Date(),depositEnabled:true,withdrawalEnabled:true,accountRestricted:false}});
@@ -3855,12 +3848,6 @@ test('REAL withdrawal requests reserve balance until an attested payout debits o
 		await loginAs(reviewerPage,fixture('REVIEWER_EMAIL'),fixture('REVIEWER_PASSWORD'));
 		const walletBefore=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(walletBefore).toMatchObject({accountMode:'REAL',balance:'0',withdrawableBalance:'0'});
-		const destinationResponse=await page.request.post('/api/withdrawal-destinations',{data:{
-			type:'BANK_TRANSFER',nickname:'E2E test destination',countryCode:'US',bankName:'Test Bank',
-			beneficiaryName:'E2E REAL Withdrawal User',accountNumber:'123456789',accountType:'CHECKING',routingNumber:'123456789',
-		}});
-		expect(destinationResponse.status()).toBe(201);
-		const destination=await destinationResponse.json().then(body=>body.destination);
 		const deposit=await page.request.post('/api/wallet',{headers:{'Idempotency-Key':randomUUID()},data:{type:'DEPOSIT',amount:100,currency:'USD'}});
 		expect(deposit.status()).toBe(201);
 		const depositRequest=await deposit.json();
@@ -3881,7 +3868,7 @@ test('REAL withdrawal requests reserve balance until an attested payout debits o
 		expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(30590);
 
 		const withdrawalKey=randomUUID();
-		const withdrawalPayload={type:'WITHDRAWAL',amount:30000,currency:'USD',withdrawalDestinationId:destination.id,destinationConfirmed:true};
+		const withdrawalPayload={type:'WITHDRAWAL',amount:30000,currency:'USD'};
 		const unauthorizedSubmission=await page.request.post('/api/wallet',{
 			headers:{'Idempotency-Key':withdrawalKey},
 			data:withdrawalPayload,
@@ -3919,16 +3906,16 @@ test('REAL withdrawal requests reserve balance until an attested payout debits o
 		const processing=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':processingKey},data:{id:request.id,action:'PROCESS'}});
 		expect(processing.status()).toBe(200);
 		const completionKey=randomUUID();
-		const payout={id:request.id,action:'COMPLETE',processingReference:`E2E-${randomUUID()}`,confirmExternalProcessing:true};
-		const completionInitiated=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':completionKey},data:payout});
+		const internalPosting={id:request.id,action:'COMPLETE',confirmInternalPosting:true};
+		const completionInitiated=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':completionKey},data:internalPosting});
 		expect(completionInitiated.status()).toBe(202);
-		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:EXTERNAL_WITHDRAWAL`}})).toBe(0);
+		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:INTERNAL_WITHDRAWAL`}})).toBe(0);
 		const finalCompletionKey=randomUUID();
-		const completed=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:payout});
+		const completed=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
 		expect(completed.status()).toBe(200);
-		const replay=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:payout});
+		const replay=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
 		expect(replay.status()).toBe(200);
-		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:EXTERNAL_WITHDRAWAL`}})).toBe(1);
+		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:INTERNAL_WITHDRAWAL`}})).toBe(1);
 		const walletApproved=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(walletApproved.balance)).toBe(590);
 		expect(Number(walletApproved.withdrawableBalance)).toBe(590);
@@ -3938,14 +3925,14 @@ test('REAL withdrawal requests reserve balance until an attested payout debits o
 	}
 });
 
-test('DEMO users cannot access configured legacy address details or receipt uploads',async({browser,page})=>{
+test('DEMO users cannot access REAL records or receipt uploads',async({browser,page})=>{
 	const address='bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
 	const adminContext=await browser.newContext();
 	try{
 		const adminPage=await adminContext.newPage();
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
-		const configured=await adminPage.request.put('/api/admin/settings',{data:{key:SIMULATED_BTC_ADDRESS_SETTING,value:address}});
-		expect(configured.status()).toBe(200);
+		const retiredSetting=await adminPage.request.put('/api/admin/settings',{data:{key:'SIMULATED_BTC_DEPOSIT_ADDRESS',value:address}});
+		expect(retiredSetting.status()).toBe(400);
 
 		await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
 		await selectAccountMode(page,'DEMO');
@@ -3953,12 +3940,10 @@ test('DEMO users cannot access configured legacy address details or receipt uplo
 		const before=await page.request.get('/api/wallet').then(response=>response.json());
 		const fundingCount=await db.fundingRequest.count({where:{userId:user.id,accountMode:'DEMO'}});
 		const inaccessibleRealRequest=await db.fundingRequest.create({data:{userId:user.id,type:'DEPOSIT',method:'E2E REAL funding record',amount:10,currency:'USD',accountMode:'REAL',status:'PENDING_REVIEW',idempotencyKey:randomUUID()}});
-		const methods=await page.request.get('/api/payment-methods').then(response=>response.json());
-		expect(methods).toMatchObject({btcAddress:null,externalPaymentProcessing:'DISABLED',fundingStatus:'DISABLED'});
+		const options=await page.request.get('/api/funding/options').then(response=>response.json());
+		expect(options).toMatchObject({accountMode:'DEMO',fundingStatus:'DEMO',realFundingAvailable:false,realWithdrawalAvailable:false});
 		await page.goto('/wallet?action=DEPOSIT');
 		await expect(page.getByRole('status').filter({hasText:'Deposits and withdrawals are available in REAL Mode only.'})).toBeVisible();
-		await expect(page.getByText(address,{exact:true})).toHaveCount(0);
-		await expect(page.getByRole('img',{name:'QR code for the administrator-configured Bitcoin address'})).toHaveCount(0);
 		await expect(page.locator('input[type="file"]')).toHaveCount(0);
 		const realRequestDetail=await page.request.get(`/api/funding/${inaccessibleRealRequest.id}`);
 		expect(realRequestDetail.status()).toBe(404);
@@ -3967,16 +3952,12 @@ test('DEMO users cannot access configured legacy address details or receipt uplo
 		const receiptUpload=await page.request.post(`/api/wallet/${inaccessibleRealRequest.id}/receipt`,{multipart:uploadBody});
 		expect(receiptUpload.status()).toBe(403);
 		expect((await receiptUpload.json()).error).toBe('Receipt management is available in REAL mode only.');
-		const directDeposit=await page.request.post('/api/wallet',depositPostOptions(randomUUID(),{type:'DEPOSIT',amount:20,currency:'USD',accountMode:'REAL',simulatedBitcoinAddress:address,simulatedBitcoinAddressAcknowledged:true}));
+		const directDeposit=await page.request.post('/api/wallet',depositPostOptions(randomUUID(),{type:'DEPOSIT',amount:20,currency:'USD',accountMode:'REAL'}));
 		expect(directDeposit.status()).toBe(403);
 		expect(await db.fundingRequest.count({where:{userId:user.id,accountMode:'DEMO'}})).toBe(fundingCount);
 		const after=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(after.balance)).toBe(Number(before.balance));
-	}finally{
-		const adminPage=adminContext.pages()[0];
-		if(adminPage)await adminPage.request.put('/api/admin/settings',{data:{key:SIMULATED_BTC_ADDRESS_SETTING,value:''}}).catch(()=>undefined);
-		await adminContext.close();
-	}
+	}finally{await adminContext.close();}
 });
 
 test('display currency preference persists across account and activity surfaces without changing ledger cash',async({page})=>{
@@ -4023,7 +4004,7 @@ test('wallet balance renders before auxiliary page data returns',async({page})=>
 	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
 	await selectAccountMode(page,'REAL');
 	let auxiliaryCompleted=0;
-	const auxiliaryPaths=['/api/payment-methods','/api/profile','/api/currency-preference','/api/activity'];
+	const auxiliaryPaths=['/api/funding/options','/api/profile','/api/currency-preference','/api/activity'];
 	await page.route(url=>auxiliaryPaths.includes(url.pathname),async route=>{
 		await new Promise(resolve=>setTimeout(resolve,3000));
 		auxiliaryCompleted+=1;
@@ -4079,7 +4060,7 @@ test('REAL internal deposit request remains uncredited until administrator appro
 		await expect(page.getByLabel('Bitcoin address')).toHaveCount(0);
 		await expect(page.getByRole('img',{name:/Bitcoin address/})).toHaveCount(0);
 		await page.getByLabel('Amount',{exact:true}).fill('20.00');
-		await page.getByLabel('Request reference (optional)').fill(`E2E-${randomUUID()}`);
+		await page.getByLabel('Note (optional)').fill(`E2E-${randomUUID()}`);
 		await page.getByRole('button',{name:'Submit internal credit request'}).click();
 		await expect(page.getByRole('heading',{name:'Confirm deposit request'})).toBeVisible();
 		await expect(page.getByText(/This is an internal ledger request only; no external payment occurs/)).toBeVisible();
@@ -4119,24 +4100,22 @@ test('REAL internal transaction detail preserves pending review status',async({p
 	await expect(page.getByText(/User-submitted information for administrator review; not independently verified/i)).toBeVisible();
 });
 
-test('external payment methods cannot be configured or exposed to users',async({browser,page})=>{
+test('external payment configuration is removed and REAL wallet requests remain internal',async({browser,page})=>{
 	const adminContext=await browser.newContext();
 	try{
 		const adminPage=await adminContext.newPage();
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
-		const created=await adminPage.request.post('/api/admin/payment-methods',{data:{name:`E2E Bitcoin ${randomUUID()}`,enabled:true,demoOnly:false,depositEnabled:true,withdrawalEnabled:false,requiresNetwork:true,currencies:['BTC'],destination:'bc1qexampleaddress',instructions:'Use the Bitcoin network.',minimumAmount:0,maximumAmount:null,processingNotes:null,displayOrder:999}});
-		expect(created.status()).toBe(409);
-		expect((await created.json()).error).toContain('External payment processing is disabled');
-		expect(await adminPage.request.get('/api/admin/payment-methods').then(response=>response.json())).toEqual([]);
+		expect((await adminPage.request.post('/api/admin/payment-methods',{data:{name:'Legacy provider'}})).status()).toBe(404);
+		expect((await adminPage.request.get('/api/admin/payment-methods')).status()).toBe(404);
 		await loginAs(page,fixture('INVESTOR_EMAIL'),fixture('INVESTOR_PASSWORD'));
 		await selectAccountMode(page,'REAL');
 		await page.goto('/wallet?action=DEPOSIT');
-		const methods=await page.request.get('/api/payment-methods').then(response=>response.json());
-		expect(methods).toMatchObject({methods:[],externalPaymentProcessing:'DISABLED'});
-		await expect(page.getByLabel('Request reference (optional)')).toBeVisible();
-		await expect(page.getByLabel('Optional supporting attachment')).toBeVisible();
+		const options=await page.request.get('/api/funding/options').then(response=>response.json());
+		expect(options).toMatchObject({accountMode:'REAL',fundingStatus:'AVAILABLE',internalLedgerOnly:true});
+		await expect(page.getByLabel('Note (optional)')).toBeVisible();
+		await expect(page.locator('input[type="file"]')).toHaveCount(0);
 		await expect(page.getByLabel('Bitcoin transaction reference')).toHaveCount(0);
-		await expect(page.getByText(/no external payment is processed/i)).toBeVisible();
+		await expect(page.getByText(/internal Aurevia ledger requests only/i)).toBeVisible();
 	}finally{await adminContext.close();}
 });
 
@@ -4144,17 +4123,15 @@ test('DEMO funding stays disabled regardless of user deposit and withdrawal perm
 	const fundingUser=await createIsolatedDemoUser('funding-permissions');
 	const adminContext=await browser.newContext();
 	const adminPage=await adminContext.newPage();
-	const priorBitcoinAddress=await db.systemSetting.findUnique({where:{key:SIMULATED_BTC_ADDRESS_SETTING},select:{value:true}});
-	const bitcoinAddress='bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
 	try{
 		await loginAs(page,fundingUser.email,fundingUser.password);
 		const userProfile=await page.request.get('/api/profile').then(response=>response.json());
-		const methods=await page.request.get('/api/payment-methods').then(async response=>(await response.json()).methods);
-		expect(methods).toHaveLength(0);
+		const options=await page.request.get('/api/funding/options').then(response=>response.json());
+		expect(options).toMatchObject({accountMode:'DEMO',fundingStatus:'DEMO',realFundingAvailable:false,realWithdrawalAvailable:false});
 		const startingWallet=await page.request.get('/api/wallet').then(response=>response.json());
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
-		const configured=await adminPage.request.put('/api/admin/settings',{data:{key:SIMULATED_BTC_ADDRESS_SETTING,value:bitcoinAddress}});
-		expect(configured.status()).toBe(200);
+		const retiredSetting=await adminPage.request.put('/api/admin/settings',{data:{key:'SIMULATED_BTC_DEPOSIT_ADDRESS',value:'bc1qretiredaddress'}});
+		expect(retiredSetting.status()).toBe(400);
 		const disabled=await adminPage.request.patch('/api/admin/users',{data:{userId:userProfile.id,depositEnabled:false,withdrawalEnabled:false}});
 		expect(disabled.ok()).toBeTruthy();
 		expect(await disabled.json()).toMatchObject({depositEnabled:false,withdrawalEnabled:false});
@@ -4170,7 +4147,7 @@ test('DEMO funding stays disabled regardless of user deposit and withdrawal perm
 		expect((await blockedWithdrawal.json()).error).toBe('Deposits and withdrawals are available in REAL Mode only.');
 		const enabled=await adminPage.request.patch('/api/admin/users',{data:{userId:userProfile.id,depositEnabled:true,withdrawalEnabled:true}});
 		expect(enabled.ok()).toBeTruthy();
-		const deposit=await page.request.post('/api/wallet',depositPostOptions(randomUUID(),{type:'DEPOSIT',amount:25,currency:'USD',simulatedBitcoinAddress:bitcoinAddress,simulatedBitcoinAddressAcknowledged:true}));
+		const deposit=await page.request.post('/api/wallet',{headers:{'Idempotency-Key':randomUUID()},data:{type:'DEPOSIT',amount:25,currency:'USD'}});
 		const withdrawal=await page.request.post('/api/wallet',{headers:{'Idempotency-Key':randomUUID()},data:{type:'WITHDRAWAL',amount:10,currency:'USD'}});
 		expect(deposit.status()).toBe(403);
 		expect(withdrawal.status()).toBe(403);
@@ -4187,12 +4164,10 @@ test('DEMO funding stays disabled regardless of user deposit and withdrawal perm
 		expect((await legacyRejection.json()).status).toBe('REJECTED');
 		const legacyWithdrawal=await db.fundingRequest.create({data:{userId:userProfile.id,type:'WITHDRAWAL',method:'Legacy DEMO withdrawal',amount:10,currency:'USD',accountMode:'DEMO',status:'APPROVED',idempotencyKey:randomUUID()}});
 		const settlement=await adminPage.request.post('/api/admin/funding/settle',{headers:{'Idempotency-Key':randomUUID()},data:{id:legacyWithdrawal.id,note:'Reject legacy simulated payout'}});
-		expect(settlement.status()).toBe(409);
-		expect((await settlement.json()).error).toContain('DEMO withdrawals are disabled');
+		expect(settlement.status()).toBe(404);
 		expect(await db.ledgerTransaction.findUnique({where:{reference:`FUNDING:${legacyWithdrawal.id}:SETTLED`}})).toBeNull();
 		expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(Number(startingWallet.balance));
 	}finally{
-		if(!adminPage.isClosed())await adminPage.request.put('/api/admin/settings',{data:{key:SIMULATED_BTC_ADDRESS_SETTING,value:priorBitcoinAddress?.value||''}}).catch(()=>undefined);
 		await adminContext.close();
 	}
 });

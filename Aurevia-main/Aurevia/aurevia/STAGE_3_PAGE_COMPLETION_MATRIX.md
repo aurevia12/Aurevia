@@ -32,13 +32,13 @@ Status labels:
 | `/admin/notices` | IMPLEMENTED, NOT VERIFIED | `AdminNoticesPanel`, `/api/admin/notices` | Manual notice approval |
 | `/admin/nova` | IMPLEMENTED, NOT VERIFIED | Nova activity page, `/api/admin/nova-activity` | AI credentials |
 | `/admin/operations` | IMPLEMENTED, NOT VERIFIED | `AdminOperationsPanel`, `/api/admin/operations` | Seeded orders/ledger |
-| `/admin/payments` | IMPLEMENTED, NOT VERIFIED | payments page, `/api/admin/funding*`, withdrawal lifecycle | External payout manual evidence |
+| `/admin/payments` | IMPLEMENTED, NOT VERIFIED | funding page, `/api/admin/funding*`, staged internal withdrawal lifecycle | Internal ledger-posting workflow |
 | `/admin/positions` | IMPLEMENTED, NOT VERIFIED | `AdminPositionsPanel`, `/api/admin/positions` | Seeded positions |
 | `/admin/providers` | BLOCKED BY EXTERNAL DEPENDENCY | `AdminProvidersPanel`, `/api/admin/providers/status` | Live provider credentials |
 | `/admin/receipts` | IMPLEMENTED, NOT VERIFIED | `AdminReceiptReviewPanel`, `/api/admin/funding/*/receipt` | Private storage |
 | `/admin/sessions` | IMPLEMENTED, NOT VERIFIED | `AdminSessionsPanel`, `/api/admin/sessions` | Seeded sessions |
 | `/admin/settings` | IMPLEMENTED, NOT VERIFIED | `AdminSettingsPanel`, `/api/admin/settings` | Secret/config runtime |
-| `/admin/settlements` | IMPLEMENTED, NOT VERIFIED | settlements page, `/api/admin/funding/settle` | Financial manual approval |
+| `/admin/settlements` | IMPLEMENTED, NOT VERIFIED | completed funding records, `/api/admin/funding/records` | Internal ledger transaction history |
 | `/admin/stories` | IMPLEMENTED, NOT VERIFIED | `AdminStoriesPanel`, `/api/admin/stories*` | Private media storage |
 | `/admin/support` | IMPLEMENTED, NOT VERIFIED | `AdminSupport`, `/api/admin/support*` | Seeded tickets |
 | `/admin/tax-services` | IMPLEMENTED, NOT VERIFIED | tax admin page, `/api/admin/tax-services*` | Seeded tax cases |

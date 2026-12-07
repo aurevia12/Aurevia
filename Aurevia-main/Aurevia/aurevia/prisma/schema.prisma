@@ -120,6 +120,22 @@ enum FundingType {
   WITHDRAWAL
 }
 
+enum CryptoDepositAddressStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum CryptoDepositStatus {
+  SUBMITTED
+  PENDING_VERIFICATION
+  CONFIRMING
+  VERIFIED
+  CREDITED
+  REJECTED
+  FAILED
+  MANUAL_REVIEW
+}
+
 enum WithdrawalDestinationType {
   BANK_TRANSFER
   CRYPTOCURRENCY
@@ -128,6 +144,34 @@ enum WithdrawalDestinationType {
 enum EntryType {
   DEBIT
   CREDIT
+}
+
+enum WalletOperationType {
+  TRANSFER
+  BILL_PAYMENT
+  MERCHANT_CHECKOUT
+  SUBSCRIPTION_PAYMENT
+  SCHEDULED_PAYMENT
+  REFUND
+  REVERSAL
+  ADMIN_PAYOUT
+}
+
+enum WalletOperationStatus {
+  COMPLETED
+  FAILED
+  REVERSED
+}
+
+enum WalletPayeeType {
+  MERCHANT
+  BILLER
+}
+
+enum WalletScheduleFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
 }
 
 enum BankAccountStatus {
@@ -433,6 +477,12 @@ model User {
   initiatedWithdrawalCompletions   FundingRequest[]                  @relation("WithdrawalCompletionInitiator")
   withdrawalDestinations           WithdrawalDestination[]
   ledgerAccounts                   LedgerAccount[]
+  walletOperations                 WalletOperation[]                 @relation("WalletOperationOwner")
+  walletOperationCounterparty      WalletOperation[]                 @relation("WalletOperationCounterparty")
+  walletPayeesCreated              WalletPayee[]                     @relation("WalletPayeeCreator")
+  walletPoliciesUpdated            WalletPolicy[]                    @relation("WalletPolicyUpdater")
+  walletSchedules                  WalletSchedule[]                  @relation("WalletScheduleOwner")
+  walletScheduleCounterparty       WalletSchedule[]                  @relation("WalletScheduleCounterparty")
   auditLogs                        AuditLog[]
   hiddenAdminDashboardActivities   AdminDashboardActivityDismissal[] @relation("AdminDashboardActivityHiddenBy")
   restoredAdminDashboardActivities AdminDashboardActivityDismissal[] @relation("AdminDashboardActivityRestoredBy")
@@ -464,8 +514,8 @@ model User {
   securityRecoveryCodes            SecurityRecoveryCode[]
   twoFactorEnrollment              TwoFactorEnrollment?
   clientStories                    ClientStory[]
-  clientStoryComments              ClientStoryComment[]               @relation("ClientStoryCommentAuthor")
-  moderatedClientStoryComments     ClientStoryComment[]               @relation("ClientStoryCommentModerator")
+  clientStoryComments              ClientStoryComment[]              @relation("ClientStoryCommentAuthor")
+  moderatedClientStoryComments     ClientStoryComment[]              @relation("ClientStoryCommentModerator")
   clientStoryLikes                 ClientStoryLike[]
   investments                      InvestmentRequest[]
   investmentOpportunityRecipients  InvestmentOpportunityRecipient[]
@@ -499,53 +549,58 @@ model User {
   reviewedCommunityLoans           CommunityLoan[]                   @relation("CommunityLoanReviewer")
   disbursedCommunityLoans          CommunityLoan[]                   @relation("CommunityLoanDisburser")
   recordedCommunityLoanPayments    CommunityLoanPayment[]            @relation("CommunityLoanPaymentRecorder")
+  cryptoDepositAddressesCreated    CryptoDepositAddress[]            @relation("CryptoDepositAddressCreator")
+  cryptoDeposits                   CryptoDeposit[]                   @relation("CryptoDepositOwner")
+  cryptoDepositApprovals           CryptoDeposit[]                   @relation("CryptoDepositApprovalInitiator")
+  cryptoDepositReviews             CryptoDeposit[]                   @relation("CryptoDepositReviewer")
+  cryptoDepositCredits             CryptoDeposit[]                   @relation("CryptoDepositCreditor")
   termsAcceptances                 TermsAcceptance[]
   registrationLegalAcceptances     RegistrationLegalAcceptance[]
   managedNoticesCreated            ManagedNotice[]                   @relation("ManagedNoticeCreator")
   managedNoticesUpdated            ManagedNotice[]                   @relation("ManagedNoticeUpdater")
 
-  tierReviews TierUpgradeRequest[] @relation("TierRequestReviewer")
-  avatarKey   String?
+  tierReviews             TierUpgradeRequest[]     @relation("TierRequestReviewer")
+  avatarKey               String?
   avatarEncryptionVersion Int?
-  encryptionIdentities UserEncryptionIdentity[]
-  privateFileEnvelopes PrivateFileKeyEnvelope[] @relation("PrivateFileEnvelopeOwner")
+  encryptionIdentities    UserEncryptionIdentity[]
+  privateFileEnvelopes    PrivateFileKeyEnvelope[] @relation("PrivateFileEnvelopeOwner")
 
   @@index([phone])
 }
 
 model UserEncryptionIdentity {
-  id                    String                   @id @default(cuid())
-  userId                String
-  user                  User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  version               Int                      @default(1)
-  algorithm             String                   @default("RSA-OAEP-3072-SHA256") @db.VarChar(64)
-  publicKey             String                   @db.Text
-  recoveryCiphertext    String                   @db.Text
-  recoverySalt          String                   @db.VarChar(64)
-  recoveryIv            String                   @db.VarChar(64)
-  recoveryIterations    Int                      @default(600000)
-  recoveryVersion       Int                      @default(1)
-  createdAt             DateTime                 @default(now())
-  revokedAt             DateTime?
-  fileKeyEnvelopes      PrivateFileKeyEnvelope[] @relation("EnvelopeRecipient")
+  id                 String                   @id @default(cuid())
+  userId             String
+  user               User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  version            Int                      @default(1)
+  algorithm          String                   @default("RSA-OAEP-3072-SHA256") @db.VarChar(64)
+  publicKey          String                   @db.Text
+  recoveryCiphertext String                   @db.Text
+  recoverySalt       String                   @db.VarChar(64)
+  recoveryIv         String                   @db.VarChar(64)
+  recoveryIterations Int                      @default(600000)
+  recoveryVersion    Int                      @default(1)
+  createdAt          DateTime                 @default(now())
+  revokedAt          DateTime?
+  fileKeyEnvelopes   PrivateFileKeyEnvelope[] @relation("EnvelopeRecipient")
 
   @@unique([userId, version])
   @@index([userId, revokedAt])
 }
 
 model PrivateFileKeyEnvelope {
-  id                  String                @id @default(cuid())
+  id                  String                 @id @default(cuid())
   ownerId             String
-  owner               User                  @relation("PrivateFileEnvelopeOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  area                String                @db.VarChar(32)
-  storageKey          String                @db.VarChar(255)
+  owner               User                   @relation("PrivateFileEnvelopeOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  area                String                 @db.VarChar(32)
+  storageKey          String                 @db.VarChar(255)
   recipientIdentityId String
   recipientIdentity   UserEncryptionIdentity @relation("EnvelopeRecipient", fields: [recipientIdentityId], references: [id], onDelete: Cascade)
-  envelopeVersion     Int                   @default(1)
-  wrappedFileKey      String                @db.Text
-  contentType         String?               @db.VarChar(128)
+  envelopeVersion     Int                    @default(1)
+  wrappedFileKey      String                 @db.Text
+  contentType         String?                @db.VarChar(128)
   originalSize        Int?
-  createdAt           DateTime              @default(now())
+  createdAt           DateTime               @default(now())
   revokedAt           DateTime?
 
   @@unique([area, storageKey, recipientIdentityId])
@@ -744,20 +799,20 @@ model WaitlistEntry {
 }
 
 model Notification {
-  id            String           @id @default(cuid())
+  id            String                 @id @default(cuid())
   userId        String
-  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   type          NotificationType
   title         String
   message       String
-  isRead        Boolean          @default(false)
+  isRead        Boolean                @default(false)
   archivedAt    DateTime?
   accountMode   AccountMode?
   relatedEntity String?
   relatedId     String?
   actionUrl     String?
-  dedupeKey     String           @unique
-  createdAt     DateTime         @default(now())
+  dedupeKey     String                 @unique
+  createdAt     DateTime               @default(now())
   pushOutbox    PushOutbox?
   deliveries    NotificationDelivery[]
 
@@ -795,17 +850,17 @@ model PushPreference {
 }
 
 model NotificationPreference {
-  id                    String   @id @default(cuid())
-  userId                String   @unique
-  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  emailEnabled          Boolean  @default(true)
-  smsEnabled            Boolean  @default(false)
-  tradingAlerts         Boolean  @default(true)
-  securityAlerts        Boolean  @default(true)
-  accountAlerts         Boolean  @default(true)
-  marketingAnnouncements Boolean @default(false)
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  id                     String   @id @default(cuid())
+  userId                 String   @unique
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emailEnabled           Boolean  @default(true)
+  smsEnabled             Boolean  @default(false)
+  tradingAlerts          Boolean  @default(true)
+  securityAlerts         Boolean  @default(true)
+  accountAlerts          Boolean  @default(true)
+  marketingAnnouncements Boolean  @default(false)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 }
 
 model PushSubscription {
@@ -843,21 +898,21 @@ model PushOutbox {
 }
 
 model NotificationDelivery {
-  id                String                       @id @default(cuid())
+  id                String                      @id @default(cuid())
   notificationId    String
-  notification      Notification                 @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  notification      Notification                @relation(fields: [notificationId], references: [id], onDelete: Cascade)
   userId            String
-  user              User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
   channel           NotificationDeliveryChannel
-  status            NotificationDeliveryStatus   @default(PENDING)
-  attempts          Int                          @default(0)
-  nextAttemptAt     DateTime                     @default(now())
+  status            NotificationDeliveryStatus  @default(PENDING)
+  attempts          Int                         @default(0)
+  nextAttemptAt     DateTime                    @default(now())
   lockedAt          DateTime?
   deliveredAt       DateTime?
-  providerMessageId String?                      @db.VarChar(180)
-  lastErrorCode     String?                      @db.VarChar(80)
-  createdAt         DateTime                     @default(now())
-  updatedAt         DateTime                     @updatedAt
+  providerMessageId String?                     @db.VarChar(180)
+  lastErrorCode     String?                     @db.VarChar(80)
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @updatedAt
 
   @@unique([notificationId, channel])
   @@index([status, nextAttemptAt, createdAt])
@@ -882,26 +937,26 @@ model KycEmailOutbox {
 }
 
 model WithdrawalApprovalSmsOutbox {
-  id               String                      @id @default(cuid())
-  userId           String
-  user             User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  fundingRequestId String                      @unique
-  fundingRequest   FundingRequest              @relation(fields: [fundingRequestId], references: [id], onDelete: Cascade)
-  reference        String                      @db.VarChar(180)
-  amount           Decimal?                    @db.Decimal(30, 10)
-  feeAmount        Decimal?                    @db.Decimal(30, 10)
-  netAmount        Decimal?                    @db.Decimal(30, 10)
-  currency         String?                     @db.VarChar(8)
-  netCurrency      String?                     @db.VarChar(8)
-  dedupeKey        String                      @unique @db.VarChar(200)
-  status           WithdrawalApprovalSmsStatus @default(PENDING)
-  attempts         Int                         @default(0)
-  nextAttemptAt    DateTime                    @default(now())
-  lockedAt         DateTime?
-  sentAt           DateTime?
-  providerMessageId String?                    @db.VarChar(180)
-  lastErrorCode    String?                     @db.VarChar(40)
-  createdAt        DateTime                    @default(now())
+  id                String                      @id @default(cuid())
+  userId            String
+  user              User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fundingRequestId  String                      @unique
+  fundingRequest    FundingRequest              @relation(fields: [fundingRequestId], references: [id], onDelete: Cascade)
+  reference         String                      @db.VarChar(180)
+  amount            Decimal?                    @db.Decimal(30, 10)
+  feeAmount         Decimal?                    @db.Decimal(30, 10)
+  netAmount         Decimal?                    @db.Decimal(30, 10)
+  currency          String?                     @db.VarChar(8)
+  netCurrency       String?                     @db.VarChar(8)
+  dedupeKey         String                      @unique @db.VarChar(200)
+  status            WithdrawalApprovalSmsStatus @default(PENDING)
+  attempts          Int                         @default(0)
+  nextAttemptAt     DateTime                    @default(now())
+  lockedAt          DateTime?
+  sentAt            DateTime?
+  providerMessageId String?                     @db.VarChar(180)
+  lastErrorCode     String?                     @db.VarChar(40)
+  createdAt         DateTime                    @default(now())
 
   @@index([status, nextAttemptAt, createdAt])
 }
@@ -942,20 +997,20 @@ model VerificationCode {
 }
 
 model AccountContactVerification {
-  id                       String              @id @default(cuid())
-  userId                   String
-  user                     User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  channel                  VerificationChannel
-  contact                  String              @db.VarChar(254)
-  accountContactAtRequest  String?             @db.VarChar(254)
-  codeHash                 String
-  providerReference        String?             @db.VarChar(255)
-  expiresAt                DateTime
-  resendAfter              DateTime
-  attempts                 Int                 @default(0)
-  verifiedAt               DateTime?
-  createdAt                DateTime            @default(now())
-  updatedAt                DateTime            @updatedAt
+  id                      String              @id @default(cuid())
+  userId                  String
+  user                    User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel                 VerificationChannel
+  contact                 String              @db.VarChar(254)
+  accountContactAtRequest String?             @db.VarChar(254)
+  codeHash                String
+  providerReference       String?             @db.VarChar(255)
+  expiresAt               DateTime
+  resendAfter             DateTime
+  attempts                Int                 @default(0)
+  verifiedAt              DateTime?
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
 
   @@unique([userId, channel])
   @@index([expiresAt])
@@ -1142,42 +1197,42 @@ model KycDocument {
 }
 
 model Instrument {
-  id         String     @id @default(cuid())
-  symbol     String     @unique
-  name       String
-  baseAsset  String
-  quoteAsset String
-  price      Decimal    @db.Decimal(30, 10)
-  tickSize   Decimal    @default(0.01) @db.Decimal(30, 10)
-  leverage   Decimal    @default(1) @db.Decimal(10, 2)
-  makerFee   Decimal    @default(0.001) @db.Decimal(10, 6)
-  takerFee   Decimal    @default(0.0015) @db.Decimal(10, 6)
-  enabled    Boolean    @default(true)
-  createdAt  DateTime   @default(now())
-  updatedAt  DateTime   @updatedAt
-  orders     Order[]
-  positions  Position[]
-  candles    Candle[]
-  day2Datasets Day2MarketDataset[]
-  day2Orders Day2Order[]
+  id            String              @id @default(cuid())
+  symbol        String              @unique
+  name          String
+  baseAsset     String
+  quoteAsset    String
+  price         Decimal             @db.Decimal(30, 10)
+  tickSize      Decimal             @default(0.01) @db.Decimal(30, 10)
+  leverage      Decimal             @default(1) @db.Decimal(10, 2)
+  makerFee      Decimal             @default(0.001) @db.Decimal(10, 6)
+  takerFee      Decimal             @default(0.0015) @db.Decimal(10, 6)
+  enabled       Boolean             @default(true)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  orders        Order[]
+  positions     Position[]
+  candles       Candle[]
+  day2Datasets  Day2MarketDataset[]
+  day2Orders    Day2Order[]
   day2Positions Day2Position[]
 }
 
 model Day2ReplayControl {
-  id               Int               @id @default(1)
-  currentSessionId String?           @unique
+  id               Int                @id @default(1)
+  currentSessionId String?            @unique
   currentSession   Day2ReplaySession? @relation(fields: [currentSessionId], references: [id], onDelete: Restrict)
-  updatedAt        DateTime          @updatedAt
+  updatedAt        DateTime           @updatedAt
 }
 
 model Day2ReplaySession {
-  id                String             @id @default(cuid())
+  id                String              @id @default(cuid())
   historicalStartAt DateTime
   historicalEndAt   DateTime
   replayStartedAt   DateTime?
-  status            Day2ReplayStatus   @default(WAITING)
+  status            Day2ReplayStatus    @default(WAITING)
   completedAt       DateTime?
-  createdAt         DateTime           @default(now())
+  createdAt         DateTime            @default(now())
   control           Day2ReplayControl?
   datasets          Day2MarketDataset[]
   accounts          Day2Account[]
@@ -1188,25 +1243,25 @@ model Day2ReplaySession {
 }
 
 model Day2MarketDataset {
-  id                String           @id @default(cuid())
+  id                String            @id @default(cuid())
   sessionId         String
   session           Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   instrumentId      String
-  instrument        Instrument       @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
+  instrument        Instrument        @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
   symbol            String
   assetType         String
   currency          String
   source            String
   exchange          String?
-  takerFee          Decimal          @db.Decimal(10, 6)
+  takerFee          Decimal           @db.Decimal(10, 6)
   historicalStartAt DateTime
   historicalEndAt   DateTime
-  retrievedAt       DateTime         @default(now())
+  retrievedAt       DateTime          @default(now())
   firstCandleAt     DateTime
   lastCandleAt      DateTime
   candleCount       Int
-  gapCount          Int              @default(0)
-  datasetHash       String           @db.Char(64)
+  gapCount          Int               @default(0)
+  datasetHash       String            @db.Char(64)
   candles           Json
   orders            Day2Order[]
   positions         Day2Position[]
@@ -1217,15 +1272,15 @@ model Day2MarketDataset {
 }
 
 model Day2Account {
-  id              String           @id @default(cuid())
+  id              String            @id @default(cuid())
   userId          String
-  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   sessionId       String
   session         Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  startingBalance Decimal          @db.Decimal(30, 10)
-  cashBalance     Decimal          @db.Decimal(30, 10)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  startingBalance Decimal           @db.Decimal(30, 10)
+  cashBalance     Decimal           @db.Decimal(30, 10)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
   orders          Day2Order[]
   positions       Day2Position[]
 
@@ -1234,29 +1289,29 @@ model Day2Account {
 }
 
 model Day2Order {
-  id                  String           @id @default(cuid())
-  userId              String
-  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  sessionId           String
-  session             Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  account             Day2Account      @relation(fields: [userId, sessionId], references: [userId, sessionId], onDelete: Cascade)
-  datasetId           String
-  dataset             Day2MarketDataset @relation(fields: [datasetId], references: [id], onDelete: Restrict)
-  instrumentId        String
-  instrument          Instrument       @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
-  side                OrderSide
-  status              Day2OrderStatus  @default(FILLED)
-  quantity            Decimal          @db.Decimal(30, 10)
-  fillPrice           Decimal          @db.Decimal(30, 10)
-  fee                 Decimal          @db.Decimal(30, 10)
-  allocatedEntryFees  Decimal          @default(0) @db.Decimal(30, 10)
-  realizedPnl         Decimal          @default(0) @db.Decimal(30, 10)
-  percentageReturn    Decimal?         @db.Decimal(20, 10)
-  candleOpenedAt      DateTime
-  historicalAt        DateTime
-  dataSource          String
-  idempotencyKey      String           @unique
-  createdAt           DateTime         @default(now())
+  id                 String            @id @default(cuid())
+  userId             String
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId          String
+  session            Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  account            Day2Account       @relation(fields: [userId, sessionId], references: [userId, sessionId], onDelete: Cascade)
+  datasetId          String
+  dataset            Day2MarketDataset @relation(fields: [datasetId], references: [id], onDelete: Restrict)
+  instrumentId       String
+  instrument         Instrument        @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
+  side               OrderSide
+  status             Day2OrderStatus   @default(FILLED)
+  quantity           Decimal           @db.Decimal(30, 10)
+  fillPrice          Decimal           @db.Decimal(30, 10)
+  fee                Decimal           @db.Decimal(30, 10)
+  allocatedEntryFees Decimal           @default(0) @db.Decimal(30, 10)
+  realizedPnl        Decimal           @default(0) @db.Decimal(30, 10)
+  percentageReturn   Decimal?          @db.Decimal(20, 10)
+  candleOpenedAt     DateTime
+  historicalAt       DateTime
+  dataSource         String
+  idempotencyKey     String            @unique
+  createdAt          DateTime          @default(now())
 
   @@index([userId, sessionId, createdAt])
   @@index([datasetId])
@@ -1264,25 +1319,25 @@ model Day2Order {
 }
 
 model Day2Position {
-  id                  String           @id @default(cuid())
-  userId              String
-  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  sessionId           String
-  session             Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  account             Day2Account      @relation(fields: [userId, sessionId], references: [userId, sessionId], onDelete: Cascade)
-  datasetId           String
-  dataset             Day2MarketDataset @relation(fields: [datasetId], references: [id], onDelete: Restrict)
-  instrumentId        String
-  instrument          Instrument       @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
-  quantity            Decimal          @db.Decimal(30, 10)
-  entryPrice          Decimal          @db.Decimal(30, 10)
-  entryFeesRemaining  Decimal          @default(0) @db.Decimal(30, 10)
-  realizedPnl         Decimal          @default(0) @db.Decimal(30, 10)
-  status              PositionStatus   @default(OPEN)
-  openedAt            DateTime
-  closedAt            DateTime?
-  createdAt           DateTime         @default(now())
-  updatedAt           DateTime         @updatedAt
+  id                 String            @id @default(cuid())
+  userId             String
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId          String
+  session            Day2ReplaySession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  account            Day2Account       @relation(fields: [userId, sessionId], references: [userId, sessionId], onDelete: Cascade)
+  datasetId          String
+  dataset            Day2MarketDataset @relation(fields: [datasetId], references: [id], onDelete: Restrict)
+  instrumentId       String
+  instrument         Instrument        @relation(fields: [instrumentId], references: [id], onDelete: Restrict)
+  quantity           Decimal           @db.Decimal(30, 10)
+  entryPrice         Decimal           @db.Decimal(30, 10)
+  entryFeesRemaining Decimal           @default(0) @db.Decimal(30, 10)
+  realizedPnl        Decimal           @default(0) @db.Decimal(30, 10)
+  status             PositionStatus    @default(OPEN)
+  openedAt           DateTime
+  closedAt           DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@index([userId, sessionId, status])
   @@index([datasetId])
@@ -1349,7 +1404,7 @@ model Execution {
   quantity            Decimal     @db.Decimal(30, 10)
   price               Decimal     @db.Decimal(30, 10)
   fee                 Decimal     @db.Decimal(30, 10)
-  settlementCurrency String?     @db.VarChar(8)
+  settlementCurrency  String?     @db.VarChar(8)
   providerExecutionId String?     @unique
   createdAt           DateTime    @default(now())
 
@@ -1357,27 +1412,94 @@ model Execution {
 }
 
 model Position {
-  id           String         @id @default(cuid())
-  userId       String
-  instrumentId String
-  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  instrument   Instrument     @relation(fields: [instrumentId], references: [id])
-  side         OrderSide
-  quantity     Decimal        @db.Decimal(30, 10)
-  entryPrice   Decimal        @db.Decimal(30, 10)
-  leverage     Decimal        @default(1) @db.Decimal(10, 2)
-  realizedPnl  Decimal        @default(0) @db.Decimal(30, 10)
-  margin       Decimal        @default(0) @db.Decimal(30, 10)
-  status       PositionStatus @default(OPEN)
-  accountMode  AccountMode    @default(DEMO)
-  providerName String?
-  settlementCurrency String?     @db.VarChar(8)
-  openedAt     DateTime       @default(now())
-  closedAt     DateTime?
+  id                 String         @id @default(cuid())
+  userId             String
+  instrumentId       String
+  user               User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  instrument         Instrument     @relation(fields: [instrumentId], references: [id])
+  side               OrderSide
+  quantity           Decimal        @db.Decimal(30, 10)
+  entryPrice         Decimal        @db.Decimal(30, 10)
+  leverage           Decimal        @default(1) @db.Decimal(10, 2)
+  realizedPnl        Decimal        @default(0) @db.Decimal(30, 10)
+  margin             Decimal        @default(0) @db.Decimal(30, 10)
+  status             PositionStatus @default(OPEN)
+  accountMode        AccountMode    @default(DEMO)
+  providerName       String?
+  settlementCurrency String?        @db.VarChar(8)
+  openedAt           DateTime       @default(now())
+  closedAt           DateTime?
 
   @@index([userId, status])
   @@index([userId, instrumentId, accountMode, side, status])
   @@index([userId, accountMode, providerName, status])
+}
+
+model CryptoDepositAddress {
+  id                    String                     @id @default(cuid())
+  asset                 String                     @db.VarChar(16)
+  network               String                     @db.VarChar(32)
+  address               String                     @db.VarChar(512)
+  memo                  String?                    @db.VarChar(128)
+  displayName           String                     @db.VarChar(120)
+  instructions          String                     @db.VarChar(1000)
+  minimumAmount         Decimal                    @default(0) @db.Decimal(30, 10)
+  requiredConfirmations Int                        @default(1)
+  uniqueMemoRequired    Boolean                    @default(false)
+  status                CryptoDepositAddressStatus @default(ACTIVE)
+  createdById           String?
+  createdBy             User?                      @relation("CryptoDepositAddressCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  deposits              CryptoDeposit[]
+  createdAt             DateTime                   @default(now())
+  updatedAt             DateTime                   @updatedAt
+
+  @@unique([asset, network, address])
+  @@index([asset, network, status])
+  @@index([status, createdAt])
+}
+
+model CryptoDeposit {
+  id                    String               @id @default(cuid())
+  userId                String
+  user                  User                 @relation("CryptoDepositOwner", fields: [userId], references: [id], onDelete: Cascade)
+  addressId             String
+  addressRecord         CryptoDepositAddress @relation(fields: [addressId], references: [id], onDelete: Restrict)
+  asset                 String               @db.VarChar(16)
+  network               String               @db.VarChar(32)
+  receivingAddress      String               @db.VarChar(512)
+  memo                  String?              @db.VarChar(128)
+  submittedMemo         String?              @db.VarChar(128)
+  amount                Decimal              @db.Decimal(30, 10)
+  intendedUsdAmount     Decimal?             @db.Decimal(30, 10)
+  creditedUsdAmount     Decimal?             @db.Decimal(30, 10)
+  feeUsdAmount          Decimal?             @db.Decimal(30, 10)
+  feePercent            Decimal?             @db.Decimal(7, 4)
+  transactionHash       String?              @db.VarChar(256)
+  confirmations         Int                  @default(0)
+  requiredConfirmations Int                  @default(1)
+  status                CryptoDepositStatus  @default(SUBMITTED)
+  idempotencyKey        String               @unique @db.VarChar(180)
+  userNote              String?              @db.VarChar(500)
+  adminNote             String?              @db.VarChar(500)
+  approvalInitiatedById String?
+  approvalInitiatedBy   User?                @relation("CryptoDepositApprovalInitiator", fields: [approvalInitiatedById], references: [id], onDelete: SetNull)
+  reviewedById          String?
+  reviewedBy            User?                @relation("CryptoDepositReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  creditedById          String?
+  creditedBy            User?                @relation("CryptoDepositCreditor", fields: [creditedById], references: [id], onDelete: SetNull)
+  ledgerTransactionId   String?              @unique
+  ledgerTransaction     LedgerTransaction?   @relation(fields: [ledgerTransactionId], references: [id], onDelete: SetNull)
+  submittedAt           DateTime             @default(now())
+  verifiedAt            DateTime?
+  creditedAt            DateTime?
+  rejectedAt            DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  @@unique([transactionHash])
+  @@index([userId, status, createdAt])
+  @@index([addressId, status, createdAt])
+  @@index([status, createdAt])
 }
 
 model LedgerAccount {
@@ -1423,13 +1545,15 @@ model ExchangeRate {
 }
 
 model LedgerTransaction {
-  id            String         @id @default(cuid())
-  reference     String         @unique
-  description   String
-  accountMode   AccountMode    @default(DEMO)
-  createdAt     DateTime       @default(now())
-  entries       LedgerEntry[]
-  bankOperation BankOperation?
+  id              String           @id @default(cuid())
+  reference       String           @unique
+  description     String
+  accountMode     AccountMode      @default(DEMO)
+  createdAt       DateTime         @default(now())
+  entries         LedgerEntry[]
+  bankOperation   BankOperation?
+  walletOperation WalletOperation?
+  cryptoDeposit   CryptoDeposit?
 
   @@index([accountMode, createdAt])
 }
@@ -1447,6 +1571,110 @@ model LedgerEntry {
 
   @@index([accountId, createdAt])
   @@index([accountMode, createdAt])
+}
+
+model WalletPayee {
+  id          String            @id @default(cuid())
+  code        String            @unique @db.VarChar(64)
+  name        String            @db.VarChar(120)
+  type        WalletPayeeType
+  countryCode String            @db.VarChar(2)
+  currencies  String[]          @default(["USD"])
+  active      Boolean           @default(true)
+  createdById String?
+  createdBy   User?             @relation("WalletPayeeCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  operations  WalletOperation[]
+  schedules   WalletSchedule[]
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([type, countryCode, active])
+}
+
+model WalletPolicy {
+  id            String              @id @default(cuid())
+  accountMode   AccountMode
+  operationType WalletOperationType
+  currency      String              @db.VarChar(8)
+  enabled       Boolean             @default(true)
+  minimumAmount Decimal             @default(0.01) @db.Decimal(30, 10)
+  maximumAmount Decimal             @default(1000000) @db.Decimal(30, 10)
+  dailyLimit    Decimal             @default(1000000) @db.Decimal(30, 10)
+  fixedFee      Decimal             @default(0) @db.Decimal(30, 10)
+  feePercent    Decimal             @default(0) @db.Decimal(7, 4)
+  updatedById   String?
+  updatedBy     User?               @relation("WalletPolicyUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@unique([accountMode, operationType, currency])
+  @@index([enabled, accountMode, currency])
+}
+
+model WalletOperation {
+  id                  String                @id @default(cuid())
+  userId              String
+  user                User                  @relation("WalletOperationOwner", fields: [userId], references: [id], onDelete: Cascade)
+  counterpartyUserId  String?
+  counterpartyUser    User?                 @relation("WalletOperationCounterparty", fields: [counterpartyUserId], references: [id], onDelete: SetNull)
+  payeeId             String?
+  payee               WalletPayee?          @relation(fields: [payeeId], references: [id], onDelete: SetNull)
+  accountMode         AccountMode
+  type                WalletOperationType
+  status              WalletOperationStatus @default(COMPLETED)
+  amount              Decimal               @db.Decimal(30, 10)
+  feeAmount           Decimal               @default(0) @db.Decimal(30, 10)
+  currency            String                @db.VarChar(8)
+  reference           String                @unique @db.VarChar(120)
+  idempotencyKey      String                @unique @db.VarChar(180)
+  description         String                @db.VarChar(300)
+  failureCode         String?               @db.VarChar(64)
+  ledgerTransactionId String?               @unique
+  ledgerTransaction   LedgerTransaction?    @relation(fields: [ledgerTransactionId], references: [id], onDelete: SetNull)
+  reversalOfId        String?               @unique
+  reversalOf          WalletOperation?      @relation("WalletOperationReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy          WalletOperation?      @relation("WalletOperationReversal")
+  scheduleId          String?
+  schedule            WalletSchedule?       @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  createdAt           DateTime              @default(now())
+
+  @@index([userId, accountMode, createdAt])
+  @@index([counterpartyUserId, accountMode, createdAt])
+  @@index([payeeId, status, createdAt])
+  @@index([accountMode, type, status, createdAt])
+  @@index([scheduleId, createdAt])
+}
+
+model WalletSchedule {
+  id                 String                  @id @default(cuid())
+  userId             String
+  user               User                    @relation("WalletScheduleOwner", fields: [userId], references: [id], onDelete: Cascade)
+  counterpartyUserId String?
+  counterpartyUser   User?                   @relation("WalletScheduleCounterparty", fields: [counterpartyUserId], references: [id], onDelete: SetNull)
+  payeeId            String?
+  payee              WalletPayee?            @relation(fields: [payeeId], references: [id], onDelete: SetNull)
+  accountMode        AccountMode
+  type               WalletOperationType
+  frequency          WalletScheduleFrequency
+  amount             Decimal                 @db.Decimal(30, 10)
+  currency           String                  @db.VarChar(8)
+  fixedFee           Decimal                 @default(0) @db.Decimal(30, 10)
+  feePercent         Decimal                 @default(0) @db.Decimal(7, 4)
+  idempotencyKey     String                  @unique @db.VarChar(180)
+  description        String                  @db.VarChar(180)
+  nextRunAt          DateTime
+  endsAt             DateTime?
+  maximumRuns        Int?
+  runCount           Int                     @default(0)
+  active             Boolean                 @default(true)
+  lastExecutedAt     DateTime?
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  operations         WalletOperation[]
+
+  @@index([active, nextRunAt])
+  @@index([userId, accountMode, active, nextRunAt])
+  @@index([payeeId, active])
 }
 
 model BankAccount {
@@ -1643,7 +1871,7 @@ model CommunityLoanPayment {
   installment       CommunityLoanInstallment @relation(fields: [installmentId], references: [id], onDelete: Cascade)
   amount            Decimal                  @db.Decimal(30, 10)
   currency          String                   @default("USD")
-  externalReference String                   @unique @db.VarChar(180)
+  externalReference String?                  @unique @db.VarChar(180)
   adminNote         String?                  @db.VarChar(500)
   recordedById      String?
   recordedBy        User?                    @relation("CommunityLoanPaymentRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
@@ -1988,33 +2216,33 @@ model PortfolioSnapshot {
 }
 
 model ClientStory {
-  id                   String            @id @default(cuid())
+  id                   String                  @id @default(cuid())
   displayName          String
   country              String?
   cityOrRegion         String?
   title                String?
   quote                String
-  rating               Int?              @db.SmallInt
+  rating               Int?                    @db.SmallInt
   imageReference       String?
   userId               String?
-  user                 User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  verifiedWithdrawalId String?           @unique
-  withdrawal           FundingRequest?   @relation(fields: [verifiedWithdrawalId], references: [id], onDelete: SetNull)
-  withdrawalAmount     Decimal?          @db.Decimal(30, 10)
+  user                 User?                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verifiedWithdrawalId String?                 @unique
+  withdrawal           FundingRequest?         @relation(fields: [verifiedWithdrawalId], references: [id], onDelete: SetNull)
+  withdrawalAmount     Decimal?                @db.Decimal(30, 10)
   currency             String?
-  verifiedClient       Boolean           @default(false)
-  transactionVerified  Boolean           @default(false)
-  consentConfirmed     Boolean           @default(false)
-  showWithdrawalAmount Boolean           @default(false)
+  verifiedClient       Boolean                 @default(false)
+  transactionVerified  Boolean                 @default(false)
+  consentConfirmed     Boolean                 @default(false)
+  showWithdrawalAmount Boolean                 @default(false)
   displayCurrency      String?
-  publicationStatus    ClientStoryStatus @default(DRAFT)
+  publicationStatus    ClientStoryStatus       @default(DRAFT)
   source               String?
   adminNote            String?
   deletedAt            DateTime?
   deletedById          String?
-  deletedBy            User?             @relation("ClientStoryDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
-  createdAt            DateTime          @default(now())
-  updatedAt            DateTime          @updatedAt
+  deletedBy            User?                   @relation("ClientStoryDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
   engagements          ClientStoryEngagement[]
   comments             ClientStoryComment[]
   likes                ClientStoryLike[]

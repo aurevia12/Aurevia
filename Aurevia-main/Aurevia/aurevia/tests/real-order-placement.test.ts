@@ -25,7 +25,7 @@ vi.mock('@/lib/db',()=>({db:{
 vi.mock('@/lib/ledger',()=>({balance:mocks.balance}));
 vi.mock('@/lib/real-wallet-reservations',async importOriginal=>{
 	const original=await importOriginal<typeof import('@/lib/real-wallet-reservations')>();
-	return {...original,getRealWalletReservations:mocks.reservations,lockRealWalletCurrencies:mocks.lockCurrencies};
+	return {...original,getRealWalletReservations:mocks.reservations,lockRealWalletCurrencies:mocks.lockCurrencies,lockWalletCurrencies:mocks.lockCurrencies};
 });
 vi.mock('@/lib/notifications',()=>({createNotification:mocks.notification}));
 vi.mock('@/lib/market-data-service',()=>({

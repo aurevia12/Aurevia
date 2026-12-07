@@ -1,6 +1,6 @@
 import {AccountMode,FundingStatus,FundingType,OrderSide,OrderStatus,Prisma} from '@prisma/client';
 import {describe,expect,it,vi} from 'vitest';
-import {availableWalletAmount,getRealWalletReservations} from '@/lib/real-wallet-reservations';
+import {availableWalletAmount,getRealWalletReservations,getWalletReservations} from '@/lib/real-wallet-reservations';
 
 const Decimal=Prisma.Decimal;
 
@@ -34,6 +34,40 @@ describe('REAL wallet currency reservations',()=>{
 		expect(usd.sell.toString()).toBe('0');
 		expect(eur.buy.toString()).toBe('0');
 		expect(eur.sell.toString()).toBe('0');
+	});
+
+	describe('DEMO wallet currency reservations',()=>{
+		it('reserves the unfilled DEMO limit-buy collateral from internal wallet operations',async()=>{
+			const limitOrder=orderFixture({
+				id:'demo-limit-buy',
+				providerReservedAmount:null,
+				price:new Decimal(80),
+				instrument:{baseAsset:'BTC',quoteAsset:'USD',price:new Decimal(100),takerFee:new Decimal('0.01')},
+			});
+			const tx=transaction([limitOrder]);
+
+			const reservations=await getWalletReservations(tx,'user-1',AccountMode.DEMO,'USD');
+
+			expect(reservations.buy.toString()).toBe('121.2');
+			expect(availableWalletAmount(new Decimal(500),reservations).toString()).toBe('378.8');
+			expect(tx.order.findMany).toHaveBeenCalledWith(expect.objectContaining({
+				where:expect.objectContaining({accountMode:AccountMode.DEMO}),
+			}));
+		});
+
+		it('blocks internal wallet spending when an open DEMO buy order has no safe limit price',async()=>{
+			const marketOrder=orderFixture({
+				id:'demo-unpriced-buy',
+				providerReservedAmount:null,
+				price:null,
+				stopPrice:null,
+				providerName:null,
+			});
+			const reservations=await getWalletReservations(transaction([marketOrder]),'user-1',AccountMode.DEMO,'USD');
+
+			expect(reservations.unboundedBuyReservation).toBe(true);
+			expect(availableWalletAmount(new Decimal(500),reservations).toString()).toBe('0');
+		});
 	});
 
 	it('reserves open sell assets and pending withdrawals in their own currencies',async()=>{

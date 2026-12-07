@@ -67,6 +67,7 @@ export const adminRoutes=[
 	'/admin/command-center',
 	'/admin/community',
 	'/admin/content',
+	'/admin/crypto-deposits',
 	'/admin/deleted-items',
 	'/admin/investments',
 	'/admin/kyc',
@@ -89,6 +90,7 @@ export const adminRoutes=[
 	'/admin/users',
 	'/admin/verified-accounts',
 	'/admin/waitlist',
+	'/admin/wallet',
 ] as const;
 
 export const themeRouteGroups={public:publicRoutes,authenticated:authenticatedRoutes,admin:adminRoutes} as const;

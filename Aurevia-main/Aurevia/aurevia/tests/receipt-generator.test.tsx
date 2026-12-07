@@ -27,16 +27,24 @@ describe('transaction receipt',()=>{
 
 	it('does not label an approved REAL withdrawal as completed or successful',()=>{
 		const markup=renderToStaticMarkup(<ReceiptGenerator receipt={baseReceipt}/>);
-		expect(markup).toContain('Approved · payout not confirmed');
+		expect(markup).toContain('Approved · legacy record');
 		expect(markup).not.toContain('Transaction Successful');
-		expect(markup).not.toContain('>Completed · admin-recorded payout</h2>');
+		expect(markup).not.toContain('>Completed · legacy record</h2>');
 		expect(markup).toContain('Internal Aurevia ledger');
 	});
 
 	it('shows completion only when the persisted status is completed',()=>{
 		const markup=renderToStaticMarkup(<ReceiptGenerator receipt={{...baseReceipt,status:'COMPLETED',completedAt:'2026-10-20T13:00:00.000Z'}}/>);
-		expect(markup).toContain('Completed · admin-recorded payout');
+		expect(markup).toContain('Completed · legacy record');
+		expect(markup).toContain('This legacy status does not verify an external settlement.');
+		expect(markup).not.toContain('Transaction Successful');
+	});
+
+	it('confirms completed internal withdrawals as ledger postings only',()=>{
+		const markup=renderToStaticMarkup(<ReceiptGenerator receipt={{...baseReceipt,status:'COMPLETED',internalLedgerOnly:true,completedAt:'2026-10-20T13:00:00.000Z'}}/>);
+		expect(markup).toContain('Completed · internal ledger withdrawal');
 		expect(markup).toContain('Transaction Successful');
+		expect(markup).toContain('No money was sent to a bank, payment provider, or blockchain network.');
 	});
 
 	it('renders as a constrained receipt card with transaction details',()=>{

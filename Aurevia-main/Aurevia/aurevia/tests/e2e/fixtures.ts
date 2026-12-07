@@ -257,7 +257,7 @@ test.afterEach(async({page},testInfo)=>{
 		const notificationsUnauthorized=['watchlists persist','session replacement is explicit','Nova escalation reaches admin','tier requests require','account deletion']
 			.some(name=>title.includes(name))&&url.endsWith('/api/notifications?limit=8')&&status===401;
 		const fundingUnavailable=(title.includes('Account Funding')||title.includes('Wallet shows the internal funding workflow'))
-			&&(url.endsWith('/api/payment-methods')||url.endsWith('/api/wallet'))&&status===503;
+			&&(url.endsWith('/api/funding/options')||url.endsWith('/api/wallet'))&&status===503;
 		const currencyRateUnavailable=title.includes('display currency preference')
 			&&new URL(url).pathname==='/api/currency-rates'&&status===503;
 		return title.includes('current terms acceptance')&&url.endsWith('/api/policy-consent')&&status===503

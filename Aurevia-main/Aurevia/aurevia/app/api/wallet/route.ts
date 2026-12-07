@@ -9,13 +9,7 @@ import {createNotification} from '@/lib/notifications';
 import {notifyActiveAdmins} from '@/lib/notifications';
 import {emailDeliveryStatus,sendSupportEmail} from '@/lib/email';
 import {validateWithdrawal} from '@/lib/production-policy';
-import {FundingEvidenceError,maxFundingEvidenceBytes} from '@/lib/funding-evidence';
-import {createPrivateObjectKey,deletePrivateObject,PrivateStorageError,uploadPrivateObject} from '@/lib/private-storage';
-import {encryptedFileOverheadBytes} from '@/lib/file-encryption';
-import {createPrivateFileKeyEnvelopeRows,parsePrivateFileUploadMetadata,PrivateFileEncryptionError,type PrivateFileKeyEnvelopeRow} from '@/lib/private-file-server';
 import {getRealWithdrawableBalance} from '@/lib/real-withdrawals';
-import {decryptWithdrawalDestination} from '@/lib/withdrawal-destinations';
-import {normalizeBitcoinWithdrawalSubmission} from '@/lib/bitcoin-withdrawal-submission';
 import {calculateWithdrawalAmounts,getWithdrawalEligibilityIssue,MAX_REAL_WITHDRAWAL_USD,MIN_REAL_WITHDRAWAL_USD,REQUIRED_REAL_WITHDRAWAL_RESERVE_USD,WITHDRAWAL_COMMISSION_PERCENT} from '@/lib/withdrawal-fee';
 import {availableWalletAmount,getRealWalletReservations,lockRealWalletCurrencies} from '@/lib/real-wallet-reservations';
 import {isAllowedMutationOrigin} from '@/lib/request-security';
@@ -24,23 +18,10 @@ import {writeSecurityEvent} from '@/lib/structured-security';
 
 const schema=z.object({
 	type:z.nativeEnum(FundingType),
-	paymentMethodId:z.string().min(1).optional(),
 	amount:z.number().positive().max(100000000),
 	currency:z.string().trim().max(8).optional(),
-	transactionReference:z.string().trim().max(180).optional(),
-	referenceInfo:z.string().trim().max(500).optional(),
-	senderInfo:z.string().trim().max(300).optional(),
-	destinationInfo:z.string().trim().max(500).optional(),
-	beneficiaryInfo:z.string().trim().max(300).optional(),
-	network:z.string().trim().max(80).optional(),
-	senderEmail:z.string().trim().email().max(254).optional(),
-	senderWalletName:z.string().trim().max(100).optional(),
-	senderWalletAddress:z.string().trim().max(90).optional(),
-	transactionDateTime:z.string().datetime({offset:true}).optional(),
 	note:z.string().trim().max(500).optional(),
-	withdrawalDestinationId:z.string().min(1).max(64).optional(),
-	destinationConfirmed:z.literal(true).optional(),
-});
+}).strict();
 
 const reservingStatuses=[FundingStatus.PENDING,FundingStatus.PENDING_REVIEW,FundingStatus.APPROVED,FundingStatus.PROCESSING];
 
@@ -164,41 +145,18 @@ export async function GET(){
 }
 
 export async function POST(req:Request){
-	let receiptKey:string|undefined;
-	let ownerId:string|undefined;
-	let evidenceMetadata:{fileType:string;fileSize:number}|undefined;
-	let receiptEnvelopeRows:PrivateFileKeyEnvelopeRow[]=[];
 	try{
 		if(!isAllowedMutationOrigin(req)){
 			await writeSecurityEvent({type:'ORIGIN_REJECTED',action:'WALLET_MUTATION_ORIGIN_REJECTED',entity:'WALLET',alert:true,metadata:{origin:req.headers.get('origin')}});
 			return NextResponse.json({error:'Cross-origin request rejected.'},{status:403});
 		}
 		const user=await requireUser();
-		ownerId=user.id;
 		const currentUser=await db.user.findUnique({where:{id:user.id},select:{accountMode:true,status:true,depositEnabled:true,withdrawalEnabled:true,accountRestricted:true}});
 		if(!currentUser||currentUser.status!=='ACTIVE')return NextResponse.json({error:'Wallet account is unavailable.'},{status:403});
 		if(currentUser.accountMode===AccountMode.DEMO)return NextResponse.json({error:'Deposits and withdrawals are available in REAL Mode only.'},{status:403});
-		let body:unknown;
-		let evidenceFile:File|null=null;
-		let evidenceEncryption:unknown;
-		if(req.headers.get('content-type')?.includes('multipart/form-data')){
-			if(Number(req.headers.get('content-length')||0)>maxFundingEvidenceBytes+256*1024)return NextResponse.json({error:'Evidence must be 5 MB or smaller.'},{status:413});
-			const form=await req.formData();
-			const payload=form.get('payload');
-			if(typeof payload!=='string')return NextResponse.json({error:'Funding details are required.'},{status:400});
-			try{body=JSON.parse(payload)}catch{return NextResponse.json({error:'Funding details are invalid.'},{status:400})}
-			const file=form.get('evidence');
-			if(file instanceof File)evidenceFile=file;
-			try{evidenceEncryption=JSON.parse(String(form.get('evidenceEncryption')||''))}
-			catch{if(evidenceFile)return NextResponse.json({error:'Encrypted evidence metadata is invalid.'},{status:400})}
-		}else{
-			body=await req.json();
-		}
-		const parsed=schema.parse(body);
+		if(req.headers.get('content-type')?.includes('multipart/form-data'))return NextResponse.json({error:'Internal wallet requests accept structured request details only.'},{status:415});
+		const parsed=schema.parse(await req.json());
 		if(parsed.currency!=='USD')return NextResponse.json({error:'Deposits and withdrawals must be denominated in USD.'},{status:400});
-		const hasBitcoinFields=Boolean(parsed.network||parsed.senderEmail||parsed.senderWalletName||parsed.senderWalletAddress||parsed.transactionDateTime||(parsed.type===FundingType.WITHDRAWAL&&parsed.transactionReference));
-		if(parsed.type!==FundingType.WITHDRAWAL&&hasBitcoinFields)throw new Error('BITCOIN_DETAILS_NOT_ALLOWED');
-		if(parsed.type===FundingType.WITHDRAWAL&&(!parsed.withdrawalDestinationId||parsed.destinationConfirmed!==true))return NextResponse.json({error:'Select a saved destination and confirm its details.'},{status:400});
 		const idempotencyKey=req.headers.get('Idempotency-Key');
 		if(!idempotencyKey||idempotencyKey.length>128)return NextResponse.json({error:'A valid idempotency key is required.'},{status:400});
 		if(parsed.type===FundingType.WITHDRAWAL)await distributedRateLimit(`real-withdrawal:${user.id}`,5,60_000);
@@ -206,41 +164,10 @@ export async function POST(req:Request){
 		if(parsed.type===FundingType.DEPOSIT){
 			if(!currentUser.depositEnabled)throw new Error('DEPOSITS_DISABLED');
 		}
-		if(parsed.paymentMethodId)return NextResponse.json({error:'External payment methods are disabled. Submit an internal Aurevia ledger request without a payment method.'},{status:400});
-		if(parsed.type===FundingType.DEPOSIT&&evidenceFile){
-			if(evidenceFile.type!=='application/octet-stream'||!evidenceFile.name.endsWith('.enc')
-				||evidenceFile.size<encryptedFileOverheadBytes||evidenceFile.size>maxFundingEvidenceBytes+encryptedFileOverheadBytes){
-				throw new FundingEvidenceError('Encrypt the receipt in your browser before uploading.',415);
-			}
-			const bytes=Buffer.from(await evidenceFile.arrayBuffer());
-			const metadata=parsePrivateFileUploadMetadata(evidenceEncryption,'receipt',bytes.length);
-			if(!['image/jpeg','image/png','image/webp'].includes(metadata.contentType)||metadata.originalSize>maxFundingEvidenceBytes){
-				throw new FundingEvidenceError('Receipt metadata is invalid.',400);
-			}
-			evidenceMetadata={fileType:metadata.contentType,fileSize:metadata.originalSize};
-			receiptKey=createPrivateObjectKey('receipt',user.id,'application/octet-stream');
-			receiptEnvelopeRows=await createPrivateFileKeyEnvelopeRows(user.id,'receipt',receiptKey,metadata);
-			await uploadPrivateObject('receipt',user.id,receiptKey,bytes,'application/octet-stream');
-		}
 		if(parsed.type==='WITHDRAWAL'){
 			if(!currentUser.withdrawalEnabled)throw new Error('WITHDRAWAL_DISABLED');
 			if(currentUser.accountRestricted)throw new Error('ACCOUNT_RESTRICTED');
 		}
-		const destination=parsed.type===FundingType.WITHDRAWAL?await db.withdrawalDestination.findFirst({
-			where:{id:parsed.withdrawalDestinationId,userId:user.id,accountMode:AccountMode.REAL},
-			select:{id:true,type:true,network:true,asset:true,nickname:true,countryCode:true,maskedLabel:true,ciphertext:true,iv:true,authTag:true},
-		}):null;
-		if(parsed.type===FundingType.WITHDRAWAL&&!destination)throw new Error('WITHDRAWAL_DESTINATION_REQUIRED');
-		const destinationDetails=destination?decryptWithdrawalDestination(destination):null;
-		if(hasBitcoinFields&&destinationDetails?.type!=='CRYPTOCURRENCY')throw new Error('BITCOIN_DETAILS_NOT_ALLOWED');
-		const bitcoinSubmission=hasBitcoinFields?normalizeBitcoinWithdrawalSubmission({
-			network:parsed.network,
-			transactionReference:parsed.transactionReference,
-			senderEmail:parsed.senderEmail,
-			senderWalletName:parsed.senderWalletName,
-			senderWalletAddress:parsed.senderWalletAddress,
-			transactionDateTime:parsed.transactionDateTime,
-		},destinationDetails?.type==='CRYPTOCURRENCY'&&destinationDetails.asset==='BTC'&&destinationDetails.network==='BITCOIN_MAINNET'?destinationDetails.walletAddress||null:null):null;
 		const currency='USD';
 		const amount=roundUsdAmount(parsed.amount);
 		if(amount.lte(0))throw new Error('INVALID_AMOUNT');
@@ -253,19 +180,13 @@ export async function POST(req:Request){
 		if(withdrawalAmounts&&(!withdrawalAmounts.feeCents||withdrawalAmounts.netCents<=0))throw new Error('WITHDRAWAL_AMOUNT_BELOW_COMMISSION_MINIMUM');
 		const withdrawalFee=withdrawalAmounts?new Prisma.Decimal(withdrawalAmounts.feeCents).div(100):null;
 		const withdrawalNet=withdrawalAmounts?new Prisma.Decimal(withdrawalAmounts.netCents).div(100):null;
-		const transactionReference=bitcoinSubmission?.transactionReference||parsed.transactionReference||null;
-		const referenceInfo=bitcoinSubmission?.referenceInfo??parsed.referenceInfo??null;
-		const senderInfo=bitcoinSubmission?.senderInfo??parsed.senderInfo??null;
-		const destinationInfo=bitcoinSubmission?.destinationInfo??parsed.destinationInfo??null;
-		const submittedNetwork=bitcoinSubmission?.network??null;
-
 		const result=await db.$transaction(async tx=>{
 			const activeUser=await tx.user.findUnique({where:{id:user.id},select:{accountMode:true,status:true}});
 			if(!activeUser||activeUser.status!=='ACTIVE')throw new Error('WALLET_ACCOUNT_UNAVAILABLE');
 			if(activeUser.accountMode!==currentUser.accountMode)throw new Error('ACCOUNT_MODE_CHANGED');
 			const duplicate=await tx.fundingRequest.findUnique({where:{idempotencyKey}});
 			if(duplicate){
-				if(duplicate.userId!==user.id||duplicate.accountMode!==currentUser.accountMode||duplicate.type!==parsed.type||!duplicate.amount.equals(amount)||duplicate.currency!==currency||duplicate.paymentMethodId!==null||duplicate.transactionReference!==transactionReference||(duplicate.referenceInfo??null)!==referenceInfo||(duplicate.senderInfo??null)!==senderInfo||(duplicate.destinationInfo??null)!==destinationInfo||(duplicate.network??null)!==(destination?.network||submittedNetwork)||(duplicate.note??null)!==(parsed.note||null)||duplicate.withdrawalDestinationId!==(destination?.id||null))throw new Error('IDEMPOTENCY_KEY_REUSED');
+				if(duplicate.userId!==user.id||duplicate.accountMode!==currentUser.accountMode||duplicate.type!==parsed.type||!duplicate.amount.equals(amount)||duplicate.currency!==currency||duplicate.paymentMethodId!==null||duplicate.transactionReference!==null||(duplicate.referenceInfo??null)!==null||(duplicate.senderInfo??null)!==null||(duplicate.destinationInfo??null)!==null||(duplicate.network??null)!==null||(duplicate.note??null)!==(parsed.note||null)||duplicate.withdrawalDestinationId!==null)throw new Error('IDEMPOTENCY_KEY_REUSED');
 				return {request:duplicate,replay:true};
 			}
 			if(parsed.type===FundingType.WITHDRAWAL){
@@ -296,7 +217,7 @@ export async function POST(req:Request){
 			const request=await tx.fundingRequest.create({data:{
 				userId:user.id,
 				type:parsed.type,
-				method:destination?.type==='BANK_TRANSFER'?'Bank transfer':destination?.type==='CRYPTOCURRENCY'?'Cryptocurrency wallet':`Internal REAL ${parsed.type.toLowerCase()} request`,
+				method:`Internal REAL ${parsed.type.toLowerCase()} request`,
 				amount,
 				...(withdrawalFee&&withdrawalNet?{feeAmount:withdrawalFee,feePercent:new Prisma.Decimal(WITHDRAWAL_COMMISSION_PERCENT),creditedAmount:withdrawalNet,creditedCurrency:currency}:{}),
 				currency,
@@ -304,67 +225,49 @@ export async function POST(req:Request){
 				accountMode:currentUser.accountMode,
 				paymentMethodId:null,
 				idempotencyKey,
-				transactionReference,
-								referenceInfo,
-								senderInfo,
-								destinationInfo,
+				transactionReference:null,
+				referenceInfo:null,
+				senderInfo:null,
+				destinationInfo:null,
 				beneficiaryInfo:null,
-								network:destination?.network||submittedNetwork,
-				withdrawalDestinationId:destination?.id||null,
+				network:null,
+				withdrawalDestinationId:null,
 				note:parsed.note||null,
-				receiptKey:receiptKey||null,
+				receiptKey:null,
 			}});
-			if(receiptKey)await tx.privateFileKeyEnvelope.createMany({data:receiptEnvelopeRows});
-			if(destination)await tx.withdrawalDestinationSnapshot.create({data:{
-				fundingRequestId:request.id,type:destination.type,nickname:destination.nickname,countryCode:destination.countryCode,
-				network:destination.network,asset:destination.asset,maskedLabel:destination.maskedLabel,
-				ciphertext:destination.ciphertext,iv:destination.iv,authTag:destination.authTag,
-			}});
-			await tx.auditLog.create({data:{actorId:user.id,action:'FUNDING_SUBMITTED',entity:'FUNDING',entityId:request.id,metadata:{type:request.type,accountMode:request.accountMode,currency:request.currency,amount:request.amount.toString(),feeAmount:request.feeAmount?.toString()??null,feePercent:request.feePercent?.toString()??null,netPayout:request.creditedAmount?.toString()??null,hasEvidence:!!receiptKey,transactionReference,withdrawalDestinationId:destination?.id||null,withdrawalMethod:destination?.type||null,externalEvidenceUserSubmitted:!!receiptKey||!!transactionReference}}});
-			if(receiptKey)await tx.auditLog.create({data:{actorId:user.id,action:'PAYMENT_RECEIPT_UPLOADED',entity:'FUNDING',entityId:request.id,metadata:{accountMode:request.accountMode,...evidenceMetadata}}});
+			await tx.auditLog.create({data:{actorId:user.id,action:'FUNDING_SUBMITTED',entity:'FUNDING',entityId:request.id,metadata:{type:request.type,accountMode:request.accountMode,currency:request.currency,amount:request.amount.toString(),feeAmount:request.feeAmount?.toString()??null,feePercent:request.feePercent?.toString()??null,netLedgerAmount:request.creditedAmount?.toString()??null,internalLedgerOnly:true}}});
 			const notificationType=request.type===FundingType.DEPOSIT?NotificationType.DEPOSIT:NotificationType.WITHDRAWAL;
-			await createNotification(tx,{userId:user.id,type:notificationType,title:`REAL ${request.type.toLowerCase()} request submitted`,message:request.type===FundingType.WITHDRAWAL?`Your withdrawal request is reserved for administrator review. The disclosed ${WITHDRAWAL_COMMISSION_PERCENT}% commission (${request.feeAmount?.toFixed(2)} USD) will be deducted internally only if the payout is completed. Approval does not initiate or confirm an external transfer.`:'Your request is pending administrator review. This is an internal Aurevia ledger request; no external payment or transfer is initiated.',dedupeKey:`funding:${request.id}:submitted`,relatedEntity:'FUNDING',relatedId:request.id,actionUrl:`/wallet/transactions/${request.id}`});
-			await notifyActiveAdmins(tx,{type:notificationType,title:`New REAL ${request.type.toLowerCase()} request`,message:`A REAL account ${request.type.toLowerCase()} request for ${request.amount.toFixed(2)} USD awaits administrator review.${request.type===FundingType.WITHDRAWAL?` Disclosed commission: ${request.feeAmount?.toFixed(2)} USD; net payout: ${request.creditedAmount?.toFixed(2)} USD.`:''} Any attached file or reference is user-submitted information only; no external payment is processed.`,dedupeKey:`funding:${request.id}:admin`,relatedEntity:'FUNDING',relatedId:request.id,actionUrl:'/admin'});
+			await createNotification(tx,{userId:user.id,type:notificationType,title:`REAL ${request.type.toLowerCase()} request submitted`,message:request.type===FundingType.WITHDRAWAL?`Your internal wallet withdrawal request is reserved for administrator review. The disclosed ${WITHDRAWAL_COMMISSION_PERCENT}% ledger fee (${request.feeAmount?.toFixed(2)} USD) is recorded only when the internal ledger withdrawal is completed. No external payout occurs.`:'Your request is pending administrator review. This is an internal Aurevia ledger request; no external payment or transfer is initiated.',dedupeKey:`funding:${request.id}:submitted`,relatedEntity:'FUNDING',relatedId:request.id,actionUrl:`/wallet/transactions/${request.id}`});
+			await notifyActiveAdmins(tx,{type:notificationType,title:`New REAL ${request.type.toLowerCase()} request`,message:`A REAL account ${request.type.toLowerCase()} request for ${request.amount.toFixed(2)} USD awaits administrator review.${request.type===FundingType.WITHDRAWAL?` Disclosed ledger fee: ${request.feeAmount?.toFixed(2)} USD; net ledger debit: ${request.creditedAmount?.toFixed(2)} USD.`:''} This request does not initiate any external payment or transfer.`,dedupeKey:`funding:${request.id}:admin`,relatedEntity:'FUNDING',relatedId:request.id,actionUrl:'/admin'});
 			return {request,replay:false};
 		},{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,maxWait:5_000,timeout:15_000});
-		if(result.replay&&receiptKey)await deletePrivateObject('receipt',user.id,receiptKey);
 		const {receiptKey:storedReceiptKey,...safeRequest}=result.request;
-		receiptKey=undefined;
 		let emailDelivery:'sent'|'not-configured'|'failed'='not-configured';
 		if(!result.replay){
-			const delivery=await sendSupportEmail(`New internal ${result.request.type.toLowerCase()} request`,[`Request: ${result.request.id}`,`User: ${user.id}`,`Account mode: ${result.request.accountMode}`,`Amount: ${result.request.amount.toString()} ${result.request.currency}`,...(result.request.type===FundingType.WITHDRAWAL?[`Commission (${result.request.feePercent?.toString()||WITHDRAWAL_COMMISSION_PERCENT}%): ${result.request.feeAmount?.toString()||'Not recorded'} ${result.request.currency}`,`Net payout: ${result.request.creditedAmount?.toString()||'Not recorded'} ${result.request.creditedCurrency||result.request.currency}`]:[]),`Status: ${result.request.status}`].join('\n'));
+			const delivery=await sendSupportEmail(`New internal ${result.request.type.toLowerCase()} request`,[`Request: ${result.request.id}`,`User: ${user.id}`,`Account mode: ${result.request.accountMode}`,`Amount: ${result.request.amount.toString()} ${result.request.currency}`,...(result.request.type===FundingType.WITHDRAWAL?[`Ledger fee (${result.request.feePercent?.toString()||WITHDRAWAL_COMMISSION_PERCENT}%): ${result.request.feeAmount?.toString()||'Not recorded'} ${result.request.currency}`,`Net ledger debit: ${result.request.creditedAmount?.toString()||'Not recorded'} ${result.request.creditedCurrency||result.request.currency}`]:[]),`Status: ${result.request.status}`].join('\n'));
 			emailDelivery=emailDeliveryStatus(delivery);
 		}
-		const withdrawalDestination=destination?{id:destination.id,type:destination.type,nickname:destination.nickname,countryCode:destination.countryCode,network:destination.network,asset:destination.asset,maskedLabel:destination.maskedLabel}:null;
-		return NextResponse.json({...jsonSafe(safeRequest),withdrawalDestination,hasReceipt:!!storedReceiptKey,emailDelivery},{status:result.replay?200:201});
+		return NextResponse.json({...jsonSafe(safeRequest),withdrawalDestination:null,hasReceipt:!!storedReceiptKey,emailDelivery},{status:result.replay?200:201});
 	}catch(error){
-		if(receiptKey&&ownerId)await deletePrivateObject('receipt',ownerId,receiptKey);
 		const authStatus=authFailureStatus(error);
 		if(authStatus)return NextResponse.json({error:authStatus===401?'Unauthorized':'Forbidden'},{status:authStatus});
-		if(error instanceof ZodError)return NextResponse.json({error:'Check the funding amount and request details, including any BTC network fields.'},{status:400});
-		if(error instanceof FundingEvidenceError)return NextResponse.json({error:error.message},{status:error.status});
-		if(error instanceof PrivateStorageError)return NextResponse.json({error:error.message},{status:error.status});
-		if(error instanceof PrivateFileEncryptionError)return NextResponse.json({error:error.message},{status:error.status});
+		if(error instanceof ZodError)return NextResponse.json({error:'Check the funding amount and provide only the internal wallet request fields.'},{status:400});
 		if(error instanceof Prisma.PrismaClientKnownRequestError&&error.code==='P2002')return NextResponse.json({error:'This submission was already received.'},{status:409});
 		if(error instanceof Error&&error.message==='ACCOUNT_MODE_CHANGED')return NextResponse.json({error:'Your active account mode changed. Refresh and submit the request again.'},{status:409});
 		if(error instanceof Error&&error.message==='WALLET_ACCOUNT_UNAVAILABLE')return NextResponse.json({error:'Wallet account is unavailable.'},{status:403});
 		if(error instanceof Error&&error.message==='RATE_LIMITED')return NextResponse.json({error:'Too many funding requests. Try again later.'},{status:429});
 		if(error instanceof Error&&error.message==='FRESH_AUTH_REQUIRED')return NextResponse.json({error:'Verify your current password and authenticator code before requesting a withdrawal.',code:'REAUTH_REQUIRED'},{status:428});
-		if(error instanceof Error&&error.message==='WITHDRAWAL_DESTINATION_ENCRYPTION_KEY_REQUIRED')return NextResponse.json({error:'Secure destination storage is not configured. Contact Aurevia support.'},{status:503});
-		if(error instanceof Error&&error.message==='WITHDRAWAL_DESTINATION_DECRYPTION_FAILED')return NextResponse.json({error:'The saved destination could not be verified. Contact Aurevia support.'},{status:503});
 		if(error&&typeof error==='object'&&'code'in error&&String(error.code)==='P2034')return NextResponse.json({error:'The account changed while submitting this request. Refresh and try again.'},{status:409});
-		const known=['IDEMPOTENCY_KEY_REUSED','PAYMENT_METHOD_UNAVAILABLE','AMOUNT_OUT_OF_RANGE','PAYMENT_INSTRUCTIONS_UNAVAILABLE','WITHDRAWAL_DESTINATION_REQUIRED','WITHDRAWAL_BANK_ACCOUNT_REQUIRED','BANK_ACCOUNT_REQUIRED','WITHDRAWAL_NETWORK_REQUIRED','INSUFFICIENT_AVAILABLE_BALANCE','DEPOSITS_DISABLED','WITHDRAWAL_DISABLED','ACCOUNT_RESTRICTED','BANK_ACCOUNT_FROZEN','REAL_KYC_REQUIRED','INVALID_AMOUNT','FIRST_TRADE_REQUIRED','BITCOIN_DETAILS_NOT_ALLOWED','BITCOIN_NETWORK_REQUIRED','BTC_WITHDRAWAL_DESTINATION_REQUIRED','INVALID_BTC_TXID','INVALID_BTC_SENDER_ADDRESS','WITHDRAWAL_BELOW_MINIMUM','WITHDRAWAL_ABOVE_MAXIMUM','WITHDRAWAL_RESERVE_REQUIRED','WITHDRAWAL_AMOUNT_BELOW_COMMISSION_MINIMUM'];
+		const known=['IDEMPOTENCY_KEY_REUSED','INSUFFICIENT_AVAILABLE_BALANCE','DEPOSITS_DISABLED','WITHDRAWAL_DISABLED','ACCOUNT_RESTRICTED','BANK_ACCOUNT_FROZEN','REAL_KYC_REQUIRED','INVALID_AMOUNT','FIRST_TRADE_REQUIRED','WITHDRAWAL_BELOW_MINIMUM','WITHDRAWAL_ABOVE_MAXIMUM','WITHDRAWAL_RESERVE_REQUIRED','WITHDRAWAL_AMOUNT_BELOW_COMMISSION_MINIMUM'];
 		if(error instanceof Error&&known.includes(error.message)){
 			const messages:Record<string,string>={
 				WITHDRAWAL_BELOW_MINIMUM:`The minimum REAL withdrawal request is $${MIN_REAL_WITHDRAWAL_USD.toLocaleString('en-US')}.`,
 				WITHDRAWAL_ABOVE_MAXIMUM:`The maximum REAL withdrawal request is $${MAX_REAL_WITHDRAWAL_USD.toLocaleString('en-US')}.`,
 				WITHDRAWAL_RESERVE_REQUIRED:`Keep at least $${REQUIRED_REAL_WITHDRAWAL_RESERVE_USD.toLocaleString('en-US')} available after this request and other reservations.`,
 				WITHDRAWAL_AMOUNT_BELOW_COMMISSION_MINIMUM:'Withdrawal must be at least $0.05 so the 10% commission rounds to at least $0.01.',
-				WITHDRAWAL_BANK_ACCOUNT_REQUIRED:'REAL withdrawals must use an approved bank-transfer destination.',
-				BANK_ACCOUNT_REQUIRED:'An active Aurevia bank account is required before requesting a REAL withdrawal.',
 			};
-			const status=error.message==='IDEMPOTENCY_KEY_REUSED'?409:error.message==='DEPOSITS_DISABLED'||error.message==='ACCOUNT_RESTRICTED'||error.message==='BANK_ACCOUNT_REQUIRED'||error.message==='WITHDRAWAL_BANK_ACCOUNT_REQUIRED'||error.message==='BANK_ACCOUNT_FROZEN'||error.message==='WITHDRAWAL_DISABLED'||error.message==='REAL_KYC_REQUIRED'||error.message==='FIRST_TRADE_REQUIRED'?403:error.message==='WITHDRAWAL_RESERVE_REQUIRED'?409:400;
-			return NextResponse.json({error:error.message==='BANK_ACCOUNT_FROZEN'?'Your Aurevia REAL account is frozen and cannot request withdrawals.':messages[error.message]||error.message.replaceAll('_',' ').toLowerCase()},{status});
+			const status=error.message==='IDEMPOTENCY_KEY_REUSED'?409:error.message==='DEPOSITS_DISABLED'||error.message==='ACCOUNT_RESTRICTED'||error.message==='BANK_ACCOUNT_FROZEN'||error.message==='WITHDRAWAL_DISABLED'||error.message==='REAL_KYC_REQUIRED'||error.message==='FIRST_TRADE_REQUIRED'?403:error.message==='WITHDRAWAL_RESERVE_REQUIRED'?409:400;
+			return NextResponse.json({error:error.message==='BANK_ACCOUNT_FROZEN'?'Your Aurevia REAL account is frozen and cannot request internal withdrawals.':messages[error.message]||error.message.replaceAll('_',' ').toLowerCase()},{status});
 		}
 		const code=error&&typeof error==='object'&&'code' in error?String(error.code):'';
 		if(['P1001','P1002','P1017','P2021','P2022'].includes(code))return NextResponse.json({error:'Funding service is temporarily unavailable.'},{status:503});

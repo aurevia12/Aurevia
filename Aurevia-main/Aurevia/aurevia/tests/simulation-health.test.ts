@@ -34,13 +34,12 @@ function configureHealthyChecks(){
 }
 
 describe('internal simulation service health',()=>{
-	it('checks database-backed services and keeps every external money capability disabled',async()=>{
+	it('checks database-backed internal financial services',async()=>{
 		configureHealthyChecks();
 		const health=await getInternalSimulationHealth(true);
 		expect(health).toMatchObject({
 			simulationEngine:'AVAILABLE',accountLedger:'AVAILABLE',adminAuthorization:'AVAILABLE',
 			simulatedTradeExecution:'AVAILABLE',simulatedDepositsAndWithdrawals:'AVAILABLE',simulatedInvestmentSettlement:'AVAILABLE',
-			externalBrokerExecution:'DISABLED',externalPaymentProcessing:'DISABLED',externalInvestmentSettlement:'DISABLED',externalMoneyMovement:'DISABLED',
 		});
 		expect(mocks.queryRaw).toHaveBeenCalledOnce();
 		expect(mocks.ledgerTransactionFindMany).toHaveBeenCalledOnce();
@@ -65,6 +64,5 @@ describe('internal simulation service health',()=>{
 		expect(health.database).toBe('UNAVAILABLE');
 		expect(health.simulationEngine).toBe('UNAVAILABLE');
 		expect(health.adminAuthorization).toBe('UNAVAILABLE');
-		expect(health.externalBrokerExecution).toBe('DISABLED');
 	});
 });

@@ -106,7 +106,7 @@ export default function CommunityFinanceExperience(){
 					<div className="community-loan-form-heading"><h3>Request a loan</h3><small>Maximum principal {usd(data.policy.loanLimit)} USD</small></div>
 					<div className="community-loan-inputs"><label>Principal (USD)<input className="input" type="number" min="1" max={data.policy.loanLimit} step="0.01" required value={principal} onChange={event=>setPrincipal(event.target.value)} disabled={saving}/></label><label>Repayment term<select className="input" value={termMonths} onChange={event=>setTermMonths(event.target.value)} disabled={saving}>{Array.from({length:data.policy.maximumTermMonths},(_,index)=>index+1).map(value=><option key={value} value={value}>{value} {value===1?'month':'months'}</option>)}</select></label></div>
 					{amount>0&&months>0&&<div className="community-loan-estimate"><span>Estimated fixed monthly installment</span><strong>{formatUsd(paymentEstimate)}</strong></div>}
-					<div className="community-loan-terms"><strong>Terms disclosed before submission</strong><ul><li>12% APR (1% monthly interest on outstanding principal), amortized into equal monthly installments.</li><li>2% one-time processing fee is deducted at external disbursement; it does not reduce principal owed.</li><li>Up to 12 monthly installments, due on the disbursement calendar date.</li><li>$25 late fee applies once per overdue installment after a 5-day grace period.</li><li>Admin review is required. Submission is not approval or a promise to disburse funds.</li></ul></div>
+					<div className="community-loan-terms"><strong>Terms disclosed before submission</strong><ul><li>12% APR (1% monthly interest on outstanding principal), amortized into equal monthly installments.</li><li>2% one-time processing fee is deducted from the internal Aurevia ledger credit; it does not reduce principal owed.</li><li>Up to 12 monthly installments, due on the internal disbursement calendar date.</li><li>$25 late fee applies once per overdue installment after a 5-day grace period.</li><li>Admin review is required. Submission is not approval or a promise to credit your wallet.</li></ul></div>
 					<label className="community-terms-accept"><input type="checkbox" checked={acceptedTerms} onChange={event=>setAcceptedTerms(event.target.checked)} required disabled={saving}/><span>I have reviewed and accept the disclosed loan terms. The final schedule will be confirmed if approved.</span></label>
 					<button className="btn bg-gold" type="submit" disabled={saving||!acceptedTerms}>{saving?'Submitting…':'Submit for review'}</button>
 				</form>}
@@ -114,7 +114,7 @@ export default function CommunityFinanceExperience(){
 					<header><div><span className="account-kicker">LOAN APPLICATION</span><h3>{usd(loan.principal)} USD · {loan.termMonths} months</h3></div><span className={`community-status community-status--${loan.status.toLowerCase()}`}>{loan.status.replaceAll('_',' ')}</span></header>
 					<p>{loan.aprPercent}% APR · {usd(loan.monthlyPayment)} estimated monthly installment · Submitted {new Date(loan.createdAt).toLocaleDateString()}</p>
 					{loan.status==='REJECTED'&&loan.reviewNote&&<p className="community-inline-note">{loan.reviewNote}</p>}
-					{loan.netDisbursedAmount&&<p className="community-loan-disbursed">Net disbursed: {usd(loan.netDisbursedAmount)} after {usd(loan.processingFeeAmount)} processing fee.</p>}
+					{loan.netDisbursedAmount&&<p className="community-loan-disbursed">Credited to your REAL Aurevia ledger: {usd(loan.netDisbursedAmount)} after {usd(loan.processingFeeAmount)} processing fee. This is an internal ledger entry, not a bank settlement.</p>}
 					{loan.installments.length>0&&<div className="community-installments"><h4>Repayment schedule</h4>{loan.installments.map(installment=><div className="community-installment" key={installment.id}><span><b>Installment {installment.number}</b><small>Due {new Date(installment.dueAt).toLocaleDateString()} · Principal {usd(installment.principalAmount)} · Interest {usd(installment.interestAmount)}</small></span><strong>{installment.status==='PAID'?`Paid · ${usd(installment.totalAmount)}`:usd(installment.totalAmount)}</strong></div>)}</div>}
 				</article>)}</div>}
 			</section>
@@ -127,7 +127,7 @@ export default function CommunityFinanceExperience(){
 					{!data.donations.length&&!data.approvedDeposits.length&&<p className="community-empty">No community contributions or approved deposits are recorded yet.</p>}
 				</div>
 			</section>
-			<p className="community-disclosure">Loan disbursements and repayments are verified by an administrator before being added to your Aurevia balance.</p>
+			<p className="community-disclosure">Loan credits and repayments are posted by an administrator to your Aurevia REAL ledger. No bank transfer or external settlement is performed.</p>
 		</>}
 	</main>;
 }

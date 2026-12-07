@@ -1,9 +1,8 @@
 import {createHmac} from 'node:crypto';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import type {ExecutionProvider} from '../lib/providers/contracts';
-import type {FundingProvider} from '../lib/providers/contracts';
 import {getExecutionProvider,getExecutionProviderOrThrow,getExecutionProviderStatus,registerExecutionProvider,verifyHmacSha256} from '../lib/providers/registry';
-import {getFundingProvider,getFundingProviderReadiness,registerFundingProvider} from '../lib/providers/funding-provider';
+import {isIntegrationId} from '../lib/integration-manager';
 
 afterEach(()=>vi.unstubAllEnvs());
 
@@ -38,12 +37,7 @@ describe('external execution safety boundary',()=>{
 		expect(()=>registerExecutionProvider(provider)).toThrow('EXTERNAL_EXECUTION_DISABLED');
 		expect(fetcher).not.toHaveBeenCalled();
 	});
-
-	it('keeps external payment processing disabled and refuses provider registration',async()=>{
-		const provider={name:'test-payment',healthCheck:vi.fn()} as unknown as FundingProvider;
-		expect(()=>registerFundingProvider(provider)).toThrow('EXTERNAL_PAYMENT_DISABLED');
-		expect(getFundingProvider()).toBeNull();
-		expect(await getFundingProviderReadiness()).toMatchObject({status:'DISABLED',connected:false,workflowEnabled:false});
-		expect(provider.healthCheck).not.toHaveBeenCalled();
+	it('does not register an external payment integration',()=>{
+		expect(isIntegrationId('payment')).toBe(false);
 	});
 });

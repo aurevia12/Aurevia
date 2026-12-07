@@ -6,7 +6,6 @@ import {useSession} from 'next-auth/react';
 import ProfileAvatar,{notifyProfileAvatarUpdated} from '@/components/ProfileAvatar';
 import FileEncryptionEnrollment from '@/components/FileEncryptionEnrollment';
 import {uploadEncryptedProfilePhoto} from '@/lib/profile-photo-upload';
-import {SIMULATED_BTC_ADDRESS_SETTING} from '@/lib/config/simulated-bitcoin-address';
 import {tierBoostSettingKeys} from '@/lib/tier-boost-settings';
 
 type Setting={key:string;value:string;updatedAt:string};
@@ -92,7 +91,6 @@ export default function AdminSettingsPanel(){
 
 	return <div className="account-page">
 		<header className="account-heading"><div><span className="account-kicker">SERVICE &amp; SYSTEM</span><h1>System settings</h1><p>Manage the system values consumed by the application.</p></div><button className="icon-action" type="button" aria-label="Refresh system settings" onClick={()=>void load()} disabled={loading}><RefreshCw size={15}/></button></header>
-		<div className="account-callout mb-4"><span>REAL funding requests remain internal ledger entries. A configured BTC address is an optional display-only reference for users; it does not receive, verify, or credit cryptocurrency deposits.</span></div>
 		{notice&&<p className="mb-3 text-sm text-profit" role="status">{notice}</p>}{error&&<p className="mb-3 text-sm text-loss" role="alert">{error}</p>}
 		<section className="account-panel card mb-4 p-5"><div className="account-panel-title"><div><h2>Administrator profile</h2><p className="account-panel-subtitle">Your photo is stored privately and stays on your profile until you replace it.</p></div></div>
 			{session?.user?.id&&<div className="mt-4"><FileEncryptionEnrollment userId={session.user.id} onReadyChange={setEncryptionReady}/></div>}
@@ -110,7 +108,6 @@ export default function AdminSettingsPanel(){
 				</div>
 				<div className="mt-4 space-y-4">{settings.filter(setting=>!Object.values(tierBoostSettingKeys).some(key=>key===setting.key)).map(setting=><SettingEditor key={setting.key} setting={setting} busy={busyKey===setting.key} onSave={save}/>)}</div>
 			</>}
-			{!loading&&!settings.some(setting=>setting.key===SIMULATED_BTC_ADDRESS_SETTING)&&<SettingEditor setting={{key:SIMULATED_BTC_ADDRESS_SETTING,value:'',updatedAt:''}} busy={busyKey===SIMULATED_BTC_ADDRESS_SETTING} onSave={save}/>}
 			{!loading&&<form className="mt-5 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]" onSubmit={event=>void createSetting(event)}>
 				<label className="account-label">Setting key<input className="input mt-1" required minLength={1} maxLength={100} value={newKey} onChange={event=>setNewKey(event.target.value)}/></label>
 				<label className="account-label">Value<input className="input mt-1" maxLength={500} value={newValue} onChange={event=>setNewValue(event.target.value)}/></label>
@@ -123,11 +120,9 @@ export default function AdminSettingsPanel(){
 function SettingEditor({setting,busy,onSave}:{setting:Setting;busy:boolean;onSave:(key:string,value:string)=>Promise<boolean>}){
 	const [value,setValue]=useState(setting.value);
 	useEffect(()=>setValue(setting.value),[setting.value]);
-	const bitcoin=setting.key===SIMULATED_BTC_ADDRESS_SETTING;
 	return <form className="grid gap-3 rounded-lg border border-white/10 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] sm:items-end" onSubmit={event=>{event.preventDefault();void onSave(setting.key,value)}}>
-		<div>{bitcoin?<span className="account-label">BTC address configuration</span>:<label className="account-label">Setting key<input className="input mt-1" value={setting.key} readOnly/></label>}{setting.updatedAt&&<small className="muted">Updated {new Date(setting.updatedAt).toLocaleString()}</small>}</div>
-		<label className="account-label">{bitcoin?'BTC address':'Value'}<input className="input mt-1" maxLength={500} value={value} onChange={event=>setValue(event.target.value)} placeholder={bitcoin?'Enter a Bitcoin mainnet address':''}/></label>
+		<div><label className="account-label">Setting key<input className="input mt-1" value={setting.key} readOnly/></label>{setting.updatedAt&&<small className="muted">Updated {new Date(setting.updatedAt).toLocaleString()}</small>}</div>
+		<label className="account-label">Value<input className="input mt-1" maxLength={500} value={value} onChange={event=>setValue(event.target.value)}/></label>
 		<button className="btn min-h-11 bg-white/5" type="submit" disabled={busy||value===setting.value}><Save size={15}/>{busy?'Saving…':'Save'}</button>
-		{bitcoin&&<p className="sm:col-span-3 text-xs muted">Optional display-only reference for REAL deposits; it does not accept or verify BTC payments.</p>}
 	</form>;
 }

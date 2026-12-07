@@ -6,7 +6,7 @@ import {RefreshCw} from 'lucide-react';
 type ServiceStatus='AVAILABLE'|'UNAVAILABLE'|'DISABLED';
 type ProviderStatus={
 	checkedAt:string;
-	internalSimulation:{simulationEngine:ServiceStatus;accountLedger:ServiceStatus;adminAuthorization:ServiceStatus;simulatedTradeExecution:ServiceStatus;simulatedDepositsAndWithdrawals:ServiceStatus;simulatedInvestmentSettlement:ServiceStatus;externalBrokerExecution:'DISABLED';externalPaymentProcessing:'DISABLED';externalInvestmentSettlement:'DISABLED';externalMoneyMovement:'DISABLED'};
+	internalSimulation:{simulationEngine:ServiceStatus;accountLedger:ServiceStatus;adminAuthorization:ServiceStatus;simulatedTradeExecution:ServiceStatus;simulatedDepositsAndWithdrawals:ServiceStatus;simulatedInvestmentSettlement:ServiceStatus};
 	marketData:{
 		status:string;provider:string;apiAuthenticationStatus:string;lastSuccessfulRequestAt:string|null;lastDataAt:string|null;freshness:string;
 		rateLimitErrors:number;providerErrors:number;errorCode:string|null;capabilities:string[];usedForOrderExecution:false;
@@ -60,11 +60,6 @@ export default function AdminProvidersPanel(){
 				{([
 					['DEMO price service',services!.simulationEngine],['Account ledger',services!.accountLedger],['Admin authorization',services!.adminAuthorization],['Internal simulated trade execution',services!.simulatedTradeExecution],['Internal deposits and withdrawals',services!.simulatedDepositsAndWithdrawals],['Investment settlement',services!.simulatedInvestmentSettlement],
 				] as [string,ServiceStatus][]).map(([label,status])=><p className="mt-2 flex justify-between gap-3 text-sm" key={label}><span>{label}</span><b className={statusClass(status)}>{status}</b></p>)}
-			</article>
-			<article className="rounded-lg border border-white/10 p-3"><h3 className="font-semibold">Live financial services</h3>
-				{([
-					['Live broker execution',services!.externalBrokerExecution],['Payment processing',services!.externalPaymentProcessing],['Investment settlement',services!.externalInvestmentSettlement],['Money movement',services!.externalMoneyMovement],
-				] as [string,'DISABLED'][]).map(([label,status])=><p className="mt-2 flex justify-between gap-3 text-sm" key={label}><span>{label}</span><b className={statusClass(status)}>{status}</b></p>)}
 			</article>
 			<article className="rounded-lg border border-white/10 p-3"><h3 className="font-semibold">Market data</h3>
 				<p className="mt-2 text-sm">Primary provider: <b>{data.marketData.provider}</b></p>

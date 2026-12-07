@@ -4,7 +4,7 @@
 
 Aurevia Exchange is an account-first simulated trading and financial-services application. It combines a Next.js App Router frontend and route-handler backend, PostgreSQL/Prisma persistence, NextAuth JWT authentication, a custom HTTP/Socket.IO server, a double-entry ledger, DEMO/REAL account modes, market display, wallet/funding workflows, KYC, support, administration, news/stories, cards, tax, community finance, and notifications.
 
-The source explicitly states that it does not connect to a live broker, exchange, bank, payment network, or external payout provider. REAL mode in the source is simulated ledger execution unless a separately authorized external integration is later added.
+REAL financial requests are recorded through Aurevia's internal ledger. New deposits and withdrawals do not connect to banks, payment networks, blockchain networks, merchants, billers, or payout providers. Internal bill and merchant records do not fulfil real-world purchases.
 
 ## 2. Technology stack
 
@@ -120,7 +120,7 @@ Major customer feature components:
 - `KycVerificationCenter`, `SecurityCenter`, `RegistrationExperience`
 - `InvestmentExperience`, `SupportExperience`, `StoriesExperience`, `NotificationsExperience`
 - `CommunityFinanceExperience`, `BroadcastsExperience`, `WaitlistExperience`
-- `WithdrawalDestinationPanel`, `AccountContactVerification`, `BrowserPushSettings`
+- `AccountContactVerification`, `BrowserPushSettings`
 
 Major admin components:
 
@@ -138,7 +138,7 @@ Verified from source/test coverage:
 - KYC submission, manual review, encrypted identity fields, private evidence, retention
 - DEMO/REAL modes, ledger-backed balances, trades and positions
 - Market/limit/stop orders and internal execution
-- Wallet, funding, withdrawals, receipts, BTC conversion
+- Wallet, internal funding/withdrawals, receipts, BTC display conversion
 - Internal platform bank and simulated cards
 - Investments and tier requests
 - Stories, news, broadcasts, community finance
@@ -174,8 +174,8 @@ Endpoint clusters:
 - Dashboard/content: `/api/dashboard/*`, `/api/activity`, `/api/notifications`, `/api/stories/*`
 - Markets: `/api/market/*`, `/api/live-markets/*`, `/api/candles`, `/api/orderbook`
 - Trading: `/api/orders`, `/api/positions`, `/api/portfolio/*`
-- Financial: `/api/wallet/*`, `/api/ledger`, `/api/funding/*`, `/api/withdrawal-destinations/*`
-- Bank/cards: `/api/bank/*`, `/api/cards/*`, `/api/payment-methods`
+- Financial: `/api/wallet/*`, `/api/ledger`, `/api/funding/*` (including `/api/funding/options`), internal wallet operations
+- Bank/cards: `/api/bank/*`, `/api/cards/*`
 - KYC: `/api/kyc/*`, `/api/admin/kyc/*`
 - Administration: `/api/admin/*`
 - Support: `/api/support/*`
@@ -345,7 +345,7 @@ Dashboard: `UserDashboardExperience` -> dashboard APIs, portfolio, wallet, marke
 
 Trade: `LivePriceChart/MarketExperience/TradingJournalAssistant/DashboardCryptoTrade` -> markets, orders, positions, ledger and market APIs.
 
-Wallet: `WalletExperience/WithdrawalDestinationPanel/BitcoinConversionExperience/ReceiptGenerator` -> wallet, funding, ledger and destination APIs.
+Wallet: `WalletExperience/BitcoinConversionExperience/ReceiptGenerator` -> internal funding options, wallet, ledger and transaction-history APIs. Legacy external-destination records are not exposed for new submissions.
 
 KYC: `KycVerificationCenter/CountrySelector` -> KYC verification/document/phone APIs; private Supabase storage.
 

@@ -7,8 +7,8 @@ import {formatUsd} from '@/lib/currency-format';
 type Campaign={id:string;title:string;description:string;status:'DRAFT'|'ACTIVE'|'CLOSED';raisedAmount:string;donationCount:number;createdAt:string};
 type Installment={id:string;number:number;dueAt:string;totalAmount:string;lateFeeAmount:string;status:string};
 type Loan={id:string;principal:string;processingFeePercent:string;processingFeeAmount:string|null;netDisbursedAmount:string|null;termMonths:number;monthlyPayment:string;status:'PENDING_REVIEW'|'APPROVED'|'REJECTED'|'ACTIVE'|'PAID_OFF';createdAt:string;reviewNote:string|null;user:{id:string;name:string|null;email:string;status:string;accountMode:string};installments:Installment[]};
-type ActionDraft={externalAmount:string;externalReference:string;note:string;attest:boolean};
-const emptyDraft=():ActionDraft=>({externalAmount:'',externalReference:'',note:'',attest:false});
+type ActionDraft={note:string};
+const emptyDraft=():ActionDraft=>({note:''});
 const format=(value:string|number|null)=>value===null?'-':formatUsd(value);
 
 export default function AdminCommunityFinancePanel(){
@@ -75,20 +75,17 @@ export default function AdminCommunityFinancePanel(){
 			const response=await fetch('/api/admin/community/loans',{method:'PATCH',headers:{'content-type':'application/json','Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({
 				id:loanId,action,
 				note:draft.note||undefined,
-				externalReference:draft.externalReference||undefined,
-				externalAmount:draft.externalAmount||undefined,
 				installmentId,
-				attestVerified:draft.attest||undefined,
 			})});
 			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to update loan.');
-			setMessage(action==='APPROVE'?'Application approved; external disbursement is still required.':action==='REJECT'?'Application rejected.':action==='DISBURSE'?'Verified external disbursement recorded.':'Verified external repayment recorded.');
+			setMessage(action==='APPROVE'?'Application approved; internal ledger credit still requires administrator posting.':action==='REJECT'?'Application rejected.':action==='DISBURSE'?'Internal loan credit posted to the REAL wallet.':'Internal wallet repayment posted.');
 			setDrafts(current=>({...current,[key]:emptyDraft()}));await load();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to update loan.')}
 		finally{setBusy('')}
 	}
 
 	return <main className="account-page admin-community-page">
-		<header className="account-heading"><div><span className="account-kicker">ADMINISTRATION · COMMUNITY FINANCE</span><h1>Community Finance</h1><p>Manage campaigns and review loan requests. External transfers must be verified before ledger entries are posted.</p></div><button className="icon-action" type="button" aria-label="Refresh community records" disabled={loading} onClick={()=>void load()}><RefreshCw size={16}/></button></header>
+		<header className="account-heading"><div><span className="account-kicker">ADMINISTRATION · COMMUNITY FINANCE</span><h1>Community Finance</h1><p>Manage campaigns and loan requests using Aurevia’s internal REAL ledger. No external disbursement or repayment is represented.</p></div><button className="icon-action" type="button" aria-label="Refresh community records" disabled={loading} onClick={()=>void load()}><RefreshCw size={16}/></button></header>
 		{error&&<div className="account-callout mb-4" role="alert">{error}</div>}
 		{message&&<div className="admin-community-message" role="status">{message}</div>}
 		<section className="account-panel card p-5 admin-community-campaign-create">
@@ -112,7 +109,7 @@ export default function AdminCommunityFinancePanel(){
 		</section>
 
 		<section className="admin-community-section">
-			<div className="account-panel-title"><div><h2>Loan applications &amp; servicing</h2><p className="account-panel-subtitle">Policy: up to $150,000 principal · 12% APR · 2% fee · admin-attested disbursement and repayments.</p></div></div>
+			<div className="account-panel-title"><div><h2>Loan applications &amp; servicing</h2><p className="account-panel-subtitle">Policy: up to $150,000 principal · 12% APR · 2% fee · internal ledger disbursement and repayment postings.</p></div></div>
 			<div className="admin-community-loans">{loans.map(loan=>{
 				const net=Number(loan.principal)*(1-Number(loan.processingFeePercent)/100);
 				const borrower=loan.user.name||loan.user.email;
@@ -121,12 +118,9 @@ export default function AdminCommunityFinancePanel(){
 					<p className="admin-community-loan-terms">{loan.monthlyPayment} USD estimated monthly installment · {loan.processingFeePercent}% processing fee · {loan.reviewNote||'No review note.'}</p>
 					{loan.status==='PENDING_REVIEW'&&<div className="admin-community-actions"><textarea className="input" aria-label={`Review note for ${borrower}`} placeholder="Optional approval note; required when rejecting" maxLength={500} value={drafts[loan.id]?.note||''} onChange={event=>updateDraft(loan.id,{note:event.target.value})}/><div><button className="btn bg-gold" type="button" disabled={Boolean(busy)} onClick={()=>void loanAction(loan.id,'APPROVE')}>Approve for disbursement</button><button className="btn admin-community-reject" type="button" disabled={Boolean(busy)} onClick={()=>void loanAction(loan.id,'REJECT')}>Reject</button></div></div>}
 					{loan.status==='APPROVED'&&<div className="admin-community-transfer">
-						<strong>External disbursement attestation</strong><small>Verify that exactly {format(net)} USD was sent to the member. Approval alone does not credit a wallet.</small>
-						<input className="input" aria-label={`Verified disbursement amount for ${borrower}`} inputMode="decimal" placeholder={`Amount · ${net.toFixed(2)}`} value={drafts[loan.id]?.externalAmount||''} onChange={event=>updateDraft(loan.id,{externalAmount:event.target.value})}/>
-						<input className="input" aria-label={`External disbursement reference for ${borrower}`} placeholder="External transfer reference" maxLength={180} value={drafts[loan.id]?.externalReference||''} onChange={event=>updateDraft(loan.id,{externalReference:event.target.value})}/>
-						<textarea className="input" aria-label={`Disbursement notes for ${borrower}`} placeholder="Verification notes" maxLength={500} value={drafts[loan.id]?.note||''} onChange={event=>updateDraft(loan.id,{note:event.target.value})}/>
-						<label><input type="checkbox" checked={drafts[loan.id]?.attest||false} onChange={event=>updateDraft(loan.id,{attest:event.target.checked})}/> I verified the external transfer and exact amount.</label>
-						<button className="btn bg-gold" type="button" disabled={Boolean(busy)} onClick={()=>void loanAction(loan.id,'DISBURSE')}>Record verified disbursement</button>
+						<strong>Internal ledger disbursement</strong><small>Post {format(net)} USD to the borrower’s REAL Aurevia wallet; the processing fee is recorded internally. No external transfer occurs.</small>
+						<textarea className="input" aria-label={`Disbursement audit note for ${borrower}`} placeholder="Audit note (required)" minLength={3} maxLength={500} value={drafts[loan.id]?.note||''} onChange={event=>updateDraft(loan.id,{note:event.target.value})}/>
+						<button className="btn bg-gold" type="button" disabled={Boolean(busy)||((drafts[loan.id]?.note||'').trim().length<3)} onClick={()=>void loanAction(loan.id,'DISBURSE')}>Post internal loan credit</button>
 					</div>}
 					{loan.status==='ACTIVE'&&<div className="admin-community-installments">{loan.installments.map(installment=>{
 						if(installment.status==='PAID')return <div className="admin-community-installment is-paid" key={installment.id}><span><Check size={15}/> Installment {installment.number} · Paid</span><strong>{format(installment.totalAmount)}</strong></div>;
@@ -135,13 +129,11 @@ export default function AdminCommunityFinancePanel(){
 						const key=`${loan.id}:${installment.id}`;
 						const draft=drafts[key]||emptyDraft();
 						return <div className="admin-community-installment" key={installment.id}>
-							<div><b>Installment {installment.number} · Due {new Date(installment.dueAt).toLocaleDateString()}</b><small>{format(installment.totalAmount)}{late?' + $25.00 late fee':''} · Expected external payment {format(amount)}</small></div>
+							<div><b>Installment {installment.number} · Due {new Date(installment.dueAt).toLocaleDateString()}</b><small>{format(installment.totalAmount)}{late?' + $25.00 late fee':''} · Internal wallet debit {format(amount)}</small></div>
 							<div className="admin-community-transfer">
-								<input className="input" aria-label={`Verified repayment amount for installment ${installment.number}`} inputMode="decimal" placeholder={`Amount · ${amount.toFixed(2)}`} value={draft.externalAmount} onChange={event=>updateDraft(key,{externalAmount:event.target.value})}/>
-								<input className="input" aria-label={`External repayment reference for installment ${installment.number}`} placeholder="External payment reference" maxLength={180} value={draft.externalReference} onChange={event=>updateDraft(key,{externalReference:event.target.value})}/>
-								<textarea className="input" aria-label={`Repayment notes for installment ${installment.number}`} placeholder="Verification notes" maxLength={500} value={draft.note} onChange={event=>updateDraft(key,{note:event.target.value})}/>
-								<label><input type="checkbox" checked={draft.attest} onChange={event=>updateDraft(key,{attest:event.target.checked})}/> I verified the external payment and exact amount.</label>
-								<button className="btn bg-gold" type="button" disabled={Boolean(busy)} onClick={()=>void loanAction(loan.id,'RECORD_REPAYMENT',installment.id)}>Record repayment</button>
+								<small>The borrower’s available REAL wallet balance is checked atomically when posting.</small>
+								<textarea className="input" aria-label={`Repayment audit note for installment ${installment.number}`} placeholder="Audit note (required)" minLength={3} maxLength={500} value={draft.note} onChange={event=>updateDraft(key,{note:event.target.value})}/>
+								<button className="btn bg-gold" type="button" disabled={Boolean(busy)||draft.note.trim().length<3} onClick={()=>void loanAction(loan.id,'RECORD_REPAYMENT',installment.id)}>Post internal repayment</button>
 							</div>
 						</div>;
 					})}</div>}

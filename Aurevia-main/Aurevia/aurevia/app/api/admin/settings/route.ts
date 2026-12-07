@@ -2,16 +2,16 @@ import {NextResponse} from 'next/server';
 import {z,ZodError} from 'zod';
 import {requireAdmin} from '@/lib/auth';
 import {db} from '@/lib/db';
-import {isBitcoinMainnetAddress,SIMULATED_BTC_ADDRESS_SETTING} from '@/lib/config/simulated-bitcoin-address';
 import {tierBoostSettingKeys} from '@/lib/tier-boost-settings';
 
 const schema=z.object({key:z.string().min(1).max(100),value:z.string().max(500)});
 const tierBoostKeys=new Set<string>(Object.values(tierBoostSettingKeys));
+const retiredSettingKeys=new Set(['SIMULATED_BTC_DEPOSIT_ADDRESS']);
 
 export async function GET(){
 	try{
 		await requireAdmin();
-		return NextResponse.json(await db.systemSetting.findMany({orderBy:{key:'asc'}}),{headers:{'Cache-Control':'private, no-store'}});
+		return NextResponse.json(await db.systemSetting.findMany({where:{key:{notIn:[...retiredSettingKeys]}},orderBy:{key:'asc'}}),{headers:{'Cache-Control':'private, no-store'}});
 	}catch(error){
 		const status=error instanceof Error&&error.message==='UNAUTHORIZED'?401:error instanceof Error&&error.message==='FORBIDDEN'?403:503;
 		return NextResponse.json({error:status===401?'Unauthorized':status===403?'Forbidden':'Unable to load system settings.'},{status});
@@ -23,9 +23,7 @@ export async function PUT(request:Request){
 		const admin=await requireAdmin();
 		const input=schema.parse(await request.json());
 		const value=input.value.trim();
-		if(input.key===SIMULATED_BTC_ADDRESS_SETTING&&value&&!isBitcoinMainnetAddress(value)){
-			return NextResponse.json({error:'Enter a valid Bitcoin mainnet address or leave it blank to remove the display address.'},{status:400});
-		}
+		if(retiredSettingKeys.has(input.key))return NextResponse.json({error:'This setting is no longer supported.'},{status:400});
 		if(tierBoostKeys.has(input.key)){
 			const percentage=Number(value);
 			if(!/^\d{1,4}(?:\.\d{1,4})?$/.test(value)||!Number.isFinite(percentage)||percentage>1000){
@@ -34,7 +32,7 @@ export async function PUT(request:Request){
 		}
 		const setting=await db.$transaction(async tx=>{
 			const updated=await tx.systemSetting.upsert({where:{key:input.key},update:{value},create:{key:input.key,value}});
-			await tx.auditLog.create({data:{actorId:admin.id,action:'SETTING_UPDATE',entity:'SYSTEM_SETTING',entityId:input.key,metadata:{key:input.key,value:input.key===SIMULATED_BTC_ADDRESS_SETTING?'[display address updated]':value}}});
+			await tx.auditLog.create({data:{actorId:admin.id,action:'SETTING_UPDATE',entity:'SYSTEM_SETTING',entityId:input.key,metadata:{key:input.key,value}}});
 			return updated;
 		});
 		return NextResponse.json(setting,{headers:{'Cache-Control':'private, no-store'}});
