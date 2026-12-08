@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {AccountMode,BankAccountStatus,FundingStatus,FundingType,NotificationType,Prisma} from '@prisma/client';
 import {z,ZodError} from 'zod';
-import {requireFinancialReviewer} from '@/lib/auth';
+import {requireAdmin} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {balance,ensureSystemAccount,ensureUserLedger,postWithdrawalDebitWithFee,postWithdrawalRefund} from '@/lib/ledger';
 import {createNotification} from '@/lib/notifications';
@@ -9,7 +9,7 @@ import {rateLimit} from '@/lib/rate-limit';
 import {jsonSafe} from '@/lib/serializers';
 import {getRealWithdrawableBalance} from '@/lib/real-withdrawals';
 import {MAX_REAL_WITHDRAWAL_USD,MIN_REAL_WITHDRAWAL_USD,REQUIRED_REAL_WITHDRAWAL_RESERVE_USD} from '@/lib/withdrawal-fee';
-import {assertActiveBankReviewer} from '@/lib/platform-bank';
+import {assertActiveBankAdmin} from '@/lib/platform-bank';
 import {lockRealWalletCurrencies} from '@/lib/real-wallet-reservations';
 import {cancelWithdrawalApprovalSms,enqueueWithdrawalApprovalSms} from '@/lib/withdrawal-approval-sms-outbox';
 
@@ -29,13 +29,13 @@ const pendingStatuses:FundingStatus[]=[FundingStatus.PENDING,FundingStatus.PENDI
 
 export async function POST(request:Request){
 	try{
-		const admin=await requireFinancialReviewer();
+		const admin=await requireAdmin();
 		rateLimit(`admin-withdrawal:${admin.id}`,30,60_000);
 		const input=schema.parse(await request.json());
 		const idempotencyKey=request.headers.get('Idempotency-Key')||'';
 		if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return NextResponse.json({error:'A valid idempotency key is required.'},{status:400});
 		const result=await db.$transaction(async tx=>{
-			await assertActiveBankReviewer(tx,admin.id);
+			await assertActiveBankAdmin(tx,admin.id);
 			const replay=await tx.auditLog.findFirst({where:{entity:'FUNDING',entityId:input.id,metadata:{path:['idempotencyKey'],equals:idempotencyKey}},select:{id:true,action:true}});
 			if(replay){
 				const initiatedAction=`WITHDRAWAL_${input.action}_INITIATED`;
@@ -63,14 +63,11 @@ export async function POST(request:Request){
 					const available=await getRealWithdrawableBalance(tx,current.userId,ledgerBalance,current.id);
 					if(available.lt(current.amount.plus(REQUIRED_REAL_WITHDRAWAL_RESERVE_USD)))throw new Error('INSUFFICIENT_WITHDRAWABLE_FUNDS');
 					if(!current.approvalInitiatedById){
-						if(admin.role!=='ADMIN')throw new Error('WITHDRAWAL_ADMIN_INITIATION_REQUIRED');
 						approvalRequired=true;
 						update={approvalInitiatedById:admin.id,adminNote:input.note||null};
 						nextStatus=current.status;
 					}else{
-						if(current.approvalInitiatedById===admin.id)throw new Error('WITHDRAWAL_APPROVAL_SELF_REVIEW_FORBIDDEN');
-						if(admin.role!=='REVIEWER')throw new Error('WITHDRAWAL_REVIEWER_REQUIRED');
-						update={status:FundingStatus.APPROVED,reviewedAt:stamp,adminNote:input.note||current.adminNote};
+						update={status:FundingStatus.APPROVED,reviewedAt:stamp,approvalInitiatedById:admin.id,adminNote:input.note||current.adminNote};
 						nextStatus=FundingStatus.APPROVED;
 					}
 					break;
@@ -110,7 +107,6 @@ export async function POST(request:Request){
 					if(current.amount.lt(MIN_REAL_WITHDRAWAL_USD))throw new Error('WITHDRAWAL_BELOW_MINIMUM');
 					if(current.amount.gt(MAX_REAL_WITHDRAWAL_USD))throw new Error('WITHDRAWAL_ABOVE_MAXIMUM');
 					if(!current.completionInitiatedById||!current.completionProcessingReference?.startsWith('INTERNAL_LEDGER:')){
-						if(admin.role!=='ADMIN')throw new Error('WITHDRAWAL_ADMIN_INITIATION_REQUIRED');
 						approvalRequired=true;
 						update={
 							completionInitiatedById:admin.id,
@@ -120,8 +116,6 @@ export async function POST(request:Request){
 						nextStatus=current.status;
 						break;
 					}
-					if(current.completionInitiatedById===admin.id)throw new Error('WITHDRAWAL_COMPLETION_SELF_REVIEW_FORBIDDEN');
-					if(admin.role!=='REVIEWER')throw new Error('WITHDRAWAL_REVIEWER_REQUIRED');
 					await lockRealWalletCurrencies(tx,current.userId,[current.currency]);
 					const account=await ensureUserLedger(tx,current.userId,AccountMode.REAL,current.currency);
 					const ledgerBalance=await balance(tx,account.id);
@@ -193,16 +187,6 @@ export async function POST(request:Request){
 			const status=error.message==='ADMIN_ACCOUNT_REQUIRED'||error.message==='WITHDRAWAL_SELF_REVIEW_FORBIDDEN'?403:error.message==='WITHDRAWAL_NOT_FOUND'?404:409;
 			const message=error.message==='ADMIN_ACCOUNT_REQUIRED'?'An active administrator account is required.':error.message==='INSUFFICIENT_WITHDRAWABLE_FUNDS'?`Approval cannot proceed while keeping at least $${REQUIRED_REAL_WITHDRAWAL_RESERVE_USD.toLocaleString('en-US')} available after reservations.`:error.message==='WITHDRAWAL_BELOW_MINIMUM'?`Completion is not available because the request is below the $${MIN_REAL_WITHDRAWAL_USD.toLocaleString('en-US')} minimum.`:error.message==='WITHDRAWAL_ABOVE_MAXIMUM'?`Completion is not available because the request exceeds the $${MAX_REAL_WITHDRAWAL_USD.toLocaleString('en-US')} maximum.`:error.message.replaceAll('_',' ').toLowerCase();
 			return NextResponse.json({error:message},{status});
-		}
-		const reviewErrors=['WITHDRAWAL_ADMIN_INITIATION_REQUIRED','WITHDRAWAL_REVIEWER_REQUIRED','WITHDRAWAL_APPROVAL_SELF_REVIEW_FORBIDDEN','WITHDRAWAL_COMPLETION_SELF_REVIEW_FORBIDDEN'];
-		if(error instanceof Error&&reviewErrors.includes(error.message)){
-			const messages:Record<string,string>={
-				WITHDRAWAL_ADMIN_INITIATION_REQUIRED:'An active administrator must initiate this withdrawal approval.',
-				WITHDRAWAL_REVIEWER_REQUIRED:'A different active financial reviewer must confirm this withdrawal action.',
-				WITHDRAWAL_APPROVAL_SELF_REVIEW_FORBIDDEN:'The administrator who initiated approval cannot confirm it.',
-				WITHDRAWAL_COMPLETION_SELF_REVIEW_FORBIDDEN:'The administrator who initiated ledger posting cannot confirm it.',
-			};
-			return NextResponse.json({error:messages[error.message]},{status:403});
 		}
 		if(error&&typeof error==='object'&&'code'in error&&String(error.code)==='P2034')return NextResponse.json({error:'The request changed during processing. Retry with the same idempotency key.'},{status:409});
 		console.error('Withdrawal lifecycle update failed.',error instanceof Error?error.name:'UnknownError');

@@ -29,6 +29,7 @@ describe('theme route coverage inventory',()=>{
 		expect(themeRouteGroups.authenticated).toContain('/tax-services/request/[id]');
 		expect(themeRouteGroups.authenticated).toContain('/wallet/transactions/[id]');
 		expect(themeRouteGroups.admin).toContain('/admin/news-feed');
+		expect(themeRouteGroups.admin).toContain('/admin/reviews');
 		expect(themeRouteGroups.public).toContain('/auth/akedly/callback');
 	});
 });

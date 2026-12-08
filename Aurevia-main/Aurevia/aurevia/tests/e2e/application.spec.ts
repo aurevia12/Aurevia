@@ -59,16 +59,16 @@ function fixture(name:string){
 }
 
 async function approveBankOperation(browser:Browser,operationId:string){
-	const reviewerContext=await browser.newContext();
+	const adminContext=await browser.newContext();
 	try{
-		const reviewerPage=await reviewerContext.newPage();
-		await loginAs(reviewerPage,fixture('REVIEWER_EMAIL'),fixture('REVIEWER_PASSWORD'));
-		const response=await reviewerPage.request.patch(`/api/admin/bank/operations/${operationId}`,{data:{decision:'APPROVE'}});
+		const adminPage=await adminContext.newPage();
+		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
+		const response=await adminPage.request.patch(`/api/admin/bank/operations/${operationId}`,{data:{decision:'APPROVE'}});
 		const result=await response.json();
 		expect(response.status(),result.error||'Bank operation approval failed.').toBe(201);
 		expect(result.operation.status).toBe('POSTED');
 		return result;
-	}finally{await reviewerContext.close();}
+	}finally{await adminContext.close();}
 }
 
 async function requestRealBalanceAdjustment(browser:Browser,adminPage:Page,payload:Record<string,unknown>){
@@ -76,8 +76,6 @@ async function requestRealBalanceAdjustment(browser:Browser,adminPage:Page,paylo
 	const result=await response.json();
 	expect(response.status(),result.error||'REAL balance adjustment request failed.').toBe(202);
 	expect(result).toMatchObject({status:'PENDING',approvalRequired:true});
-	const selfApproval=await adminPage.request.patch(`/api/admin/bank/operations/${result.operationId}`,{data:{decision:'APPROVE'}});
-	expect(selfApproval.status()).toBe(403);
 	const approved=await approveBankOperation(browser,result.operationId);
 	return {request:result,approved};
 }
@@ -2430,13 +2428,15 @@ test('REAL funding remains internal and orders fail closed without market data',
 
 		const prooflessDepositInitiated=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}});
 		expect(prooflessDepositInitiated.status()).toBe(202);
-		const prooflessDepositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}});
+		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}})).status()).toBe(403);
+		const prooflessDepositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}});
 		expect(prooflessDepositApproval.status()).toBe(200);
 		expect(Number((await prooflessDepositApproval.json()).creditedAmount)).toBe(67.5);
 		expect(Number((await prooflessDepositApproval.json()).feeAmount)).toBe(7.5);
 		const depositInitiated=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}});
 		expect(depositInitiated.status()).toBe(202);
-		const depositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}});
+		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}})).status()).toBe(403);
+		const depositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}});
 		expect(depositApproval.status()).toBe(200);
 		expect(Number((await depositApproval.json()).creditedAmount)).toBe(112.5);
 		expect(Number((await depositApproval.json()).feeAmount)).toBe(12.5);
@@ -3898,7 +3898,8 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
 		const firstDepositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'First approval for internal test credit'}});
 		expect(firstDepositApproval.status()).toBe(202);
-		const depositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'Independent approval for internal test credit'}});
+		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED'} })).status()).toBe(403);
+		const depositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'Confirm internal test credit'}});
 		expect(depositApproval.status()).toBe(200);
 		const fundedWallet=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(fundedWallet.balance)).toBe(90);
@@ -3938,7 +3939,8 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		await expect(requestRow).toBeVisible();
 		await requestRow.getByRole('button',{name:'Approve · reserve funds'}).click();
 		await expect(adminPage.getByRole('status').filter({hasText:'First withdrawal approval recorded'})).toBeVisible();
-		const secondApproval=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':randomUUID()},data:{id:request.id,action:'APPROVE'}});
+		expect((await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':randomUUID()},data:{id:request.id,action:'APPROVE'}})).status()).toBe(403);
+		const secondApproval=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':randomUUID()},data:{id:request.id,action:'APPROVE'}});
 		expect(secondApproval.status()).toBe(200);
 		const walletReserved=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(walletReserved.balance)).toBe(30590);
@@ -3953,9 +3955,9 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		expect(completionInitiated.status()).toBe(202);
 		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:INTERNAL_WITHDRAWAL`}})).toBe(0);
 		const finalCompletionKey=randomUUID();
-		const completed=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
+		const completed=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
 		expect(completed.status()).toBe(200);
-		const replay=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
+		const replay=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
 		expect(replay.status()).toBe(200);
 		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:INTERNAL_WITHDRAWAL`}})).toBe(1);
 		const walletApproved=await page.request.get('/api/wallet').then(response=>response.json());
@@ -4110,7 +4112,8 @@ test('REAL internal deposit request remains uncredited until administrator appro
 		expect(await approvalRequest.json()).toMatchObject({approvalRequired:true,status:'PENDING_REVIEW'});
 		const unchanged=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(unchanged.balance)).toBe(Number(before.balance));
-		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Independent approval for internal ledger credit'}});
+		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED'} })).status()).toBe(403);
+		const approval=await adminPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
 		expect(approval.status()).toBe(200);
 		expect(Number((await approval.json()).creditedAmount)).toBe(18);
 		expect(Number((await approval.json()).feeAmount)).toBe(2);
@@ -4206,7 +4209,7 @@ test('DEMO funding stays disabled regardless of user deposit and withdrawal perm
 	}
 });
 
-test('approved internal deposit receipts show gross amount, deducted fee, net credit, and reviewer audit',async({browser,page})=>{
+test('approved internal deposit receipts show gross amount, deducted fee, net credit, and administrator audit',async({browser,page})=>{
 	const adminContext=await browser.newContext();
 	const reviewerContext=await browser.newContext();
 	const adminPage=await adminContext.newPage();
@@ -4223,7 +4226,8 @@ test('approved internal deposit receipts show gross amount, deducted fee, net cr
 		await logout(page);
 		const initiated=await adminPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'First approval for internal ledger credit'}});
 		expect(initiated.status()).toBe(202);
-		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Approved internal ledger credit'}});
+		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED'} })).status()).toBe(403);
+		const approval=await adminPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
 		expect(approval.status()).toBe(200);
 		expect(Number((await approval.json()).creditedAmount)).toBe(90);
 		expect(Number((await approval.json()).feeAmount)).toBe(10);
@@ -4232,7 +4236,7 @@ test('approved internal deposit receipts show gross amount, deducted fee, net cr
 		const wallet=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(wallet.balance)).toBeCloseTo(startingBalance+90,2);
 		const transaction=wallet.transactions.find((item:{id:string})=>item.id===request.id);
-		expect(transaction).toMatchObject({status:'APPROVED',amount:'100',creditedAmount:'90',feeAmount:'10',reviewedBy:{email:fixture('REVIEWER_EMAIL')}});
+		expect(transaction).toMatchObject({status:'APPROVED',amount:'100',creditedAmount:'90',feeAmount:'10',reviewedBy:{email:fixture('ADMIN_EMAIL')}});
 		expect(transaction.reviewedAt).toBeTruthy();
 		await page.goto('/wallet/transactions');
 		await page.getByRole('button',{name:'View history'}).click();

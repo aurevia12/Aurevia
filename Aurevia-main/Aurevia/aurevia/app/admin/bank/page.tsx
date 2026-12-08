@@ -75,7 +75,7 @@ export default function AdminBankPage(){
 			})});
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to submit the bank operation.');
-			setNotice(`${readable(result.type)} ${result.status==='PENDING'?'submitted for distinct-admin approval':'recorded'} · ${money(result.amount)} USD · ${result.reference}. No funds move until approval.`);
+			setNotice(`${readable(result.type)} ${result.status==='PENDING'?'submitted for primary administrator approval':'recorded'} · ${money(result.amount)} USD · ${result.reference}. No funds move until approval.`);
 			setForm(initialForm);setOperationKey('');
 			await load();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to submit the bank operation.')}
@@ -138,7 +138,7 @@ export default function AdminBankPage(){
 	return <>
 		<AdminNav/>
 		<main className="account-page">
-			<header className="account-heading"><div><span className="account-kicker">ADMIN · REAL INTERNAL LEDGER</span><h1>Platform Bank</h1><p>Treasury accounting, customer REAL accounts, and dual-admin financial controls.</p></div><button className="btn bg-white/5" type="button" onClick={()=>void load()} disabled={loading}><RefreshCw size={14}/>Refresh</button></header>
+			<header className="account-heading"><div><span className="account-kicker">ADMIN · REAL INTERNAL LEDGER</span><h1>Platform Bank</h1><p>Treasury accounting, customer REAL accounts, and audited primary-administrator controls.</p></div><button className="btn bg-white/5" type="button" onClick={()=>void load()} disabled={loading}><RefreshCw size={14}/>Refresh</button></header>
 			{error&&<p className="card mt-4 border border-loss/30 p-4 text-sm" role="alert">{error}</p>}
 			{notice&&<p className="card mt-4 border border-profit/30 p-4 text-sm text-profit" role="status">{notice}</p>}
 
@@ -152,7 +152,7 @@ export default function AdminBankPage(){
 
 			<section className="mt-4 grid gap-4 xl:grid-cols-2">
 				<form className="card grid gap-3 p-5 sm:grid-cols-2" onSubmit={event=>void submitOperation(event)}>
-					<div className="sm:col-span-2"><h2 className="text-lg font-semibold">Request a treasury or REAL wallet operation</h2><p className="mt-1 text-sm muted">Every request waits for approval by a different active administrator. The entry is posted atomically only after approval.</p></div>
+					<div className="sm:col-span-2"><h2 className="text-lg font-semibold">Request a treasury or REAL wallet operation</h2><p className="mt-1 text-sm muted">The primary administrator records and confirms each request in the staged workflow. The entry is posted atomically only after confirmation.</p></div>
 					<label className="account-label">Operation<select className="input mt-1" value={form.type} onChange={event=>updateForm('type',event.target.value as OperationForm['type'])}><option value="TREASURY_FUNDING">Treasury funding entry</option><option value="TREASURY_ADJUSTMENT">Treasury adjustment</option><option value="WALLET_CREDIT">Customer REAL wallet credit</option><option value="WALLET_DEBIT">Customer REAL wallet debit</option></select></label>
 					{form.type==='TREASURY_ADJUSTMENT'&&<label className="account-label">Adjustment direction<select className="input mt-1" value={form.direction} onChange={event=>updateForm('direction',event.target.value)}><option value="INCREASE">Increase treasury</option><option value="DECREASE">Decrease treasury</option></select></label>}
 					{walletOperation&&<label className="account-label">Customer REAL account<select className="input mt-1" required value={form.userId} onChange={event=>updateForm('userId',event.target.value)}><option value="">Select customer</option>{data?.accounts.filter(account=>account.user?.status==='ACTIVE').map(account=><option key={account.userId} value={account.userId}>{account.user?.name||account.user?.email} · {account.accountIdentifier}</option>)}</select></label>}
