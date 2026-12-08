@@ -14,9 +14,9 @@ afterEach(()=>{
 describe('market health route',()=>{
 	it('reports partial provider outages as degraded without exposing quote data',async()=>{
 		vi.mocked(probeFreeMarketProviders).mockResolvedValue([
-			{source:'Frankfurter',sampleSymbol:'EURUSD',status:'HEALTHY',available:true,responseTimeMs:25,lastSuccessfulUpdateAt:'2026-11-29T12:00:00.000Z',freshness:'CURRENT'},
-			{source:'Yahoo Finance',sampleSymbol:'SPX',status:'HEALTHY',available:true,responseTimeMs:80,lastSuccessfulUpdateAt:'2026-11-29T12:00:00.000Z',freshness:'CURRENT'},
-			{source:'Binance',sampleSymbol:'BTC',status:'FAILING',available:false,responseTimeMs:100,lastSuccessfulUpdateAt:null,freshness:'UNKNOWN',reason:'NO_FRESH_QUOTE'},
+			{source:'Frankfurter',sampleSymbol:'EURUSD',status:'HEALTHY',configured:true,available:true,responseTimeMs:25,lastSuccessfulUpdateAt:'2026-11-29T12:00:00.000Z',freshness:'CURRENT',feedType:'LIVE',rateLimitStatus:'CLEAR',checkedAt:new Date().toISOString()},
+			{source:'Yahoo Finance',sampleSymbol:'SPX',status:'HEALTHY',configured:true,available:true,responseTimeMs:80,lastSuccessfulUpdateAt:'2026-11-29T12:00:00.000Z',freshness:'CURRENT',feedType:'LIVE',rateLimitStatus:'CLEAR',checkedAt:new Date().toISOString()},
+			{source:'Binance',sampleSymbol:'BTC',status:'FAILING',configured:true,available:false,responseTimeMs:100,lastSuccessfulUpdateAt:null,freshness:'UNKNOWN',feedType:'UNAVAILABLE',rateLimitStatus:'UNKNOWN',checkedAt:new Date().toISOString(),reason:'NO_FRESH_QUOTE'},
 		]);
 
 		const response=await GET();
@@ -37,7 +37,7 @@ describe('market health route',()=>{
 
 	it('reports stale provider data distinctly',async()=>{
 		vi.mocked(probeFreeMarketProviders).mockResolvedValue([
-			{source:'Yahoo Finance',sampleSymbol:'SPX',status:'STALE',available:true,responseTimeMs:80,lastSuccessfulUpdateAt:'2026-11-20T12:00:00.000Z',freshness:'STALE'},
+			{source:'Yahoo Finance',sampleSymbol:'SPX',status:'STALE',configured:true,available:true,responseTimeMs:80,lastSuccessfulUpdateAt:'2026-11-20T12:00:00.000Z',freshness:'STALE',feedType:'DELAYED',rateLimitStatus:'CLEAR',checkedAt:new Date().toISOString()},
 		]);
 
 		const response=await GET();

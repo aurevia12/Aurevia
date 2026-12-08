@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {getMarketAsset} from '@/lib/live-market';
-import {getLatestTwelveDataPrice,startTwelveDataPriceStream} from '@/lib/market-data/twelve-data-stream';
+import {getLatestTwelveDataPrice,getTwelveDataStreamHealth,startTwelveDataPriceStream} from '@/lib/market-data/twelve-data-stream';
 import {getConfiguredMarketQuote} from '@/lib/market-data/provider-manager';
 
 vi.mock('bottleneck',()=>({
@@ -84,6 +84,7 @@ describe('Twelve Data price stream',()=>{
 	});
 
 	it('reconnects after a transient socket close with backoff',()=>{
+		const random=vi.spyOn(Math,'random').mockReturnValue(0.5);
 		const first=new FakeSocket();
 		const second=new FakeSocket();
 		const createSocket=vi.fn<(url:string)=>FakeSocket>()
@@ -98,6 +99,55 @@ describe('Twelve Data price stream',()=>{
 		expect(createSocket).toHaveBeenCalledOnce();
 		vi.advanceTimersByTime(1);
 		expect(createSocket).toHaveBeenCalledTimes(2);
+		second.open();
+		expect(JSON.parse(second.send.mock.calls[0][0])).toMatchObject({action:'subscribe'});
+		random.mockRestore();
+	});
+
+	it('shares one connection for duplicate starts and fans out ticks to each listener',()=>{
+		const socket=new FakeSocket();
+		const firstListener=vi.fn();
+		const secondListener=vi.fn();
+		const createSocket=vi.fn<(url:string)=>FakeSocket>(()=>socket);
+		const stopFirst=startTwelveDataPriceStream({
+			apiKey:'shared-stream-key',webSocketUrl:'wss://ws.twelvedata.com',onPrice:firstListener,createSocket,
+		});
+		const stopDuplicate=startTwelveDataPriceStream({
+			apiKey:'shared-stream-key',webSocketUrl:'wss://ws.twelvedata.com',onPrice:firstListener,
+			createSocket:()=>new FakeSocket(),
+		});
+		const stopSecond=startTwelveDataPriceStream({
+			apiKey:'shared-stream-key',webSocketUrl:'wss://ws.twelvedata.com',onPrice:secondListener,
+			createSocket:()=>new FakeSocket(),
+		});
+		cleanups.push(stopFirst,stopDuplicate,stopSecond);
+		socket.open();
+		socket.message({event:'price',symbol:'AAPL',price:192.5,timestamp:Math.floor(Date.now()/1000)});
+		stopDuplicate();
+		socket.message({event:'price',symbol:'AAPL',price:192.6,timestamp:Math.floor(Date.now()/1000)});
+
+		expect(createSocket).toHaveBeenCalledOnce();
+		expect(firstListener).toHaveBeenCalledTimes(2);
+		expect(secondListener).toHaveBeenCalledTimes(2);
+		expect(getTwelveDataStreamHealth()).toMatchObject({status:'CONNECTED',activeSubscriptions:expect.any(Number)});
+	});
+
+	it('reconnects after the feed becomes silent',()=>{
+		const first=new FakeSocket();
+		const second=new FakeSocket();
+		const createSocket=vi.fn<(url:string)=>FakeSocket>().mockReturnValueOnce(first).mockReturnValueOnce(second);
+		const random=vi.spyOn(Math,'random').mockReturnValue(0.5);
+		cleanups.push(startTwelveDataPriceStream({
+			apiKey:'silent-stream-test-key',webSocketUrl:'wss://ws.twelvedata.com',onPrice:vi.fn(),createSocket,
+		}));
+		first.open();
+
+		vi.advanceTimersByTime(45_000);
+		expect(first.close).toHaveBeenCalledOnce();
+		vi.advanceTimersByTime(5_000);
+		expect(createSocket).toHaveBeenCalledTimes(2);
+		expect(getTwelveDataStreamHealth().status).toBe('CONNECTING');
+		random.mockRestore();
 	});
 
 	it('serves a fresh streamed quote first and falls back to REST when it expires',async()=>{
@@ -124,23 +174,30 @@ describe('Twelve Data price stream',()=>{
 		expect(fetcher).toHaveBeenCalledOnce();
 	});
 
-	it('stops reconnecting after Twelve Data rejects the subscription',()=>{
+	it('retries rate-limited stream subscriptions with backoff and restores the subscription',()=>{
 		const socket=new FakeSocket();
-		const createSocket=vi.fn<(url:string)=>FakeSocket>(()=>socket);
+		const recoveredSocket=new FakeSocket();
+		const random=vi.spyOn(Math,'random').mockReturnValue(0.5);
+		const createSocket=vi.fn<(url:string)=>FakeSocket>().mockReturnValueOnce(socket).mockReturnValueOnce(recoveredSocket);
 		const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
 		cleanups.push(startTwelveDataPriceStream({
 			apiKey:'server-only-test-key',webSocketUrl:'wss://ws.twelvedata.com',onPrice:vi.fn(),createSocket,
 		}));
 		socket.open();
 		socket.message({event:'error',code:429,message:'sensitive provider response'});
-		vi.advanceTimersByTime(120_000);
+		vi.advanceTimersByTime(4_999);
 		expect(createSocket).toHaveBeenCalledOnce();
+		vi.advanceTimersByTime(1);
+		expect(createSocket).toHaveBeenCalledTimes(2);
+		recoveredSocket.open();
+		expect(JSON.parse(recoveredSocket.send.mock.calls[0][0])).toMatchObject({action:'subscribe'});
 		expect(warn).toHaveBeenCalledWith(
 			'[market-data] Twelve Data rejected the WebSocket request.',
 			{errorCode:'PROVIDER_REQUEST_REJECTED',providerCode:'429'},
 		);
 		expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive provider response');
 		warn.mockRestore();
+		random.mockRestore();
 	});
 
 	it('never sends the API key to a non-Twelve Data WebSocket host',()=>{

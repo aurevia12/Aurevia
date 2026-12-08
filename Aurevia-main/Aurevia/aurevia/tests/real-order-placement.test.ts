@@ -46,7 +46,7 @@ const input=(overrides:Record<string,unknown>={})=>({
 	price:90,expectedPrice:100,observedAt:new Date(Date.now()-1_000).toISOString(),...overrides,
 });
 const providerQuote=(overrides:Record<string,unknown>={})=>({
-	asset:getMarketAsset('BTC')!,price:100,bid:null,ask:null,change:0,changePercent:0,
+	asset:getMarketAsset('BTC')!,price:100,bid:100,ask:100,change:0,changePercent:0,
 	previousClose:null,open:null,volume:null,dayLow:null,dayHigh:null,fiftyTwoWeekLow:null,fiftyTwoWeekHigh:null,
 	updatedAt:new Date().toISOString(),isStale:false,sparkline:[],source:'Twelve Data',...overrides,
 });
@@ -176,7 +176,7 @@ describe('REAL internal wallet-funded order placement',()=>{
 	});
 
 	it('rejects an order whose captured price differs from the external provider quote',async()=>{
-		mocks.marketQuote.mockResolvedValue(providerQuote({price:101}));
+		mocks.marketQuote.mockResolvedValue(providerQuote({price:101,bid:101,ask:101}));
 
 		await expect(placeRealOrder('user-1',input(),'stale-price-order-001',{requireExpectedPriceMatch:true}))
 			.rejects.toThrow('STALE_MARKET_QUOTE');
@@ -272,6 +272,13 @@ describe('REAL internal wallet-funded order placement',()=>{
 		await expect(resolveExecutionQuote('BTC/USD',OrderSide.BUY)).resolves.toMatchObject({price:101,source:'Twelve Data'});
 		mocks.marketQuote.mockResolvedValue(providerQuote({price:100,bid:99,ask:101}));
 		await expect(resolveExecutionQuote('BTC/USD',OrderSide.SELL)).resolves.toMatchObject({price:99,source:'Twelve Data'});
+	});
+
+	it('fails closed when the provider quote has no valid executable bid/ask',async()=>{
+		mocks.marketQuote.mockResolvedValue(providerQuote({bid:null,ask:null}));
+		await expect(resolveExecutionQuote('BTC/USD',OrderSide.BUY)).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
+		mocks.marketQuote.mockResolvedValue(providerQuote({bid:101,ask:100}));
+		await expect(resolveExecutionQuote('BTC/USD',OrderSide.SELL)).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
 	});
 
 	it('rejects an unavailable external provider quote',async()=>{

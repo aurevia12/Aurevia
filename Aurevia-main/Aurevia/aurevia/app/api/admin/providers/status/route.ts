@@ -6,6 +6,8 @@ import {getAdditionalMarketProviderKeys,getMarketHistoryWithFallback} from '@/li
 import {getServerConfiguration} from '@/lib/config/env';
 import {getInternalSimulationHealth} from '@/lib/providers/simulation-health';
 import {getMarketProviderReadiness,getRecentMarketProviderAnomalies} from '@/lib/market-data/provider-manager';
+import {getTwelveDataStreamHealth} from '@/lib/market-data/twelve-data-stream';
+import {probeFreeMarketProviders} from '@/lib/free-market-quotes';
 import {getOpenAiConfig,openAiChat} from '@/lib/openai-client';
 import {rateLimit} from '@/lib/rate-limit';
 import {jsonSafe} from '@/lib/serializers';
@@ -29,7 +31,8 @@ function providerStatus(provider:ProviderReadiness){
 	const status=code==='RATE_LIMITED'?'RATE_LIMITED':
 		code==='AUTHENTICATION_FAILED'?'INVALID_CREDENTIALS':
 		code==='NETWORK_OR_TIMEOUT'?'DISCONNECTED':
-		code==='SUBSCRIPTION_RESTRICTED'?'CONFIGURATION_REQUIRED':'PROVIDER_ERROR';
+		['SUBSCRIPTION_RESTRICTED','DATA_ENTITLEMENT_RESTRICTED','PLAN_OR_PRODUCT_ENTITLEMENT_REQUIRED','EXCHANGE_AGREEMENT_REQUIRED'].includes(code??'')
+			?'CONFIGURATION_REQUIRED':'PROVIDER_ERROR';
 	return {...provider,status};
 }
 
@@ -53,14 +56,19 @@ async function historicalDataHealth(providers:ReturnType<typeof getAdditionalMar
 async function collectProviderStatus(){
 		const configuration=getServerConfiguration();
 		const providers=getAdditionalMarketProviderKeys(configuration.marketData);
-		const [health,providerReadiness,historicalData]=await Promise.all([
+		const [health,providerReadiness,historicalData,freeProviderReadiness]=await Promise.all([
 			getInternalSimulationHealth(true),
 			getMarketProviderReadiness(providers),
 			historicalDataHealth(providers),
+			probeFreeMarketProviders(providers),
 		]);
 		const twelveData=providerReadiness.find(provider=>provider.id==='twelveData');
 		const connectedProviders=providerReadiness.filter(provider=>provider.status==='CONNECTED');
 		const configuredProviders=providerReadiness.filter(provider=>provider.configured);
+		const liveFreeProviders=freeProviderReadiness.filter(provider=>provider.status==='HEALTHY');
+		const delayedFreeProviders=freeProviderReadiness.filter(provider=>provider.status==='STALE');
+		const stream=getTwelveDataStreamHealth();
+		const authenticatedProviders=providerReadiness.filter(provider=>provider.status==='CONNECTED'||provider.status==='STALE_DATA');
 		const twelveDataDiagnostics=twelveData&&'lastDataAt'in twelveData?twelveData:null;
 		const diagnostics=connectedProviders
 			.filter(provider=>'lastDataAt'in provider)
@@ -69,18 +77,47 @@ async function collectProviderStatus(){
 		const lastDataAt=diagnostics?.lastDataAt??null;
 		const lastDataAge=lastDataAt?Date.now()-Date.parse(lastDataAt):null;
 		const primaryStatus=twelveData?.status??'NOT_CONFIGURED';
+		const primaryQuoteFresh=Boolean(twelveData&&twelveData.status==='CONNECTED'&&'lastDataAt'in twelveData&&
+			twelveData.lastDataAt&&Date.now()-Date.parse(twelveData.lastDataAt)<=5*60_000);
+		const streamFresh=stream.status==='CONNECTED'&&stream.freshness==='FRESH';
+		const alternateFeedAvailable=connectedProviders.some(provider=>provider.id!=='twelveData')||liveFreeProviders.length>0;
+		const failoverStatus=primaryQuoteFresh||streamFresh?'PRIMARY_HEALTHY':
+			alternateFeedAvailable?'ACTIVE':delayedFreeProviders.length?'DELAYED':'UNAVAILABLE';
 		const failedProvider=configuredProviders.find(provider=>provider.status==='ERROR');
 		const failedProviderCode=failedProvider&&'errorCode'in failedProvider?failedProvider.errorCode:undefined;
-		const dataStatus=connectedProviders.length?'CONNECTED':
-			failedProvider?(failedProviderCode==='RATE_LIMITED'?'RATE_LIMITED':failedProviderCode==='AUTHENTICATION_FAILED'?'INVALID_CREDENTIALS':failedProviderCode==='NETWORK_OR_TIMEOUT'?'DISCONNECTED':failedProviderCode==='SUBSCRIPTION_RESTRICTED'?'CONFIGURATION_REQUIRED':'PROVIDER_ERROR'):
+		const dataStatus=connectedProviders.length||liveFreeProviders.length?'CONNECTED':
+			delayedFreeProviders.length?'STALE_DATA':
+			failedProvider?(failedProviderCode==='RATE_LIMITED'?'RATE_LIMITED':failedProviderCode==='AUTHENTICATION_FAILED'?'INVALID_CREDENTIALS':failedProviderCode==='NETWORK_OR_TIMEOUT'?'DISCONNECTED':['SUBSCRIPTION_RESTRICTED','DATA_ENTITLEMENT_RESTRICTED','PLAN_OR_PRODUCT_ENTITLEMENT_REQUIRED','EXCHANGE_AGREEMENT_REQUIRED'].includes(failedProviderCode??'')?'CONFIGURATION_REQUIRED':'PROVIDER_ERROR'):
 			configuredProviders.some(provider=>provider.status==='LICENSE_REVIEW_REQUIRED')?'LICENSE_REVIEW_REQUIRED':primaryStatus;
+		const paidCoverage=(assetClass:string,symbol:string)=>providerReadiness
+			.filter(provider=>provider.configured&&provider.categories.includes(assetClass))
+			.map(provider=>({provider:provider.name,status:provider.status,symbol}));
+		const freeCoverage=(sources:string[])=>freeProviderReadiness
+			.filter(provider=>sources.includes(provider.source))
+			.map(provider=>({provider:provider.source,status:provider.status,symbol:provider.sampleSymbol}));
+		const mergeCoverage=(assetClass:string,symbol:string,sources:string[])=>{
+			const coverage=new Map<string,{provider:string;status:string;symbol:string}>(
+				paidCoverage(assetClass,symbol).map(item=>[item.provider,item]),
+			);
+			for(const item of freeCoverage(sources))coverage.set(item.provider,item);
+			return [...coverage.values()];
+		};
+		const assetClassCoverage={
+			CRYPTO:mergeCoverage('CRYPTO','BTC',['Binance','CoinGecko','CoinMarketCap']),
+			FOREX:mergeCoverage('FOREX','EURUSD',['Frankfurter']),
+			STOCK:mergeCoverage('STOCK','AAPL',['Massive','Stooq']),
+			INDEX:mergeCoverage('INDEX','SPX',['Yahoo Finance']),
+		};
 		return {
 			checkedAt:health.checkedAt,
 			internalSimulation:health,
 			marketData:{
 				provider:'Twelve Data preferred; deterministic external-provider failover',
 				status:dataStatus,
-				apiAuthenticationStatus:connectedProviders.length?'AUTHENTICATED':dataStatus==='INVALID_CREDENTIALS'?'INVALID_CREDENTIALS':dataStatus==='LICENSE_REVIEW_REQUIRED'?'LICENSE_REVIEW_REQUIRED':dataStatus==='NOT_CONFIGURED'?'NOT_CHECKED':dataStatus,
+				apiAuthenticationStatus:authenticatedProviders.length?'AUTHENTICATED'
+					:failedProvider?providerStatus(failedProvider).status
+						:configuredProviders.some(provider=>provider.status==='LICENSE_REVIEW_REQUIRED')?'LICENSE_REVIEW_REQUIRED'
+						:configuredProviders.length?'NOT_CHECKED':'NOT_CONFIGURED',
 				lastSuccessfulRequestAt:diagnostics?.lastSuccessfulRequestAt??null,
 				lastDataAt,
 				freshness:lastDataAge===null||!Number.isFinite(lastDataAge)?'UNKNOWN':lastDataAge < -5_000?'INVALID':lastDataAge>5*60_000?'STALE':'FRESH',
@@ -90,6 +127,10 @@ async function collectProviderStatus(){
 				capabilities:[...new Set(connectedProviders.flatMap(provider=>provider.capabilities))],
 				historicalData,
 				providers:providerReadiness.map(providerStatus),
+				publicProviders:freeProviderReadiness,
+				stream,
+				failoverStatus,
+				assetClassCoverage,
 				anomalies:getRecentMarketProviderAnomalies(),
 				usedForOrderExecution:false,
 			},

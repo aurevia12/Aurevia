@@ -1,6 +1,6 @@
 import {MARKET_ASSETS,MarketDataError,TIMEFRAMES,isExternalMarketDataSource,type LiveMarketAsset,type MarketQuote,type TimeframeId} from '@/lib/live-market';
 import type {ServerConfiguration} from '@/lib/config/env';
-import {getConfiguredMarketHistory,getConfiguredMarketIndicator,getConfiguredMarketQuote,getConfiguredMarketSearch,type MarketHistoryRange,type MarketProviderKeys} from '@/lib/market-data/provider-manager';
+import {getConfiguredMarketHistory,getConfiguredMarketIndicator,getConfiguredMarketQuote,getConfiguredMarketSearch,isMarketQuoteConsistent,type MarketHistoryRange,type MarketProviderKeys} from '@/lib/market-data/provider-manager';
 import type {TwelveDataIndicator} from '@/lib/providers/twelve-data-market-data';
 import {getFreeMarketQuote} from '@/lib/free-market-quotes';
 import {normalizeChartCandles} from '@/lib/chart-candles';
@@ -57,7 +57,7 @@ async function quoteFromFreeProviders(asset:LiveMarketAsset,providers:MarketProv
 			massiveApiKey:providers.massiveApiKey,
 			frankfurterApiUrl:providers.frankfurterApiUrl,
 		});
-		if(!free)continue;
+		if(!free||free.symbol.replace(/[^A-Z0-9]/gi,'').toUpperCase()!==symbol.replace(/[^A-Z0-9]/gi,'').toUpperCase())continue;
 		const previousClose=free.previousClose??null;
 		const change=free.change??(previousClose!=null?free.price-previousClose:0);
 		const changePercent=free.changePercent??(previousClose?((free.price-previousClose)/previousClose)*100:0);
@@ -113,8 +113,14 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 						if(age>=-5_000){
 							const normalized={
 								...quote,
-								isStale:age>maximumFreshQuoteAgeMs,
-								...(age>maximumFreshQuoteAgeMs?{staleReason:'Provider quote timestamp is older than five minutes.'}:{}),
+								isStale:quote.isStale===true||age < -5_000||age>maximumFreshQuoteAgeMs,
+								...(quote.isStale===true
+									?{staleReason:quote.staleReason||'Provider marked quote stale.'}
+									:age < -5_000
+										?{staleReason:'Provider quote has a future timestamp.'}
+										:age>maximumFreshQuoteAgeMs
+											?{staleReason:'Provider quote timestamp is older than five minutes.'}
+											:{}),
 							};
 							if(!normalized.isStale)return normalized;
 							staleQuote=normalized;
@@ -140,8 +146,10 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 			isStale,
 			...(isStale?{staleReason:free.staleReason||'Free provider quote is older than five minutes or has an invalid timestamp.'}:{}),
 		};
-		if(!isStale)return normalized;
-		if(!staleQuote||timestamp>Date.parse(staleQuote.updatedAt))staleQuote=normalized;
+		if(!isStale){
+			if(isMarketQuoteConsistent(asset,normalized))return normalized;
+		}
+		if(isStale&&(!staleQuote||timestamp>Date.parse(staleQuote.updatedAt)))staleQuote=normalized;
 	}
 	if(staleQuote)return staleQuote;
 	throw new MarketDataError('No external market quote is currently available.',503);

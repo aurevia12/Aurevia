@@ -11,14 +11,18 @@ type ProviderStatus={
 		status:string;provider:string;apiAuthenticationStatus:string;lastSuccessfulRequestAt:string|null;lastDataAt:string|null;freshness:string;
 		rateLimitErrors:number;providerErrors:number;errorCode:string|null;capabilities:string[];usedForOrderExecution:false;
 		historicalData:{status:string;symbol:string;timeframe:string;provider:string|null};
+		stream:{status:string;activeSubscriptions:number;reconnectAttempts:number;lastMessageAt:string|null;lastPriceAt:string|null;latencyMs:number|null;freshness:string};
+		failoverStatus:string;
+		assetClassCoverage:Record<string,Array<{provider:string;status:string;symbol:string}>>;
 		anomalies?:Array<{kind:string;symbol:string;timeframe?:string;preferredSource:string;selectedSource:string;differencePercent:number;occurredAt:string}>;
-		providers:Array<{id:string;name:string;status:string;configured:boolean;capabilities:string[];responseTimeMs?:number|null;lastSuccessfulRequestAt?:string|null;rateLimitErrors?:number;errorCode?:string}>;
+		providers:Array<{id:string;name:string;status:string;configured:boolean;capabilities:string[];responseTimeMs?:number|null;lastSuccessfulRequestAt?:string|null;rateLimitErrors?:number;errorCode?:string;healthScore?:number;errorRatePercent?:number;rateLimitStatus?:string}>;
+		publicProviders:Array<{source:string;sampleSymbol:string;status:string;configured:boolean;feedType:string;available:boolean;responseTimeMs:number;lastSuccessfulUpdateAt:string|null;rateLimitStatus:string;errorCode?:string;httpStatus?:number|null}>;
 	};
 	identity:{status:string;adminReviewAvailable:ServiceStatus;externalVerification:'DISABLED'};
 };
 type ProviderDiagnosis={summary:string;issues:Array<{providerId:string;category:string;diagnosis:string;recommendation:string}>};
 
-const statusClass=(status:string)=>['AVAILABLE','CONFIGURED','HEALTHY','CONNECTED','AUTHENTICATED'].includes(status)?'text-profit':['DISABLED','NOT_CONFIGURED','NOT_CHECKED'].includes(status)?'muted':'text-loss';
+const statusClass=(status:string)=>['AVAILABLE','ACTIVE','PRIMARY_HEALTHY','CONFIGURED','HEALTHY','CONNECTED','AUTHENTICATED','FRESH','CURRENT','LIVE'].includes(status)?'text-profit':['DISABLED','NOT_CONFIGURED','NOT_CHECKED','UNKNOWN'].includes(status)?'muted':'text-loss';
 
 export default function AdminProvidersPanel(){
 	const [data,setData]=useState<ProviderStatus|null>(null);
@@ -48,7 +52,11 @@ export default function AdminProvidersPanel(){
 			setDiagnosisError(exception instanceof Error?exception.message:'Provider diagnosis is unavailable.');
 		}finally{setDiagnosing(false)}
 	}
-	useEffect(()=>{void load()},[]);
+	useEffect(()=>{
+		void load();
+		const timer=setInterval(()=>void load(),30_000);
+		return ()=>clearInterval(timer);
+	},[]);
 	const services=data?.internalSimulation;
 	return <section id="providers" className="card p-4 sm:p-5">
 		<header className="flex flex-wrap items-start justify-between gap-3">
@@ -65,7 +73,12 @@ export default function AdminProvidersPanel(){
 				<p className="mt-2 text-sm">Primary provider: <b>{data.marketData.provider}</b></p>
 				<p className="text-sm">Connection: <b className={statusClass(data.marketData.status)}>{data.marketData.status}</b></p>
 				<p className="text-sm">API authentication: <b className={statusClass(data.marketData.apiAuthenticationStatus)}>{data.marketData.apiAuthenticationStatus}</b></p>
-				{data.marketData.providers.filter(provider=>provider.configured).map(provider=><p className="text-sm" key={provider.id}>{provider.name}: <b className={statusClass(provider.status)}>{provider.status}</b> · {provider.responseTimeMs===null||provider.responseTimeMs===undefined?'No latency sample':`${provider.responseTimeMs} ms`} · Last success {provider.lastSuccessfulRequestAt?new Date(provider.lastSuccessfulRequestAt).toLocaleString():'none'} · Rate limits {provider.rateLimitErrors??0}{provider.errorCode?` · ${provider.errorCode}`:''}</p>)}
+				<p className="text-sm">Twelve Data stream: <b className={statusClass(data.marketData.stream.status)}>{data.marketData.stream.status}</b> · {data.marketData.stream.activeSubscriptions} subscriptions · Feed {data.marketData.stream.freshness} · {data.marketData.stream.latencyMs===null?'No feed latency':`${data.marketData.stream.latencyMs} ms latency`} · {data.marketData.stream.reconnectAttempts} reconnect attempts</p>
+				<p className="text-sm">Automatic failover: <b className={statusClass(data.marketData.failoverStatus)}>{data.marketData.failoverStatus}</b></p>
+				{data.marketData.providers.filter(provider=>provider.configured).map(provider=><p className="text-sm" key={provider.id}>{provider.name}: <b className={statusClass(provider.status)}>{provider.status}</b> · {provider.responseTimeMs===null||provider.responseTimeMs===undefined?'No latency sample':`${provider.responseTimeMs} ms`} · Health {provider.healthScore??'—'}/100 · Error rate {provider.errorRatePercent??'—'}% · Last success {provider.lastSuccessfulRequestAt?new Date(provider.lastSuccessfulRequestAt).toLocaleString():'none'} · Rate limit {provider.rateLimitStatus??provider.rateLimitErrors??'UNKNOWN'}{provider.errorCode?` · ${provider.errorCode}`:''}</p>)}
+				{data.marketData.publicProviders.map(provider=><p className="text-sm" key={provider.source}>{provider.source} ({provider.sampleSymbol}): <b className={statusClass(provider.status)}>{provider.status}</b> · {provider.feedType} · {provider.responseTimeMs} ms · Rate limit {provider.rateLimitStatus}{provider.lastSuccessfulUpdateAt?` · Data ${new Date(provider.lastSuccessfulUpdateAt).toLocaleString()}`:''}{provider.errorCode?` · ${provider.errorCode}`:''}{provider.httpStatus?` · HTTP ${provider.httpStatus}`:''}</p>)}
+				<p className="mt-2 text-sm">Asset-class coverage:</p>
+				{Object.entries(data.marketData.assetClassCoverage).map(([assetClass,coverage])=><p className="text-sm" key={assetClass}>{assetClass}: {coverage.length?coverage.map(item=>`${item.provider} ${item.status}`).join(' · '):'No providers checked'}</p>)}
 				<p className="mt-2 text-sm">Last successful request: {data.marketData.lastSuccessfulRequestAt?new Date(data.marketData.lastSuccessfulRequestAt).toLocaleString():'None'}</p>
 				<p className="text-sm">Latest data timestamp: {data.marketData.lastDataAt?new Date(data.marketData.lastDataAt).toLocaleString():'None'}</p>
 				<p className="text-sm">Data freshness: <b className={statusClass(data.marketData.freshness)}>{data.marketData.freshness}</b></p>

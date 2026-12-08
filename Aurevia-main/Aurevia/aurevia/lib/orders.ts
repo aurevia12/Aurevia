@@ -48,9 +48,21 @@ export async function resolveExecutionQuote(symbol:string,side?:OrderSide,isolat
  const providers=getAdditionalMarketProviderKeys(getServerConfiguration().marketData);
  const marketQuote=await getMarketQuoteWithFallback(asset,providers);
  if(!marketQuote||!isExternalMarketDataSource(marketQuote.source))throw new Error('MARKET_QUOTE_UNAVAILABLE');
+ if(marketQuote.asset.id!==asset.id||marketQuote.asset.ticker!==asset.ticker||marketQuote.asset.type!==asset.type||
+  marketQuote.asset.currency!==asset.currency||marketQuote.asset.exchange!==asset.exchange){
+  throw new Error('MARKET_QUOTE_UNAVAILABLE');
+ }
  if(marketQuote.isStale)throw new Error('STALE_MARKET_QUOTE');
- const sidePrice=side===OrderSide.BUY?marketQuote.ask:side===OrderSide.SELL?marketQuote.bid:undefined;
- const quote={price:sidePrice??marketQuote.price,updatedAt:marketQuote.updatedAt,source:marketQuote.source};
+ let price=marketQuote.price;
+ if(side!==undefined){
+  const bid=marketQuote.bid;
+  const ask=marketQuote.ask;
+  if(!Number.isFinite(bid)||!Number.isFinite(ask)||Number(bid)<=0||Number(ask)<=0||Number(bid)>Number(ask)){
+   throw new Error('MARKET_QUOTE_UNAVAILABLE');
+  }
+  price=side===OrderSide.BUY?Number(ask):Number(bid);
+ }
+ const quote={price,updatedAt:marketQuote.updatedAt,source:marketQuote.source};
  assertExternalExecutionQuote(quote);
  return quote;
 }

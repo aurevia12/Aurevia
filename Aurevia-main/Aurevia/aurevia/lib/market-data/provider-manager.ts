@@ -39,6 +39,8 @@ type ProviderState={
 	errorCode?:string;
 	rateLimitErrors:number;
 	providerErrors:number;
+	requestCount:number;
+	failedRequests:number;
 	httpStatus?:number;
 };
 type CachedHistory={candles:MarketCandle[];source:string;exchange:string|null;freshUntil:number};
@@ -76,6 +78,8 @@ const quoteCache=new LRUCache<string,MarketQuote>({max:400,ttl:30_000});
 const pendingQuoteRequests=new Map<string,Promise<MarketQuote>>();
 const quoteObservations=new LRUCache<string,{price:number;source:string;updatedAt:string}>({max:400,ttl:5*60_000});
 const providerAnomalies:ProviderAnomaly[]=[];
+const quoteConsistencyWindowMs=60_000;
+const quoteConsistencyThreshold=0.01;
 // Retain completed history between refreshes, while using shorter cache windows for
 // short chart intervals. Concurrent requests are coalesced separately below.
 const historyCache=new LRUCache<string,CachedHistory>({max:200,ttl:24*60*60_000});
@@ -233,6 +237,8 @@ function recordFailure(adapter:Adapter,error:unknown,responseTimeMs:number){
 		...(error&&typeof error==='object'&&'status'in error&&typeof error.status==='number'?{httpStatus:error.status}:{}),
 		rateLimitErrors,
 		providerErrors:(sameCredential?current.providerErrors:0)+1,
+		requestCount:(sameCredential?current.requestCount:0)+1,
+		failedRequests:(sameCredential?current.failedRequests:0)+1,
 	});
 }
 
@@ -246,13 +252,16 @@ function recordSuccess(adapter:Adapter,result:unknown,responseTimeMs:number){
 			?new Date(result[result.length-1].time*1_000).toISOString()
 			:undefined;
 	const dataAge=dataAt?Date.now()-Date.parse(dataAt):undefined;
-	const staleQuote=Boolean(result&&typeof result==='object'&&'asset'in result&&dataAge!==undefined&&dataAge>5*60_000);
+	const staleQuote=Boolean(result&&typeof result==='object'&&'asset'in result&&
+		(('isStale'in result&&result.isStale===true)||dataAge===undefined||!Number.isFinite(dataAge)||dataAge < -5_000||dataAge>5*60_000));
 	providerHealth.set(adapter.id,{
 		fingerprint:fingerprint(adapter.key),status:staleQuote?'STALE_DATA':'CONNECTED',checkedAt:now,lastSuccessfulRequestAt:now,
 		responseTimeMs,
 		...(dataAt?{lastDataAt:dataAt}:sameCredential&&current.lastDataAt?{lastDataAt:current.lastDataAt}:{}),
 		rateLimitErrors:sameCredential?current.rateLimitErrors:0,
 		providerErrors:sameCredential?current.providerErrors:0,
+		requestCount:(sameCredential?current.requestCount:0)+1,
+		failedRequests:sameCredential?current.failedRequests:0,
 	});
 }
 
@@ -268,22 +277,38 @@ function symbolFailureKey(adapter:Adapter,operation:'quote'|'history',asset:Live
 
 function isValidQuote(quote:MarketQuote,asset:LiveMarketAsset){
 	const timestamp=Date.parse(quote.updatedAt);
-	return quote.asset.id===asset.id&&Number.isFinite(quote.price)&&quote.price>0&&
+	const hasBid=quote.bid!==undefined&&quote.bid!==null;
+	const hasAsk=quote.ask!==undefined&&quote.ask!==null;
+	const validBook=hasBid===hasAsk&&(!hasBid||
+		(Number.isFinite(quote.bid)&&Number(quote.bid)>0&&Number.isFinite(quote.ask)&&Number(quote.ask)>0&&Number(quote.bid)<=Number(quote.ask)));
+	return quote.asset.id===asset.id&&quote.asset.ticker===asset.ticker&&quote.asset.type===asset.type&&
+		quote.asset.currency===asset.currency&&quote.asset.exchange===asset.exchange&&validBook&&
+		Number.isFinite(quote.price)&&quote.price>0&&
 		Number.isFinite(quote.change)&&Number.isFinite(quote.changePercent)&&Number.isFinite(timestamp)&&
 		timestamp<=Date.now()+5_000&&typeof quote.source==='string'&&quote.source.length>0;
 }
 
 function isFreshQuote(quote:MarketQuote,asset:LiveMarketAsset){
-	return isValidQuote(quote,asset)&&Date.now()-Date.parse(quote.updatedAt)<=5*60_000;
+	const age=Date.now()-Date.parse(quote.updatedAt);
+	return isValidQuote(quote,asset)&&quote.isStale!==true&&age>=-5_000&&age<=5*60_000;
+}
+
+function markStaleQuote(quote:MarketQuote):MarketQuote{
+	const age=Date.now()-Date.parse(quote.updatedAt);
+	const staleReason=quote.isStale===true
+		?(quote.staleReason||'Provider marked quote stale.')
+		:age>5*60_000?'Provider quote is older than five minutes.':'Provider quote has an invalid or future timestamp.';
+	return {...quote,isStale:true,staleReason};
 }
 
 function recordQuoteObservation(asset:LiveMarketAsset,quote:MarketQuote){
 	const key=`${asset.exchange??'DEFAULT'}:${asset.ticker}:${asset.id}`;
 	const previous=quoteObservations.get(key);
 	const previousAge=previous?Date.now()-Date.parse(previous.updatedAt):Infinity;
-	if(previous&&previous.source!==quote.source&&previousAge<=5*60_000){
+	if(previous&&previous.source!==quote.source&&previousAge<=5*60_000&&
+		Math.abs(Date.parse(previous.updatedAt)-Date.parse(quote.updatedAt))<=quoteConsistencyWindowMs){
 		const difference=Math.abs(quote.price-previous.price)/Math.max(quote.price,previous.price);
-		if(difference>0.01){
+		if(difference>quoteConsistencyThreshold){
 			recordProviderAnomaly({
 				kind:'QUOTE_DISCREPANCY',symbol:asset.id,preferredSource:previous.source,
 				selectedSource:quote.source,differencePercent:difference*100,occurredAt:new Date().toISOString(),
@@ -292,9 +317,15 @@ function recordQuoteObservation(asset:LiveMarketAsset,quote:MarketQuote){
 				symbol:asset.id,preferredSource:previous.source,selectedSource:quote.source,
 				differencePercent:Number((difference*100).toFixed(2)),
 			});
+			return false;
 		}
 	}
 	quoteObservations.set(key,{price:quote.price,source:quote.source,updatedAt:quote.updatedAt});
+	return true;
+}
+
+export function isMarketQuoteConsistent(asset:LiveMarketAsset,quote:MarketQuote){
+	return isFreshQuote(quote,asset)&&recordQuoteObservation(asset,quote);
 }
 
 function recordHistoryDiscrepancy(asset:LiveMarketAsset,timeframe:TimeframeId,previous:CachedHistory,next:CachedHistory){
@@ -338,6 +369,17 @@ function isSymbolSpecificFailure(error:unknown){
 	const status=error&&typeof error==='object'&&'status'in error&&typeof error.status==='number'
 		?error.status:undefined;
 	return code==='INVALID_PROVIDER_RESPONSE'||code==='PROVIDER_REJECTED'||code==='NO_HISTORICAL_DATA'||status===400||status===404;
+}
+
+function providerReadinessMetrics(health:ProviderState){
+	const errorRatePercent=health.requestCount?Math.round(health.failedRequests/health.requestCount*100):0;
+	const statusPenalty=health.status==='CONNECTED'?0:health.status==='STALE_DATA'?25:50;
+	return {
+		errorRatePercent,
+		healthScore:Math.max(0,100-Math.round(errorRatePercent*0.7)-statusPenalty),
+		rateLimitStatus:health.errorCode==='RATE_LIMITED'?'RATE_LIMITED'
+			:health.rateLimitErrors>0?'RECENTLY_RATE_LIMITED':'CLEAR',
+	};
 }
 
 class ProviderCircuitOpenError extends Error{
@@ -394,8 +436,7 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 			fiftyTwoWeekLow:null,fiftyTwoWeekHigh:null,updatedAt:tick.updatedAt,isStale:false,
 			sparkline:[],source:tick.source,
 			};
-			recordQuoteObservation(asset,quote);
-			return quote;
+			if(isFreshQuote(quote,asset)&&recordQuoteObservation(asset,quote))return quote;
 		}
 	}
 	let staleQuote:MarketQuote|null=null;
@@ -405,19 +446,21 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 		const cacheKey=`${adapter.id}:${fingerprint(adapter.key)}:${asset.exchange??'DEFAULT'}:${asset.ticker}:${asset.id}`;
 		const cached=quoteCache.get(cacheKey);
 		if(cached){
-			if(isFreshQuote(cached,asset)){recordQuoteObservation(asset,cached);return cached}
-			if(isValidQuote(cached,asset)&&
+			if(isFreshQuote(cached,asset)){
+				if(recordQuoteObservation(asset,cached))return cached;
+			}else if(isValidQuote(cached,asset)&&
 				(!staleQuote||Date.parse(cached.updatedAt)>Date.parse(staleQuote.updatedAt))){
-				staleQuote={...cached,isStale:true,staleReason:'Provider quote is older than five minutes.'};
+				staleQuote=markStaleQuote(cached);
 			}
 		}
 		const pending=pendingQuoteRequests.get(cacheKey);
 		if(pending){
 			try{
 				const quote=await pending;
-				if(isFreshQuote(quote,asset)){recordQuoteObservation(asset,quote);return quote}
-				if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
-					staleQuote={...quote,isStale:true,staleReason:'Provider quote is older than five minutes.'};
+				if(isFreshQuote(quote,asset)){
+					if(recordQuoteObservation(asset,quote))return quote;
+				}else if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
+					staleQuote=markStaleQuote(quote);
 					staleQuoteCooldowns.set(symbolFailureKey(adapter,'quote',asset),true);
 				}
 			}catch{continue}
@@ -434,10 +477,10 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 		try{
 			const quote=await request;
 			quoteCache.set(cacheKey,quote);
-			recordQuoteObservation(asset,quote);
-			if(isFreshQuote(quote,asset))return quote;
-			if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
-				staleQuote={...quote,isStale:true,staleReason:'Provider quote is older than five minutes.'};
+			if(isFreshQuote(quote,asset)){
+				if(recordQuoteObservation(asset,quote))return quote;
+			}else if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
+				staleQuote=markStaleQuote(quote);
 			}
 		}catch(error){
 			if(errorCode(error)==='CIRCUIT_OPEN'||errorCode(error)==='SYMBOL_CIRCUIT_OPEN')continue;
@@ -635,14 +678,16 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 				responseTimeMs:current.responseTimeMs,
 				lastSuccessfulRequestAt:current.lastSuccessfulRequestAt??null,lastDataAt:current.lastDataAt??null,
 				dataAgeMs:current.lastDataAt?Math.max(0,Date.now()-Date.parse(current.lastDataAt)):null,
-				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors};
+				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors,
+				...providerReadinessMetrics(current)};
 		}
 		if(!options.force&&current?.fingerprint===fingerprint(adapter.key)&&current.status==='ERROR'&&(current.failureUntil??0)>Date.now()){
 			return {...spec,configured:true,status:'ERROR' as const,checkedAt:current.checkedAt,errorCode:current.errorCode,
 				httpStatus:current.httpStatus??null,
 				responseTimeMs:current.responseTimeMs,
 				lastSuccessfulRequestAt:current.lastSuccessfulRequestAt??null,lastDataAt:current.lastDataAt??null,
-				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors};
+				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors,
+				...providerReadinessMetrics(current)};
 		}
 		try{
 			if(!adapter.getQuote)return {...spec,configured:true,status:'NOT_CHECKED' as const,checkedAt:null,responseTimeMs:null};
@@ -655,14 +700,16 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 				responseTimeMs:health?.responseTimeMs??null,
 				lastSuccessfulRequestAt:health?.lastSuccessfulRequestAt??null,lastDataAt:health?.lastDataAt??null,
 				dataAgeMs:health?.lastDataAt?Math.max(0,Date.now()-Date.parse(health.lastDataAt)):null,
-				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0};
+				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0,
+				...(health?providerReadinessMetrics(health):{})};
 		}catch(error){
 			const health=providerHealth.get(spec.id);
 			return {...spec,configured:true,status:'ERROR' as const,checkedAt:health?.checkedAt??new Date().toISOString(),errorCode:errorCode(error),
 				httpStatus:health?.httpStatus??(error&&typeof error==='object'&&'status'in error&&typeof error.status==='number'?error.status:null),
 				responseTimeMs:health?.responseTimeMs??null,
 				lastSuccessfulRequestAt:health?.lastSuccessfulRequestAt??null,lastDataAt:health?.lastDataAt??null,
-				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0};
+				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0,
+				...(health?providerReadinessMetrics(health):{})};
 		}
 	}));
 }

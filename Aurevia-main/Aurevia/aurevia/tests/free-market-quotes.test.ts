@@ -3,6 +3,7 @@ import {
 	getFreeMarketCryptoHistory,
 	getFreeMarketQuote,
 	getFreeMarketTopOfBook,
+	probeFreeMarketProviders,
 	resetFreeProviderCooldownsForTests,
 } from '@/lib/free-market-quotes';
 
@@ -74,6 +75,82 @@ describe('free crypto market history',()=>{
 });
 
 describe('free market quote freshness',()=>{
+	it('coalesces concurrent Massive order-book requests for the same provider and symbol',async()=>{
+		let resolveResponse!:(response:Response)=>void;
+		const fetcher=vi.fn(()=>new Promise<Response>(resolve=>{resolveResponse=resolve}));
+		vi.stubGlobal('fetch',fetcher);
+		const asset={id:'AAPL',ticker:'AAPL',type:'STOCK'};
+		const providers={massiveApiKey:'massive-coalesced-key'};
+		const first=getFreeMarketTopOfBook(asset,providers);
+		const second=getFreeMarketTopOfBook(asset,providers);
+		expect(fetcher).toHaveBeenCalledOnce();
+		resolveResponse(jsonResponse({status:'OK',results:{p:99,P:101,t:Date.now()*1e6}}));
+
+		await expect(Promise.all([first,second])).resolves.toMatchObject([
+			{bid:99,ask:101,source:'Massive',isStale:false},
+			{bid:99,ask:101,source:'Massive',isStale:false},
+		]);
+	});
+
+	it('probes configured providers with their configured endpoints and reports delayed feeds honestly',async()=>{
+		const now=Date.now();
+		const date=new Date(now).toISOString().slice(0,10);
+		const fetcher=vi.fn(async(input:URL|string)=>{
+			const url=new URL(String(input));
+			if(url.hostname==='api.coingecko.com'&&url.pathname.endsWith('/search')){
+				return jsonResponse({coins:[{id:'ethereum',symbol:'eth'}]});
+			}
+			if(url.hostname==='data-api.binance.vision'){
+				return jsonResponse({lastPrice:'101',prevClosePrice:'100',priceChange:'1',priceChangePercent:'1',closeTime:now});
+			}
+			if(url.hostname==='api.coingecko.com'){
+				return jsonResponse({ethereum:{usd:3_000,usd_24h_change:1,last_updated_at:Math.floor(now/1000)}});
+			}
+			if(url.hostname==='pro-api.coinmarketcap.com'){
+				return jsonResponse({data:{ETH:{quote:{USD:{price:3_001,percent_change_24h:1,last_updated:new Date(now).toISOString()}}}}});
+			}
+			if(url.hostname==='marketdata.example'){
+				return jsonResponse({status:'OK',results:{p:99,P:101,t:now*1e6}});
+			}
+			if(url.hostname==='fx.example'){
+				return jsonResponse([{base:'EUR',quote:'USD',rate:1.1,date}]);
+			}
+			return new Response('unavailable',{status:503});
+		});
+		vi.stubGlobal('fetch',fetcher);
+
+		const providers=await probeFreeMarketProviders({
+			binanceApiKey:'binance-probe-key',coingeckoApiKey:'coingecko-probe-key',
+			coinMarketCapApiKey:'cmc-probe-key',massiveApiKey:'massive-probe-key',
+			massiveApiBaseUrl:'https://marketdata.example',frankfurterApiUrl:'https://fx.example/v2',
+		});
+		expect(providers.find(provider=>provider.source==='Binance')).toMatchObject({status:'HEALTHY',feedType:'LIVE',configured:true});
+		expect(providers.find(provider=>provider.source==='CoinGecko')).toMatchObject({status:'HEALTHY',feedType:'LIVE'});
+		expect(providers.find(provider=>provider.source==='CoinMarketCap')).toMatchObject({status:'HEALTHY',feedType:'LIVE'});
+		expect(providers.find(provider=>provider.source==='Massive')).toMatchObject({status:'HEALTHY',feedType:'LIVE'});
+		expect(providers.find(provider=>provider.source==='Frankfurter')).toMatchObject({status:'STALE',feedType:'DELAYED'});
+		expect(fetcher.mock.calls.some(([input])=>String(input).startsWith('https://fx.example/v2/'))).toBe(true);
+		expect(JSON.stringify(providers)).not.toMatch(/probe-key|secret/i);
+	});
+
+	it('separates Massive entitlement failures from API rate limits in provider health',async()=>{
+		vi.spyOn(console,'warn').mockImplementation(()=>{});
+		const fetcher=vi.fn(async(input:URL|string)=>{
+			if(String(input).includes('marketdata.example')){
+				return new Response('plan entitlement required',{status:403});
+			}
+			return new Response('unavailable',{status:503});
+		});
+		vi.stubGlobal('fetch',fetcher);
+
+		const providers=await probeFreeMarketProviders({
+			massiveApiKey:'massive-entitlement-test-key',massiveApiBaseUrl:'https://marketdata.example',
+		});
+		expect(providers.find(provider=>provider.source==='Massive')).toMatchObject({
+			status:'FAILING',errorCode:'PLAN_OR_PRODUCT_ENTITLEMENT_REQUIRED',httpStatus:403,rateLimitStatus:'CLEAR',
+		});
+	});
+
 	it('sends the optional API key only to Binance',async()=>{
 		const now=new Date('2026-12-01T12:00:00.000Z');
 		vi.useFakeTimers();

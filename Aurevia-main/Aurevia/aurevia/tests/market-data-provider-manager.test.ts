@@ -416,7 +416,7 @@ describe('market-data provider selection and readiness',()=>{
 		expect(JSON.stringify(quote)).not.toContain(key);
 	});
 
-	it('records material disagreement when failover switches providers',async()=>{
+	it('rejects materially discrepant backup quotes during failover',async()=>{
 		const fetcher=vi.fn(async(input:RequestInfo|URL)=>{
 			if(String(input).includes('api.twelvedata.com')){
 				return new Response(JSON.stringify(fetcher.mock.calls.length===1?{
@@ -437,9 +437,10 @@ describe('market-data provider selection and readiness',()=>{
 				finnhubApiKey:'quote-discrepancy-finnhub-key',
 				productionLicenseConfirmed:false,
 			};
-			await expect(getConfiguredMarketQuote(getMarketAsset('AAPL')!,providers)).resolves.toMatchObject({price:100,source:'Twelve Data'});
+			const asset={...getMarketAsset('AAPL')!,id:'AAPL_DISCREPANCY_TEST'};
+			await expect(getConfiguredMarketQuote(asset,providers)).resolves.toMatchObject({price:100,source:'Twelve Data'});
 			vi.setSystemTime(Date.now()+31_000);
-			await expect(getConfiguredMarketQuote(getMarketAsset('AAPL')!,providers)).resolves.toMatchObject({price:103,source:'Finnhub'});
+			await expect(getConfiguredMarketQuote(asset,providers)).resolves.toBeNull();
 			expect(warning.mock.calls.some(call=>call[0]==='[market-data] Material provider quote discrepancy.')).toBe(true);
 		}finally{
 			vi.useRealTimers();

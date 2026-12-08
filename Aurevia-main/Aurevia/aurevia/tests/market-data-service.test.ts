@@ -2,6 +2,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 
 const mocks=vi.hoisted(()=>({
 	getQuote:vi.fn(),
+	isQuoteConsistent:vi.fn(),
 	getHistory:vi.fn(),
 	getSearch:vi.fn(),
 	getIndicator:vi.fn(),
@@ -14,6 +15,7 @@ vi.mock('@/lib/market-data/provider-manager',()=>({
 	getConfiguredMarketHistory:mocks.getHistory,
 	getConfiguredMarketSearch:mocks.getSearch,
 	getConfiguredMarketIndicator:mocks.getIndicator,
+	isMarketQuoteConsistent:mocks.isQuoteConsistent,
 }));
 vi.mock('@/lib/free-market-quotes',()=>({
 	getFreeMarketQuote:vi.fn().mockResolvedValue(null),
@@ -31,6 +33,7 @@ beforeEach(()=>{
 	mocks.getQuote.mockResolvedValue({
 		asset,price:200,change:1,changePercent:0.5,updatedAt:new Date().toISOString(),source:'Twelve Data',
 	});
+	mocks.isQuoteConsistent.mockReturnValue(true);
 	mocks.getHistory.mockResolvedValue({
 		source:'Twelve Data',candles:[{time:1_800_000_000,open:199,high:201,low:198,close:200,volume:10}],
 	});
@@ -52,6 +55,16 @@ describe('market-data service provider boundaries',()=>{
 		await expect(getMarketQuoteWithFallback(asset,providers)).rejects.toBeInstanceOf(MarketDataError);
 	});
 
+	it('preserves a provider stale marker even when its timestamp is recent',async()=>{
+		mocks.getQuote.mockResolvedValueOnce({
+			asset,price:200,change:1,changePercent:0.5,updatedAt:new Date().toISOString(),
+			source:'Twelve Data',isStale:true,staleReason:'Provider delayed quote',
+		});
+		await expect(getMarketQuoteWithFallback(asset,providers)).resolves.toMatchObject({
+			source:'Twelve Data',isStale:true,staleReason:'Provider delayed quote',
+		});
+	});
+
 	it('uses a fresh free quote when a configured provider only returns stale data',async()=>{
 		mocks.getQuote.mockResolvedValueOnce({
 			asset,price:200,change:1,changePercent:0.5,updatedAt:new Date(Date.now()-6*60_000).toISOString(),source:'Finnhub',
@@ -65,6 +78,32 @@ describe('market-data service provider boundaries',()=>{
 		await expect(getMarketQuoteWithFallback(asset,providers)).resolves.toMatchObject({
 			price:203,source:'Yahoo Finance',isStale:false,
 		});
+	});
+
+	it('rejects a fresh free-provider quote that materially disagrees with the last provider quote',async()=>{
+		mocks.getQuote.mockResolvedValueOnce({
+			asset,price:200,change:1,changePercent:0.5,updatedAt:new Date(Date.now()-6*60_000).toISOString(),source:'Twelve Data',
+		});
+		mocks.isQuoteConsistent.mockReturnValue(false);
+		const freeQuotes=await import('@/lib/free-market-quotes');
+		vi.mocked(freeQuotes.getFreeMarketQuote).mockResolvedValueOnce({
+			symbol:'AAPL',price:203,previousClose:200,change:3,changePercent:1.5,
+			updatedAt:new Date().toISOString(),source:'Yahoo Finance',isStale:false,
+		});
+
+		const result=await getMarketQuoteWithFallback(asset,providers);
+		expect(mocks.isQuoteConsistent).toHaveBeenCalledWith(asset,expect.objectContaining({source:'Yahoo Finance'}));
+		expect(result).toMatchObject({price:200,source:'Twelve Data',isStale:true});
+	});
+
+	it('rejects a provider response whose symbol does not match the requested asset',async()=>{
+		mocks.getQuote.mockResolvedValueOnce(null);
+		const freeQuotes=await import('@/lib/free-market-quotes');
+		vi.mocked(freeQuotes.getFreeMarketQuote).mockResolvedValueOnce({
+			symbol:'MSFT',price:203,previousClose:200,change:3,changePercent:1.5,
+			updatedAt:new Date().toISOString(),source:'Yahoo Finance',isStale:false,
+		});
+		await expect(getMarketQuoteWithFallback(asset,providers)).rejects.toBeInstanceOf(MarketDataError);
 	});
 
 	it('reports unavailable when no external market provider has data',async()=>{

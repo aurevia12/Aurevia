@@ -69,8 +69,9 @@ const COINGECKO_MIN_REQUEST_INTERVAL_MS=2_500;
 const COINGECKO_RATE_LIMIT_FALLBACK_MS=60_000;
 const COINGECKO_MAX_RATE_LIMIT_COOLDOWN_MS=5*60_000;
 const FREE_PROVIDER_MAX_COOLDOWN_MS=15*60_000;
-const freeProviderCooldowns=new Map<string,{until:number;failures:number}>();
+const freeProviderCooldowns=new Map<string,{until:number;failures:number;httpStatus?:number}>();
 const massiveDiagnostics=new Map<string,Omit<MassiveProviderDiagnostic,'configured'|'dataAgeMs'>&{dataTimestamp:string|null}>();
+const massiveTopOfBookRequests=new Map<string,Promise<FreeTopOfBook|null>>();
 const coinGeckoResponseCache=new Map<string,{value:unknown;expiresAt:number}>();
 const coinGeckoResponseRequests=new Map<string,Promise<unknown|null>>();
 let coinGeckoRequestQueue:Promise<void>=Promise.resolve();
@@ -80,6 +81,9 @@ let coinGeckoRateLimitedUntil=0;
 export function resetFreeProviderCooldownsForTests(){
 	freeProviderCooldowns.clear();
 	massiveDiagnostics.clear();
+	massiveTopOfBookRequests.clear();
+	freeProviderProbeCache=null;
+	pendingFreeProviderProbe=null;
 }
 
 function quoteTimestamp(value:unknown,multiplier=1){
@@ -291,6 +295,14 @@ function setMassiveDiagnostic(
 	}
 }
 
+function freeProviderRateLimitStatus(url:string,headers:Record<string,string>,hasQuote:boolean){
+	let cooldown:ReturnType<typeof freeProviderCooldowns.get>;
+	try{cooldown=freeProviderCooldowns.get(providerCooldownKey(url,headers))}
+	catch{return 'UNKNOWN' as const}
+	if(cooldown&&cooldown.until>Date.now()&&cooldown.httpStatus===429)return 'RATE_LIMITED' as const;
+	return hasQuote?'CLEAR' as const:'UNKNOWN' as const;
+}
+
 function providerRetryAfter(response:Response){
 	const value=response.headers.get('retry-after')?.trim();
 	if(!value)return 0;
@@ -299,13 +311,14 @@ function providerRetryAfter(response:Response){
 	return Number.isFinite(delay)&&delay>0?Math.min(delay,FREE_PROVIDER_MAX_COOLDOWN_MS):0;
 }
 
-function setFreeProviderCooldown(key:string,retryAfterMs=0){
+function setFreeProviderCooldown(key:string,retryAfterMs=0,httpStatus?:number){
 	const current=freeProviderCooldowns.get(key);
 	const failures=(current?.failures??0)+1;
 	const exponential=Math.min(30_000*2**Math.min(failures-1,4),FREE_PROVIDER_MAX_COOLDOWN_MS);
 	freeProviderCooldowns.set(key,{
 		failures,
 		until:Date.now()+Math.max(retryAfterMs,exponential),
+		...(httpStatus?{httpStatus}:{}),
 	});
 	if(freeProviderCooldowns.size>100){
 		const oldest=freeProviderCooldowns.keys().next().value;
@@ -333,7 +346,7 @@ async function fetchJson(url: string, timeoutMs = 2_000, headers:Record<string,s
 		});
 		if (!response.ok) {
 			if(response.status===429||response.status===401||response.status===403||response.status>=500){
-				setFreeProviderCooldown(cooldownKey,providerRetryAfter(response));
+				setFreeProviderCooldown(cooldownKey,providerRetryAfter(response),response.status);
 			}
 			return null;
 		}
@@ -386,7 +399,7 @@ async function fetchMassiveJson(url:string,apiKey:string,symbol:string):Promise<
 			const responseBody=await response.text();
 			const errorCode=classifyMassiveHttpFailure(response.status,responseBody);
 			if(response.status===429||response.status===401||response.status===403||response.status>=500){
-				setFreeProviderCooldown(cooldownKey,providerRetryAfter(response));
+				setFreeProviderCooldown(cooldownKey,providerRetryAfter(response),response.status);
 			}
 			setMassiveDiagnostic(cooldownKey,{
 				status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,errorCode,
@@ -479,7 +492,7 @@ async function topOfBookBinance(symbol:string,apiKey=''):Promise<FreeTopOfBook|n
 	return {bid,ask,...timestamp,source:'Binance',timestampKind:'OBSERVED'};
 }
 
-async function topOfBookMassive(
+async function requestTopOfBookMassive(
 	ticker:string,
 	apiKey='',
 	apiBaseUrl=MASSIVE_API_BASE_URL,
@@ -490,7 +503,19 @@ async function topOfBookMassive(
 		status?:string;
 		results?:{p?:number;P?:number;t?:number};
 	}|null;
-	if(data?.status!=='OK'){
+	if(!data){
+		const diagnostic=getMassiveProviderDiagnostic(apiKey,apiBaseUrl);
+		if(!diagnostic.checkedAt){
+			const key=massiveDiagnosticKey(apiKey,apiBaseUrl);
+			setMassiveDiagnostic(key,{
+				status:'ERROR',endpoint:new URL(url).pathname,checkedAt:new Date().toISOString(),httpStatus:null,
+				errorCode:'PROVIDER_REJECTED',dataTimestamp:massiveDiagnostics.get(key)?.dataTimestamp??null,
+				remainingQuota:massiveDiagnostics.get(key)?.remainingQuota??null,
+			});
+		}
+		return null;
+	}
+	if(data.status!=='OK'){
 		const key=massiveDiagnosticKey(apiKey,apiBaseUrl);
 		setMassiveDiagnostic(key,{
 			status:'ERROR',endpoint:new URL(url).pathname,checkedAt:new Date().toISOString(),httpStatus:200,
@@ -518,6 +543,18 @@ async function topOfBookMassive(
 		dataTimestamp:timestamp.updatedAt,remainingQuota:massiveDiagnostics.get(key)?.remainingQuota??null,
 	});
 	return {bid,ask,...timestamp,source:'Massive',timestampKind:'PROVIDER'};
+}
+
+function topOfBookMassive(ticker:string,apiKey='',apiBaseUrl=MASSIVE_API_BASE_URL):Promise<FreeTopOfBook|null>{
+	if(!apiKey)return Promise.resolve(null);
+	const requestKey=`${massiveDiagnosticKey(apiKey,apiBaseUrl)}:${ticker}`;
+	const pending=massiveTopOfBookRequests.get(requestKey);
+	if(pending)return pending;
+	const request=requestTopOfBookMassive(ticker,apiKey,apiBaseUrl);
+	massiveTopOfBookRequests.set(requestKey,request);
+	return request.finally(()=>{
+		if(massiveTopOfBookRequests.get(requestKey)===request)massiveTopOfBookRequests.delete(requestKey);
+	});
 }
 
 export async function getFreeMarketTopOfBook(
@@ -771,51 +808,130 @@ export async function getFreeMarketCryptoHistory(
 export type FreeMarketProviderProbe={
 	source:string;
 	sampleSymbol:string;
-	status:'HEALTHY'|'STALE'|'FAILING';
+	status:'HEALTHY'|'STALE'|'FAILING'|'NOT_CONFIGURED';
+	configured:boolean;
 	available:boolean;
 	responseTimeMs:number;
 	lastSuccessfulUpdateAt:string|null;
 	freshness:'CURRENT'|'STALE'|'UNKNOWN';
+	feedType:'LIVE'|'DELAYED'|'UNAVAILABLE';
+	rateLimitStatus:'CLEAR'|'RATE_LIMITED'|'COOLDOWN'|'UNKNOWN'|'NOT_APPLICABLE';
+	checkedAt:string;
 	reason?:'NO_FRESH_QUOTE'|'PROBE_FAILED';
+	errorCode?:string;
+	httpStatus?:number|null;
 };
 
+const FREE_PROVIDER_PROBE_CACHE_MS=15_000;
+let freeProviderProbeCache:{key:string;expiresAt:number;value:FreeMarketProviderProbe[]}|null=null;
+let pendingFreeProviderProbe:{key:string;promise:Promise<FreeMarketProviderProbe[]>}|null=null;
+
 export async function probeFreeMarketProviders(
-	providers:Pick<FreeMarketProviderConfig,'coingeckoApiKey'>={},
+	providers:FreeMarketProviderConfig={},
 ): Promise<FreeMarketProviderProbe[]> {
-	const probes: Array<{source: string; symbol: string; run: () => Promise<FreeQuote | null>}> = [
-		{source: 'Binance', symbol: 'BTC/USDT', run: () => quoteBinance('BTCUSDT')},
-		{source: 'CoinGecko', symbol: 'ETH', run: () => quoteCoinGecko('ETH',providers.coingeckoApiKey)},
-		{source: 'Frankfurter', symbol: 'EURUSD', run: () => quoteFrankfurter('EURUSD')},
-		{source: 'Yahoo Finance', symbol: 'SPX', run: () => quoteYahoo('SPX')},
-		{source: 'Stooq', symbol: 'AAPL', run: () => quoteStooq('AAPL')},
+	const cacheKey=createHash('sha256').update(JSON.stringify(providers)).digest('hex');
+	if(freeProviderProbeCache?.key===cacheKey&&freeProviderProbeCache.expiresAt>Date.now()){
+		return freeProviderProbeCache.value.map(provider=>({...provider}));
+	}
+	if(pendingFreeProviderProbe?.key===cacheKey)return pendingFreeProviderProbe.promise;
+	const probes:Array<{
+		source:string;symbol:string;configured:boolean;run:()=>Promise<FreeQuote|null>;
+		rateLimitStatus:(hasQuote:boolean)=>FreeMarketProviderProbe['rateLimitStatus'];
+		diagnostic?:()=>{errorCode:string|null;httpStatus:number|null};
+	}>= [
+		{
+			source:'Binance',symbol:'BTC/USDT',configured:true,run:()=>quoteBinance('BTCUSDT',providers.binanceApiKey),
+			rateLimitStatus:hasQuote=>freeProviderRateLimitStatus(BINANCE_PUBLIC_API_BASE_URL,providers.binanceApiKey?{'X-MBX-APIKEY':providers.binanceApiKey}:{},hasQuote),
+		},
+		{
+			source:'CoinGecko',symbol:'ETH',configured:true,run:()=>quoteCoinGecko('ETH',providers.coingeckoApiKey),
+			rateLimitStatus:hasQuote=>freeProviderRateLimitStatus(COINGECKO_BASE_URL,coinGeckoHeaders(providers.coingeckoApiKey),hasQuote),
+		},
+		{
+			source:'CoinMarketCap',symbol:'ETH',configured:Boolean(providers.coinMarketCapApiKey),run:()=>quoteCoinMarketCap('ETH',providers.coinMarketCapApiKey),
+			rateLimitStatus:hasQuote=>freeProviderRateLimitStatus('https://pro-api.coinmarketcap.com',{
+				...(providers.coinMarketCapApiKey?{'X-CMC_PRO_API_KEY':providers.coinMarketCapApiKey}:{}),
+			},hasQuote),
+		},
+		{
+			source:'Massive',symbol:'AAPL',configured:Boolean(providers.massiveApiKey),
+			rateLimitStatus:hasQuote=>{
+				const diagnostic=getMassiveProviderDiagnostic(providers.massiveApiKey,providers.massiveApiBaseUrl);
+				return diagnostic.errorCode==='RATE_LIMITED'?'RATE_LIMITED'
+					:diagnostic.status==='NOT_CHECKED'&&!hasQuote?'UNKNOWN':'CLEAR';
+			},
+			run:async()=>{
+				if(!providers.massiveApiKey)return null;
+				const book=await topOfBookMassive('AAPL',providers.massiveApiKey,providers.massiveApiBaseUrl);
+				if(!book)return null;
+				return {
+					symbol:'AAPL',price:(book.bid+book.ask)/2,updatedAt:book.updatedAt,
+					source:'Massive',isStale:book.isStale,
+				};
+			},
+			diagnostic:()=>{
+				const diagnostic=getMassiveProviderDiagnostic(providers.massiveApiKey,providers.massiveApiBaseUrl);
+				return {errorCode:diagnostic.errorCode,httpStatus:diagnostic.httpStatus};
+			},
+		},
+		{
+			source:'Frankfurter',symbol:'EURUSD',configured:true,run:()=>quoteFrankfurter('EURUSD',providers.frankfurterApiUrl),
+			rateLimitStatus:hasQuote=>freeProviderRateLimitStatus(providers.frankfurterApiUrl||'https://api.frankfurter.app',{},hasQuote),
+		},
+		{
+			source:'Yahoo Finance',symbol:'SPX',configured:true,run:()=>quoteYahoo('SPX'),
+			rateLimitStatus:hasQuote=>freeProviderRateLimitStatus('https://query1.finance.yahoo.com',{},hasQuote),
+		},
+		{
+			source:'Stooq',symbol:'AAPL',configured:true,run:()=>quoteStooq('AAPL'),
+			rateLimitStatus:hasQuote=>freeProviderRateLimitStatus('https://stooq.com',{},hasQuote),
+		},
 	];
-	return Promise.all(probes.map(async probe=>{
+	const pending=Promise.all(probes.map(async probe=>{
 		const startedAt=performance.now();
-		try {
-			const quote = await probe.run();
+		const checkedAt=new Date().toISOString();
+		try{
+			if(!probe.configured){
+				return {
+					source:probe.source,sampleSymbol:probe.symbol,status:'NOT_CONFIGURED' as const,configured:false,
+					available:false,responseTimeMs:0,lastSuccessfulUpdateAt:null,freshness:'UNKNOWN' as const,
+					feedType:'UNAVAILABLE' as const,rateLimitStatus:'NOT_APPLICABLE' as const,checkedAt,
+				};
+			}
+			const quote=await probe.run();
 			const observedAt=quote?Date.parse(quote.updatedAt):NaN;
-			const stale=!quote||quote.isStale||!Number.isFinite(observedAt)||Date.now()-observedAt>24*60*60_000||observedAt>Date.now()+5_000;
+			const stale=!quote||quote.isStale||!Number.isFinite(observedAt)||
+				Date.now()-observedAt>MAX_QUOTE_AGE_MS||observedAt>Date.now()+5_000;
+			const diagnostic=probe.diagnostic?.();
 			return {
-				source:probe.source,
-				sampleSymbol:probe.symbol,
-				status:!quote?'FAILING':stale?'STALE':'HEALTHY',
-				available:!!quote,
-				responseTimeMs:Math.round(performance.now()-startedAt),
+				source:probe.source,sampleSymbol:probe.symbol,configured:true,
+				status:!quote?'FAILING' as const:stale?'STALE' as const:'HEALTHY' as const,
+				available:!!quote,responseTimeMs:Math.round(performance.now()-startedAt),
 				lastSuccessfulUpdateAt:quote?.updatedAt??null,
-				freshness:!quote?'UNKNOWN':stale?'STALE':'CURRENT',
-				...(!quote?{reason:'NO_FRESH_QUOTE' as const}:{}),
+				freshness:!quote?'UNKNOWN' as const:stale?'STALE' as const:'CURRENT' as const,
+				feedType:!quote?'UNAVAILABLE' as const:stale?'DELAYED' as const:'LIVE' as const,
+				rateLimitStatus:probe.rateLimitStatus(!!quote),
+				checkedAt,...(!quote?{reason:'NO_FRESH_QUOTE' as const}:{}),
+				...(diagnostic?.errorCode?{errorCode:diagnostic.errorCode}:{}),
+				...(diagnostic?{httpStatus:diagnostic.httpStatus}:{}),
 			};
-		} catch {
+		}catch{
 			return {
-				source:probe.source,
-				sampleSymbol:probe.symbol,
-				status:'FAILING' as const,
-				available:false,
-				responseTimeMs:Math.round(performance.now()-startedAt),
-				lastSuccessfulUpdateAt:null,
-				freshness:'UNKNOWN' as const,
-				reason:'PROBE_FAILED' as const,
+				source:probe.source,sampleSymbol:probe.symbol,configured:probe.configured,
+				status:probe.configured?'FAILING' as const:'NOT_CONFIGURED' as const,
+				available:false,responseTimeMs:Math.round(performance.now()-startedAt),
+				lastSuccessfulUpdateAt:null,freshness:'UNKNOWN' as const,feedType:'UNAVAILABLE' as const,checkedAt,
+				rateLimitStatus:probe.rateLimitStatus(false),reason:'PROBE_FAILED' as const,
 			};
 		}
 	}));
+	const pendingRecord={key:cacheKey,promise:pending};
+	pendingFreeProviderProbe=pendingRecord;
+	try{
+		const result=await pending;
+		freeProviderProbeCache={key:cacheKey,expiresAt:Date.now()+FREE_PROVIDER_PROBE_CACHE_MS,value:result};
+		return result.map(provider=>({...provider}));
+	}finally{
+		if(pendingFreeProviderProbe===pendingRecord)pendingFreeProviderProbe=null;
+	}
 }
