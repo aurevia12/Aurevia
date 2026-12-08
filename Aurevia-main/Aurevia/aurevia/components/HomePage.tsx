@@ -90,7 +90,7 @@ export default function HomePage(){
 				<div className="home-hero-grid" aria-hidden="true"/>
 				<div className="home-hero-copy">
 					<div className="home-kicker"><span/> {translate('homeHeroKicker')}</div>
-					<Link href="/" className="home-brand-lockup" aria-label="Aurevia home"><Image className="brand-logo-image" src="/aurevia-logo.png" alt="" width={46} height={46} priority/><span className="brand-copy"><strong>Aurevia</strong><small>EXCHANGE</small></span></Link>
+					<Link href="/" className="home-brand-lockup" aria-label="Aurevia home, Aurevia Exchange"><Image className="brand-logo-image" src="/aurevia-logo.png" alt="" width={46} height={46} priority/><span className="brand-copy"><strong>Aurevia</strong><small>EXCHANGE</small></span></Link>
 					<h1>{translate('homeHeroTitle')}<br/><em>{translate('homeHeroAccent')}</em></h1>
 					<div className="home-hero-actions"><HomeAccountActions variant="hero"/></div>
 				</div>

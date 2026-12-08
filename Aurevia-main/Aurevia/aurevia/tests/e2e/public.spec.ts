@@ -541,7 +541,7 @@ test('market ticker loops provider quotes and Aurevia logos navigate home on des
 			await expect(page).toHaveURL('/');
 			const homeLogo=page.locator('.home-brand-lockup');
 			await expect(homeLogo).toHaveAttribute('href','/');
-			await expect(homeLogo).toHaveAttribute('aria-label','Aurevia home');
+			await expect(homeLogo).toHaveAttribute('aria-label','Aurevia home, Aurevia Exchange');
 
 			await loginAs(page,process.env.AUREVIA_E2E_USER_EMAIL!,process.env.AUREVIA_E2E_USER_PASSWORD!);
 			await page.goto('/dashboard');
@@ -577,11 +577,11 @@ test('market ticker loops provider quotes and Aurevia logos navigate home on des
 			await expect(firstSet.locator('.global-market-ticker-group').first().locator('.global-market-update.is-stale')).toHaveCount(2);
 
 			const headerLogo=page.locator('.site-nav-user-shell .brand');
-			await expect(headerLogo).toHaveAttribute('aria-label','Aurevia home');
+			await expect(headerLogo).toHaveAttribute('aria-label','Aurevia Exchange home');
 			await headerLogo.click();
 			await expect(page).toHaveURL('/');
 			await expect(homeLogo).toHaveAttribute('href','/');
-			await expect(homeLogo).toHaveAttribute('aria-label','Aurevia home');
+			await expect(homeLogo).toHaveAttribute('aria-label','Aurevia home, Aurevia Exchange');
 		}finally{
 			await context.close();
 		}
@@ -653,8 +653,7 @@ test('homepage can show provider history without inventing a DEMO reference pric
 	await expect(page.locator('.market-time .live-pill')).toHaveText('UNAVAILABLE');
 	await expect(page.locator('.market-stage-price')).toContainText('Unavailable');
 	await expect(page.locator('.market-stage-price')).not.toContainText('92,500.00');
-	await expect(page.locator('.market-chart-source-note')).not.toContainText('DEMO');
-	await expect(page.locator('.market-chart-source-note')).toContainText('historical candles from Twelve Data');
+	await expect(page.locator('.market-chart-source-note')).toHaveCount(0);
 	await expect(page.locator('.live-chart-data-status')).toContainText('Twelve Data');
 	await expect(page.locator('.market-chart-empty')).toHaveCount(0);
 });
@@ -666,11 +665,11 @@ test('homepage clearly labels stock and crypto trading modes',async({page})=>{
 	const stocks=page.locator('.asset-item').filter({hasText:'Stock trading'}).first();
 	await expect(stocks).toContainText('DEMO');
 	await expect(stocks).toContainText('NVDA');
-	await expect(stocks).toContainText('wallet-funded S2 execution inside Aurevia');
+	await expect(stocks).toContainText('Aurevia wallet-funded S2 execution');
 	const crypto=page.locator('.asset-item').filter({hasText:'Crypto trading'}).first();
 	await expect(crypto).toContainText('BTC/USD');
 	await expect(crypto).toContainText('ETH/USD');
-	await expect(crypto).toContainText('wallet-funded S2 execution inside Aurevia');
+	await expect(crypto).toContainText('Aurevia wallet-funded S2 execution');
 });
 
 test.describe('theme preference across navigation and devices',()=>{

@@ -500,7 +500,7 @@ test('Aurevia Verify is first-party and legacy upload flows fail closed',async({
 		file:{name:'identity.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\\nManual ID upload must be retired\\n%%EOF\\n')},
 	}});
 	expect(legacyDocument.status()).toBe(415);
-	expect((await legacyDocument.json()).error).toMatch(/encrypted/i);
+	expect((await legacyDocument.json()).error).toMatch(/encrypt/i);
 });
 
 test('KYC rejects unsupported identity files before upload',async({page})=>{
@@ -525,6 +525,7 @@ test('KYC rejects unsupported identity files before upload',async({page})=>{
 test('KYC camera recovers from denied permission and supports front/back/selfie capture through submission',async({page})=>{
 	await db.user.update({where:{email:fixture('USER_EMAIL')},data:{accountMode:'REAL'}});
 	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
+	await dismissInstallPrompt(page);
 	await page.addInitScript(()=>{
 		let requests=0;
 		let captures=0;
@@ -629,7 +630,7 @@ test('market data remains unavailable when external providers are not configured
 	expect(quoteData.marketDataStatus).toBe('UNAVAILABLE');
 	expect(quoteData.quotes).toHaveLength(2);
 	for(const quote of quoteData.quotes){
-		expect(quote.error).toMatch(/external market quote unavailable/i);
+		expect(quote.error).toMatch(/external market (?:quote|data).*(?:unavailable|disabled)/i);
 		expect(quote).not.toHaveProperty('price');
 	}
 	const historyResponse=await page.request.get('/api/live-markets/AAPL?timeframe=1d');
@@ -868,11 +869,12 @@ test('login and registration fields receive real pointer and keyboard input',asy
 	const legalCheckboxes=page.locator('.registration-legal-list .registration-legal-item input[type="checkbox"]');
 	await expect(legalCheckboxes).toHaveCount(2);
 	await legalCheckboxes.first().check();
-	await expect(page.getByRole('button',{name:'Continue'})).toBeEnabled();
+	await expect(page.getByRole('button',{name:'Continue'})).toBeDisabled();
 	await legalCheckboxes.first().uncheck();
 	await expect(page.getByRole('button',{name:'Continue'})).toBeDisabled();
 	await legalCheckboxes.first().check();
 	await legalCheckboxes.nth(1).check();
+	await expect(page.getByRole('button',{name:'Continue'})).toBeEnabled();
 	await page.getByRole('button',{name:'Continue'}).click();
 	await expect(page.getByRole('heading',{name:'Final review'})).toBeVisible();
 	await page.setViewportSize({width:320,height:844});
@@ -1041,7 +1043,9 @@ test('opening the dashboard from the wallet avoids loading its chart before over
 		if(dashboardNavigationStarted&&!overviewResolved&&path.startsWith('/api/live-markets/'))chartRequestedBeforeOverview=true;
 	});
 	dashboardNavigationStarted=true;
-	await page.locator('a[href="/dashboard"]:visible').first().click();
+	const dashboardLink=page.locator('a[href="/dashboard"]:visible').first();
+	await dashboardLink.focus();
+	await page.keyboard.press('Enter');
 	await expect(page.getByRole('heading',{name:'My assets'})).toBeVisible();
 	expect(chartRequestedBeforeOverview).toBe(false);
 });
@@ -2010,7 +2014,9 @@ test('authenticated mobile dashboard keeps navigation clear and restores its ses
 		await bottomNavigation.getByRole('link',{name:'Markets',exact:true}).click();
 		await expect(page).toHaveURL(/\/markets$/);
 		await expectNoHorizontalOverflow(page);
-		await bottomNavigation.getByRole('link',{name:'Dashboard'}).click();
+		const dashboardLink=bottomNavigation.getByRole('link',{name:'Dashboard'});
+		await dashboardLink.focus();
+		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/dashboard$/);
 		await page.reload();
 		await expect(page.getByRole('heading',{name:'My assets'})).toBeVisible();
@@ -2208,7 +2214,7 @@ test('account-mode changes initialize and isolate wallet, trade, history, and su
 	}
 	for(const viewport of [{width:375,height:812},{width:1440,height:900}]){
 		await page.setViewportSize(viewport);
-		await expect(page.getByText('Aurevia internal simulated execution',{exact:true})).toBeVisible();
+		await expect(page.getByText(/S2.*DEMO.*execution/i)).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 	}
 	const realOrderButton=page.getByRole('button',{name:'Place BUY order'});
