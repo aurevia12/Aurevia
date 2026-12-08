@@ -14,6 +14,7 @@ export type MarketQuote={
 	price:number;
 	bid?:number|null;
 	ask?:number|null;
+	dataStatus?:'LIVE'|'DELAYED'|'CACHED'|'STALE';
 	change:number;
 	changePercent:number;
 	changeKnown?:boolean;

@@ -105,7 +105,8 @@ describe('market-data provider selection and readiness',()=>{
 			await getConfiguredMarketQuote(asset,providers);
 			elapsed+=20_000;
 			vi.advanceTimersByTime(1_000);
-			await getConfiguredMarketQuote(asset,providers);
+			const cachedQuote=await getConfiguredMarketQuote(asset,providers);
+			expect(cachedQuote?.dataStatus).toBe('CACHED');
 			expect(fetcher).toHaveBeenCalledOnce();
 
 			elapsed+=11_000;
@@ -116,6 +117,18 @@ describe('market-data provider selection and readiness',()=>{
 			vi.useRealTimers();
 			clock.mockRestore();
 		}
+	});
+
+	it('schedules active execution quotes ahead of routine polling',async()=>{
+		const fetcher=vi.fn(async()=>new Response(JSON.stringify({
+			close:'192.5',previous_close:'190',change:'2.5',percent_change:'1.3158',timestamp:Math.floor(Date.now()/1000),
+		}),{status:200}));
+		vi.stubGlobal('fetch',fetcher);
+		const providers={twelveDataApiKey:'twelve-active-quote-priority-key',twelveDataBaseUrl:'https://api.twelvedata.com',productionLicenseConfirmed:false};
+
+		await getConfiguredMarketQuote(getMarketAsset('AAPL')!,providers,{priority:0});
+
+		expect(scheduler.priorities).toEqual([0]);
 	});
 
 	it('reuses daily chart history across normal refreshes to avoid redundant provider calls',async()=>{
@@ -299,7 +312,7 @@ describe('market-data provider selection and readiness',()=>{
 		try{
 			vi.useFakeTimers();
 			await getMarketProviderReadiness(providers);
-			vi.setSystemTime(Date.now()+30_001);
+			vi.setSystemTime(Date.now()+60_001);
 			await getMarketProviderReadiness(providers);
 
 			expect(fetcher).toHaveBeenCalledOnce();

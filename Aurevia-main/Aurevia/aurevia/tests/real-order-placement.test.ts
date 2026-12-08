@@ -188,6 +188,7 @@ describe('REAL internal wallet-funded order placement',()=>{
 		const external=await resolveExecutionQuote('BTC/USD');
 
 		expect(external).toMatchObject({price:100,source:'Twelve Data'});
+		expect(mocks.marketQuote).toHaveBeenLastCalledWith(getMarketAsset('BTC'),{}, {priority:0});
 		mocks.marketQuote.mockResolvedValueOnce(providerQuote({updatedAt:external.updatedAt}));
 		await placeRealOrder('user-1',input({expectedPrice:100,observedAt:external.updatedAt}),'external-quote-order-001',{requireExpectedPriceMatch:true});
 

@@ -226,7 +226,10 @@ function recordFailure(adapter:Adapter,error:unknown,responseTimeMs:number){
 	const retryAfter=(error instanceof Error&&'retryAfterMs'in error&&typeof error.retryAfterMs==='number')
 		?error.retryAfterMs:undefined;
 	const rateLimitErrors=(sameCredential?current.rateLimitErrors:0)+(errorCode==='RATE_LIMITED'?1:0);
-	const rateLimitCooldown=Math.min(60_000*2**Math.min(rateLimitErrors-1,4),15*60_000);
+	const rateLimitCooldown=Math.min(
+		Math.round(60_000*2**Math.min(rateLimitErrors-1,4)*(1+Math.random()*0.2)),
+		15*60_000,
+	);
 	const cooldown=errorCode==='RATE_LIMITED'?Math.max(retryAfter??0,rateLimitCooldown):30_000;
 	providerHealth.set(adapter.id,{
 		fingerprint:fingerprint(adapter.key),status:'ERROR',checkedAt:new Date(now).toISOString(),
@@ -421,7 +424,7 @@ async function attempt<T>(
 	}
 }
 
-export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:MarketProviderKeys):Promise<MarketQuote|null>{
+export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:MarketProviderKeys,options:{priority?:number}={}):Promise<MarketQuote|null>{
 	const candidates=adapters(keys).filter(adapter=>
 		(adapter.id!=='twelveData'||process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed)&&
 		(adapter.quoteCategories??adapter.categories).includes(asset.type)&&adapter.getQuote,
@@ -447,7 +450,7 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 		const cached=quoteCache.get(cacheKey);
 		if(cached){
 			if(isFreshQuote(cached,asset)){
-				if(recordQuoteObservation(asset,cached))return cached;
+				if(recordQuoteObservation(asset,cached))return {...cached,dataStatus:'CACHED'};
 			}else if(isValidQuote(cached,asset)&&
 				(!staleQuote||Date.parse(cached.updatedAt)>Date.parse(staleQuote.updatedAt))){
 				staleQuote=markStaleQuote(cached);
@@ -472,7 +475,7 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 				throw new Error('INVALID_PROVIDER_RESPONSE');
 			}
 			return quote;
-		},5,()=>isSymbolCircuitOpen(adapter,'quote',asset));
+		},options.priority??5,()=>isSymbolCircuitOpen(adapter,'quote',asset));
 		pendingQuoteRequests.set(cacheKey,request);
 		try{
 			const quote=await request;

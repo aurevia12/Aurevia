@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import Bottleneck from 'bottleneck';
 
 /**
  * Free market quotes + candle helpers for 24/7 platform operation.
@@ -24,6 +25,8 @@ export type FreeQuote = {
 	updatedAt: string;
 	source: 'Binance' | 'CoinGecko' | 'CoinMarketCap' | 'Massive' | 'Frankfurter' | 'Yahoo Finance' | 'Stooq' | 'Aurevia Internal';
 	isStale: boolean;
+	dataStatus?:'LIVE'|'DELAYED'|'CACHED'|'STALE';
+	staleReason?:string;
 	sparkline?: number[];
 };
 
@@ -69,7 +72,12 @@ const COINGECKO_MIN_REQUEST_INTERVAL_MS=2_500;
 const COINGECKO_RATE_LIMIT_FALLBACK_MS=60_000;
 const COINGECKO_MAX_RATE_LIMIT_COOLDOWN_MS=5*60_000;
 const FREE_PROVIDER_MAX_COOLDOWN_MS=15*60_000;
+const FREE_QUOTE_CACHE_TTL_MS=10_000;
+const FREE_QUOTE_CACHE_MAX_ENTRIES=500;
 const freeProviderCooldowns=new Map<string,{until:number;failures:number;httpStatus?:number}>();
+const freeQuoteCache=new Map<string,{quote:FreeQuote;cachedAt:number}>();
+const pendingFreeQuoteRequests=new Map<string,Promise<FreeQuote|null>>();
+const freeProviderLimiters=new Map<string,Bottleneck>();
 const massiveDiagnostics=new Map<string,Omit<MassiveProviderDiagnostic,'configured'|'dataAgeMs'>&{dataTimestamp:string|null}>();
 const massiveTopOfBookRequests=new Map<string,Promise<FreeTopOfBook|null>>();
 const coinGeckoResponseCache=new Map<string,{value:unknown;expiresAt:number}>();
@@ -82,6 +90,9 @@ export function resetFreeProviderCooldownsForTests(){
 	freeProviderCooldowns.clear();
 	massiveDiagnostics.clear();
 	massiveTopOfBookRequests.clear();
+	freeQuoteCache.clear();
+	pendingFreeQuoteRequests.clear();
+	freeProviderLimiters.clear();
 	freeProviderProbeCache=null;
 	pendingFreeProviderProbe=null;
 }
@@ -182,7 +193,8 @@ async function requestCoinGeckoJson(path:string,apiKey='',timeoutMs=2_000):Promi
 					const cooldown=Number.isFinite(retryAfter)&&retryAfter>0
 						?Math.min(retryAfter*1000,COINGECKO_MAX_RATE_LIMIT_COOLDOWN_MS)
 						:COINGECKO_RATE_LIMIT_FALLBACK_MS;
-					coinGeckoRateLimitedUntil=Math.max(coinGeckoRateLimitedUntil,Date.now()+cooldown);
+					const jitteredCooldown=Math.round(cooldown*(0.9+Math.random()*0.2));
+					coinGeckoRateLimitedUntil=Math.max(coinGeckoRateLimitedUntil,Date.now()+jitteredCooldown);
 					return null;
 				}
 				if(!response.ok)return null;
@@ -315,9 +327,10 @@ function setFreeProviderCooldown(key:string,retryAfterMs=0,httpStatus?:number){
 	const current=freeProviderCooldowns.get(key);
 	const failures=(current?.failures??0)+1;
 	const exponential=Math.min(30_000*2**Math.min(failures-1,4),FREE_PROVIDER_MAX_COOLDOWN_MS);
+	const jittered=Math.round(exponential*(0.8+Math.random()*0.4));
 	freeProviderCooldowns.set(key,{
 		failures,
-		until:Date.now()+Math.max(retryAfterMs,exponential),
+		until:Date.now()+Math.max(retryAfterMs,jittered),
 		...(httpStatus?{httpStatus}:{}),
 	});
 	if(freeProviderCooldowns.size>100){
@@ -326,40 +339,71 @@ function setFreeProviderCooldown(key:string,retryAfterMs=0,httpStatus?:number){
 	}
 }
 
+function freeProviderLimiter(url:string){
+	const host=new URL(url).hostname;
+	const existing=freeProviderLimiters.get(host);
+	if(existing)return existing;
+	const minimumIntervals:Record<string,number>={
+		'api.frankfurter.app':1_000,
+		'api.frankfurter.dev':1_000,
+		'api.massive.com':1_000,
+		'pro-api.coinmarketcap.com':6_000,
+		'query1.finance.yahoo.com':250,
+		'stooq.com':1_000,
+	};
+	const limiter=new Bottleneck({
+		maxConcurrent:1,
+		minTime:minimumIntervals[host]??1_000,
+		highWater:64,
+		strategy:Bottleneck.strategy.OVERFLOW,
+	});
+	freeProviderLimiters.set(host,limiter);
+	return limiter;
+}
+
+function scheduleFreeProviderRequest<T>(url:string,operation:()=>Promise<T>){
+	return process.env.NODE_ENV==='test'?operation():freeProviderLimiter(url).schedule(operation);
+}
+
 async function fetchJson(url: string, timeoutMs = 2_000, headers:Record<string,string>={}): Promise<unknown | null> {
 	if(process.env.AUREVIA_E2E_DISABLE_EXTERNAL_MARKET_DATA==='1')return null;
 	let cooldownKey:string;
 	try{cooldownKey=providerCooldownKey(url,headers)}catch{return null}
 	const cooldown=freeProviderCooldowns.get(cooldownKey);
 	if(cooldown&&cooldown.until>Date.now())return null;
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		const response = await fetch(url, {
-			signal: controller.signal,
-			headers: {
-				Accept: 'application/json,text/csv,*/*',
-				'User-Agent': 'AureviaExchange/1.0 (platform free-market)',
-				...headers,
-			},
-			cache: 'no-store',
-		});
-		if (!response.ok) {
-			if(response.status===429||response.status===401||response.status===403||response.status>=500){
-				setFreeProviderCooldown(cooldownKey,providerRetryAfter(response),response.status);
+		return await scheduleFreeProviderRequest(url,async()=>{
+			const controller = new AbortController();
+			const timer = setTimeout(() => controller.abort(), timeoutMs);
+			try{
+				const response = await fetch(url, {
+					signal: controller.signal,
+					headers: {
+						Accept: 'application/json,text/csv,*/*',
+						'User-Agent': 'AureviaExchange/1.0 (platform free-market)',
+						...headers,
+					},
+					cache: 'no-store',
+				});
+				if (!response.ok) {
+					if(response.status===429||response.status===401||response.status===403||response.status>=500){
+						setFreeProviderCooldown(cooldownKey,providerRetryAfter(response),response.status);
+					}
+					return null;
+				}
+				freeProviderCooldowns.delete(cooldownKey);
+				const type = response.headers.get('content-type') || '';
+				if (type.includes('json')) return await response.json();
+				const text = await response.text();
+				try { return JSON.parse(text); } catch { return text; }
+			} finally {
+				clearTimeout(timer);
 			}
-			return null;
-		}
-		freeProviderCooldowns.delete(cooldownKey);
-		const type = response.headers.get('content-type') || '';
-		if (type.includes('json')) return await response.json();
-		const text = await response.text();
-		try { return JSON.parse(text); } catch { return text; }
-	} catch {
+		});
+	} catch(error) {
+		if(error instanceof Error&&error.name==='BottleneckError')return null;
 		setFreeProviderCooldown(cooldownKey);
 		return null;
-	} finally {
-		clearTimeout(timer);
 	}
 }
 
@@ -382,59 +426,66 @@ async function fetchMassiveJson(url:string,apiKey:string,symbol:string):Promise<
 	const cooldownKey=providerCooldownKey(url,headers);
 	const cooldown=freeProviderCooldowns.get(cooldownKey);
 	if(cooldown&&cooldown.until>Date.now())return null;
-	const controller=new AbortController();
-	const timer=setTimeout(()=>controller.abort(),2_000);
 	const endpoint=new URL(url).pathname;
 	try{
-		const response=await fetch(url,{
-			signal:controller.signal,
-			headers:{
-				Accept:'application/json',
-				'User-Agent':'AureviaExchange/1.0 (platform market-data)',
-				...headers,
-			},
-			cache:'no-store',
-		});
-		if(!response.ok){
-			const responseBody=await response.text();
-			const errorCode=classifyMassiveHttpFailure(response.status,responseBody);
-			if(response.status===429||response.status===401||response.status===403||response.status>=500){
-				setFreeProviderCooldown(cooldownKey,providerRetryAfter(response),response.status);
+		return await scheduleFreeProviderRequest(url,async()=>{
+			const controller=new AbortController();
+			const timer=setTimeout(()=>controller.abort(),2_000);
+			try{
+				const response=await fetch(url,{
+					signal:controller.signal,
+					headers:{
+						Accept:'application/json',
+						'User-Agent':'AureviaExchange/1.0 (platform market-data)',
+						...headers,
+					},
+					cache:'no-store',
+				});
+				if(!response.ok){
+					const responseBody=await response.text();
+					const errorCode=classifyMassiveHttpFailure(response.status,responseBody);
+					if(response.status===429||response.status===401||response.status===403||response.status>=500){
+						setFreeProviderCooldown(cooldownKey,providerRetryAfter(response),response.status);
+					}
+					setMassiveDiagnostic(cooldownKey,{
+						status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,errorCode,
+						dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
+						remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
+					});
+					console.warn('[market-data] Massive provider request failed.',{
+						provider:'Massive',
+						symbol,
+						httpStatus:response.status,
+						errorCode,
+					});
+					return null;
+				}
+				freeProviderCooldowns.delete(cooldownKey);
+				setMassiveDiagnostic(cooldownKey,{
+					status:'CONNECTED',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,errorCode:null,
+					dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
+					remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
+				});
+				try{
+					return await response.json();
+				}catch{
+					setFreeProviderCooldown(cooldownKey);
+					setMassiveDiagnostic(cooldownKey,{
+						status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,
+						errorCode:'INVALID_PROVIDER_RESPONSE',dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
+						remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
+					});
+					console.warn('[market-data] Massive provider returned invalid JSON.',{
+						provider:'Massive',symbol,errorCode:'INVALID_PROVIDER_RESPONSE',
+					});
+					return null;
+				}
+			} finally {
+				clearTimeout(timer);
 			}
-			setMassiveDiagnostic(cooldownKey,{
-				status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,errorCode,
-				dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
-				remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
-			});
-			console.warn('[market-data] Massive provider request failed.',{
-				provider:'Massive',
-				symbol,
-				httpStatus:response.status,
-				errorCode,
-			});
-			return null;
-		}
-		freeProviderCooldowns.delete(cooldownKey);
-		setMassiveDiagnostic(cooldownKey,{
-			status:'CONNECTED',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,errorCode:null,
-			dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
-			remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
 		});
-		try{
-			return await response.json();
-		}catch{
-			setFreeProviderCooldown(cooldownKey);
-			setMassiveDiagnostic(cooldownKey,{
-				status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:response.status,
-				errorCode:'INVALID_PROVIDER_RESPONSE',dataTimestamp:massiveDiagnostics.get(cooldownKey)?.dataTimestamp??null,
-				remainingQuota:response.headers.get('x-ratelimit-remaining')??response.headers.get('ratelimit-remaining'),
-			});
-			console.warn('[market-data] Massive provider returned invalid JSON.',{
-				provider:'Massive',symbol,errorCode:'INVALID_PROVIDER_RESPONSE',
-			});
-			return null;
-		}
-	}catch{
+	}catch(error){
+		if(error instanceof Error&&error.name==='BottleneckError')return null;
 		setFreeProviderCooldown(cooldownKey);
 		setMassiveDiagnostic(cooldownKey,{
 			status:'ERROR',endpoint,checkedAt:new Date().toISOString(),httpStatus:null,errorCode:'NETWORK_OR_TIMEOUT',
@@ -444,8 +495,6 @@ async function fetchMassiveJson(url:string,apiKey:string,symbol:string):Promise<
 			provider:'Massive',symbol,errorCode:'REQUEST_FAILED',
 		});
 		return null;
-	}finally{
-		clearTimeout(timer);
 	}
 }
 
@@ -666,14 +715,16 @@ async function quoteFrankfurter(symbol:string,apiUrl='https://api.frankfurter.ap
 	if (!Number.isFinite(rate) || !rate || rate <= 0||!timestamp) return null;
 	return {
 		symbol, price: rate, previousClose: null, change: 0, changePercent: 0,
-		...timestamp,source: 'Frankfurter',
+		...timestamp,source: 'Frankfurter',dataStatus:'DELAYED',
 	};
 }
 
 async function quoteYahoo(symbol: string): Promise<FreeQuote | null> {
 	const key = normalizeSymbol(symbol);
 	const yahoo = YAHOO_ALIASES[key] || YAHOO_ALIASES[symbol.toUpperCase()] ||
-		(symbol.includes('^') || symbol.includes('=') ? symbol : symbol.toUpperCase());
+		(key.length===6&&FX_BASES.has(key.slice(0,3))&&FX_BASES.has(key.slice(3))
+			?`${key}=X`
+			:symbol.includes('^')||symbol.includes('=')?symbol:symbol.toUpperCase());
 	const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahoo)}?interval=5m&range=1d`;
 	const data = (await fetchJson(url)) as {
 		chart?: {result?: Array<{
@@ -715,12 +766,95 @@ async function quoteStooq(symbol: string): Promise<FreeQuote | null> {
 	const changePercent = open ? (change / open) * 100 : 0;
 	return {
 		symbol, price: close, previousClose: Number.isFinite(open) ? open : null,
-		change, changePercent,...timestamp,source: 'Stooq',
+		change, changePercent,...timestamp,source: 'Stooq',dataStatus:'DELAYED',
 	};
 }
 
 export async function getFreeMarketQuote(symbol:string,providers:FreeMarketProviderConfig={}):Promise<FreeQuote|null>{
-	const attempts=[
+	const canonicalSymbol=canonicalFreeQuoteSymbol(symbol);
+	const providerScope=createHash('sha256').update([
+		providers.binanceApiKey||'',
+		providers.coingeckoApiKey||'',
+		providers.coinMarketCapApiKey||'',
+		providers.massiveApiKey||'',
+		providers.massiveApiBaseUrl||'',
+		providers.frankfurterApiUrl||'',
+	].join('\0')).digest('hex');
+	const cacheKey=`${providerScope}:${canonicalSymbol}`;
+	const cached=freeQuoteCache.get(cacheKey);
+	const cacheAge=cached?Date.now()-cached.cachedAt:Infinity;
+	if(cached&&cacheAge<=FREE_QUOTE_CACHE_TTL_MS){
+		const quoteAge=Date.now()-Date.parse(cached.quote.updatedAt);
+		const isStale=cached.quote.isStale||!Number.isFinite(quoteAge)||quoteAge < -5_000||quoteAge>MAX_QUOTE_AGE_MS;
+		const dataStatus:NonNullable<FreeQuote['dataStatus']>=isStale
+			?'STALE'
+			:cached.quote.dataStatus==='DELAYED'||quoteAge>60_000
+				?'DELAYED'
+				:'CACHED';
+		return {
+			...cached.quote,symbol,isStale,dataStatus,
+			...(isStale?{staleReason:cached.quote.staleReason||'Cached quote is older than five minutes or has an invalid timestamp.'}:{}),
+		};
+	}
+	const pending=pendingFreeQuoteRequests.get(cacheKey);
+	if(pending)return pending.then(quote=>quote?{...quote,symbol}:null);
+	const request=fetchFreeMarketQuote(canonicalSymbol,providers).then(quote=>{
+		if(!quote)return null;
+		const age=Date.now()-Date.parse(quote.updatedAt);
+		const isStale=quote.isStale||!Number.isFinite(age)||age < -5_000||age>MAX_QUOTE_AGE_MS;
+		const dataStatus:NonNullable<FreeQuote['dataStatus']>=isStale
+			?'STALE'
+			:quote.dataStatus==='DELAYED'||age>60_000
+				?'DELAYED'
+				:quote.dataStatus==='CACHED'
+					?'CACHED'
+					:'LIVE';
+		return {
+			...quote,
+			isStale,
+			dataStatus,
+			...(isStale?{staleReason:quote.staleReason||'Provider quote is older than five minutes or has an invalid timestamp.'}:{}),
+		};
+	});
+	pendingFreeQuoteRequests.set(cacheKey,request);
+	try{
+		const quote=await request;
+		if(quote){
+			freeQuoteCache.delete(cacheKey);
+			freeQuoteCache.set(cacheKey,{quote,cachedAt:Date.now()});
+			if(freeQuoteCache.size>FREE_QUOTE_CACHE_MAX_ENTRIES){
+				const oldest=freeQuoteCache.keys().next().value;
+				if(oldest!==undefined)freeQuoteCache.delete(oldest);
+			}
+			return {...quote,symbol};
+		}
+		if(cached){
+			return {
+				...cached.quote,symbol,isStale:true,dataStatus:'STALE',
+				staleReason:'Provider refresh failed; showing the last cached quote.',
+			};
+		}
+		return null;
+	}finally{
+		if(pendingFreeQuoteRequests.get(cacheKey)===request)pendingFreeQuoteRequests.delete(cacheKey);
+	}
+}
+
+function canonicalFreeQuoteSymbol(symbol:string){
+	const normalized=normalizeSymbol(symbol);
+	if(normalized.endsWith('USD')&&CRYPTO_COINGECKO[normalized.slice(0,-3)]){
+		return normalized.slice(0,-3);
+	}
+	return normalized;
+}
+
+async function fetchFreeMarketQuote(symbol:string,providers:FreeMarketProviderConfig={}):Promise<FreeQuote|null>{
+	const normalized=normalizeSymbol(symbol);
+	const isForexSymbol=normalized.length===6&&FX_BASES.has(normalized.slice(0,3))&&FX_BASES.has(normalized.slice(3));
+	const attempts=isForexSymbol?[
+		()=>quoteYahoo(symbol),
+		()=>quoteFrankfurter(symbol,providers.frankfurterApiUrl),
+	]:[
 		()=>quoteBinance(symbol,providers.binanceApiKey),
 		()=>quoteCoinGecko(symbol,providers.coingeckoApiKey),
 		()=>quoteCoinMarketCap(symbol,providers.coinMarketCapApiKey),

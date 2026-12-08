@@ -10,7 +10,7 @@ const configuredQuoteBudgetMs=1_500;
 const configuredUtilityBudgetMs=1_500;
 const freeDataBudgetMs=5_000;
 
-type QuoteLookupOptions={maxWaitMs?:number};
+type QuoteLookupOptions={maxWaitMs?:number;priority?:number};
 
 async function withinBudget<T>(operation:Promise<T>,budgetMs:number){
 	let timer:ReturnType<typeof setTimeout>|undefined;
@@ -68,6 +68,7 @@ async function quoteFromFreeProviders(asset:LiveMarketAsset,providers:MarketProv
 			ask:null,
 			change,
 			changePercent,
+			dataStatus:free.dataStatus??(free.isStale?'STALE':'LIVE'),
 			marketStatus:'UNKNOWN',
 			previousClose,
 			open:null,
@@ -103,7 +104,7 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 	let staleQuote:MarketQuote|null=null;
 	if(hasConfiguredProvider&&remainingBudget()>0){
 		try{
-			const outcome=await withinBudget(getConfiguredMarketQuote(asset,providers),Math.min(configuredQuoteBudgetMs,remainingBudget()));
+			const outcome=await withinBudget(getConfiguredMarketQuote(asset,providers,{priority:options.priority}),Math.min(configuredQuoteBudgetMs,remainingBudget()));
 			if(outcome.completed){
 				const quote=outcome.value;
 				if(quote){
@@ -114,6 +115,7 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 							const normalized={
 								...quote,
 								isStale:quote.isStale===true||age < -5_000||age>maximumFreshQuoteAgeMs,
+								dataStatus:quote.dataStatus??(quote.isStale===true||age>maximumFreshQuoteAgeMs?'STALE':age>60_000?'DELAYED':'LIVE'),
 								...(quote.isStale===true
 									?{staleReason:quote.staleReason||'Provider marked quote stale.'}
 									:age < -5_000

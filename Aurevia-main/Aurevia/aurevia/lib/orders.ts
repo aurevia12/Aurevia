@@ -46,7 +46,7 @@ export async function resolveExecutionQuote(symbol:string,side?:OrderSide,isolat
  const asset=getMarketAssetForTradingSymbol(symbol);
  if(!asset)throw new Error('MARKET_QUOTE_UNAVAILABLE');
  const providers=getAdditionalMarketProviderKeys(getServerConfiguration().marketData);
- const marketQuote=await getMarketQuoteWithFallback(asset,providers);
+ const marketQuote=await getMarketQuoteWithFallback(asset,providers,{priority:0});
  if(!marketQuote||!isExternalMarketDataSource(marketQuote.source))throw new Error('MARKET_QUOTE_UNAVAILABLE');
  if(marketQuote.asset.id!==asset.id||marketQuote.asset.ticker!==asset.ticker||marketQuote.asset.type!==asset.type||
   marketQuote.asset.currency!==asset.currency||marketQuote.asset.exchange!==asset.exchange){

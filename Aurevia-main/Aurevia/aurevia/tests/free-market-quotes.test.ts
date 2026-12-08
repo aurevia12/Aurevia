@@ -75,6 +75,116 @@ describe('free crypto market history',()=>{
 });
 
 describe('free market quote freshness',()=>{
+	it('coalesces and caches identical stock quotes without creating duplicate Yahoo requests',async()=>{
+		const now=Date.now();
+		const fetcher=vi.fn().mockResolvedValue(jsonResponse({chart:{result:[{meta:{
+			regularMarketPrice:200,regularMarketTime:Math.floor(now/1_000),chartPreviousClose:198,
+		}}]}}));
+		vi.stubGlobal('fetch',fetcher);
+
+		const [first,second]=await Promise.all([
+			getFreeMarketQuote('AAPL'),
+			getFreeMarketQuote('AAPL'),
+		]);
+		expect(first).toMatchObject({source:'Yahoo Finance',price:200,dataStatus:'LIVE'});
+		expect(second).toMatchObject({source:'Yahoo Finance',price:200,dataStatus:'LIVE'});
+		await expect(getFreeMarketQuote('AAPL')).resolves.toMatchObject({
+			source:'Yahoo Finance',price:200,dataStatus:'CACHED',
+		});
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it('keeps provider-delayed quotes labeled delayed after cache hits',async()=>{
+		const now=Date.now();
+		const fetcher=vi.fn().mockResolvedValue(jsonResponse({chart:{result:[{meta:{
+			regularMarketPrice:200,regularMarketTime:Math.floor((now-90_000)/1_000),chartPreviousClose:198,
+		}}]}}));
+		vi.stubGlobal('fetch',fetcher);
+
+		await expect(getFreeMarketQuote('AAPL')).resolves.toMatchObject({
+			source:'Yahoo Finance',isStale:false,dataStatus:'DELAYED',
+		});
+		await expect(getFreeMarketQuote('AAPL')).resolves.toMatchObject({
+			source:'Yahoo Finance',isStale:false,dataStatus:'DELAYED',
+		});
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it('keeps stale cached stock values marked stale and avoids retrying them on every request',async()=>{
+		const now=new Date('2026-12-01T12:00:00.000Z');
+		vi.useFakeTimers();
+		vi.setSystemTime(now);
+		const fetcher=vi.fn().mockResolvedValue(jsonResponse({chart:{result:[{meta:{
+			regularMarketPrice:200,regularMarketTime:Math.floor((now.getTime()-6*60_000)/1_000),chartPreviousClose:198,
+		}}]}}));
+		vi.stubGlobal('fetch',fetcher);
+
+		const first=await getFreeMarketQuote('AAPL');
+		expect(first).toMatchObject({
+			source:'Yahoo Finance',isStale:true,dataStatus:'STALE',
+		});
+		const requestsBeforeCacheHit=fetcher.mock.calls.length;
+		await expect(getFreeMarketQuote('AAPL')).resolves.toMatchObject({
+			source:'Yahoo Finance',isStale:true,dataStatus:'STALE',
+		});
+		expect(fetcher).toHaveBeenCalledTimes(requestsBeforeCacheHit);
+
+		vi.setSystemTime(new Date(now.getTime()+6*60_000));
+		fetcher.mockResolvedValue(new Response('provider unavailable',{status:503}));
+		await expect(getFreeMarketQuote('AAPL')).resolves.toMatchObject({
+			source:'Yahoo Finance',isStale:true,dataStatus:'STALE',
+			staleReason:'Provider refresh failed; showing the last cached quote.',
+		});
+		expect(fetcher.mock.calls.length).toBeGreaterThan(requestsBeforeCacheHit);
+	});
+
+	it('normalizes supported USD crypto symbols before caching to share one quote',async()=>{
+		const now=Date.now();
+		const fetcher=vi.fn().mockImplementation((input:URL|string)=>{
+			if(String(input).includes('/search?'))return coinGeckoSearch();
+			return jsonResponse({bitcoin:{
+				usd:70_000,usd_24h_change:1,last_updated_at:Math.floor(now/1_000),
+			}});
+		});
+		vi.stubGlobal('fetch',fetcher);
+
+		const [base,pair]=await Promise.all([
+			getFreeMarketQuote('BTC'),
+			getFreeMarketQuote('BTC-USD'),
+		]);
+		expect(base).toMatchObject({symbol:'BTC',source:'CoinGecko',price:70_000});
+		expect(pair).toMatchObject({symbol:'BTC-USD',source:'CoinGecko',price:70_000});
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(['AAPL','MSFT','NVDA','AMZN','GOOGL','TSLA'])('maps supported stock %s to the Yahoo Finance quote symbol',async symbol=>{
+		const now=Date.now();
+		const fetcher=vi.fn().mockResolvedValue(jsonResponse({chart:{result:[{meta:{
+			regularMarketPrice:200,regularMarketTime:Math.floor(now/1_000),chartPreviousClose:198,
+		}}]}}));
+		vi.stubGlobal('fetch',fetcher);
+
+		await expect(getFreeMarketQuote(symbol)).resolves.toMatchObject({
+			symbol,source:'Yahoo Finance',price:200,isStale:false,
+		});
+		expect(String(fetcher.mock.calls[0][0])).toContain(`/chart/${symbol}?`);
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it('maps major FX pairs to Yahoo Finance provider symbols',async()=>{
+		const now=Date.now();
+		const fetcher=vi.fn().mockResolvedValue(jsonResponse({chart:{result:[{meta:{
+			regularMarketPrice:1.2,regularMarketTime:Math.floor(now/1_000),chartPreviousClose:1.19,
+		}}]}}));
+		vi.stubGlobal('fetch',fetcher);
+
+		await expect(getFreeMarketQuote('USDCHF')).resolves.toMatchObject({
+			source:'Yahoo Finance',price:1.2,isStale:false,
+		});
+		expect(String(fetcher.mock.calls[0][0])).toContain('/chart/USDCHF%3DX?');
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
 	it('coalesces concurrent Massive order-book requests for the same provider and symbol',async()=>{
 		let resolveResponse!:(response:Response)=>void;
 		const fetcher=vi.fn(()=>new Promise<Response>(resolve=>{resolveResponse=resolve}));
@@ -577,20 +687,23 @@ describe('free market quote freshness',()=>{
 		const now=new Date('2026-12-01T12:00:00.000Z');
 		vi.useFakeTimers();
 		vi.setSystemTime(now);
-		const fetcher=vi.fn().mockResolvedValue(jsonResponse([{date:'2026-12-01',base:'EUR',quote:'USD',rate:1.1}]));
+		const fetcher=vi.fn().mockImplementation(()=>jsonResponse([{date:'2026-12-01',base:'EUR',quote:'USD',rate:1.1}]));
 		vi.stubGlobal('fetch',fetcher);
 
-		await expect(getFreeMarketQuote('EURUSD',{frankfurterApiUrl:'https://api.frankfurter.dev/v2'}))
+		const quote=await getFreeMarketQuote('EURUSD',{frankfurterApiUrl:'https://api.frankfurter.dev/v2'});
+		await expect(Promise.resolve(quote))
 			.resolves.toMatchObject({source:'Frankfurter',price:1.1,isStale:true});
 
-		expect(String(fetcher.mock.calls[0][0])).toBe('https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD');
+		expect(fetcher.mock.calls.some(([input])=>
+			String(input)==='https://api.frankfurter.dev/v2/rates?base=EUR&quotes=USD',
+		)).toBe(true);
 	});
 
 	it('keeps date-only FX quotes explicitly stale',async()=>{
 		const now=new Date('2026-12-01T12:00:00.000Z');
 		vi.useFakeTimers();
 		vi.setSystemTime(now);
-		const fetcher=vi.fn().mockResolvedValue(jsonResponse({date:'2026-12-01',rates:{USD:1.1}}));
+		const fetcher=vi.fn().mockImplementation(()=>jsonResponse({date:'2026-12-01',rates:{USD:1.1}}));
 		vi.stubGlobal('fetch',fetcher);
 
 		await expect(getFreeMarketQuote('EURUSD')).resolves.toMatchObject({
