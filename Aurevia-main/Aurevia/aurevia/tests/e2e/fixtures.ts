@@ -60,6 +60,11 @@ export async function waitForStartup(page:Page){
 	await expect(page.locator('.scene-content > div[inert]')).toHaveCount(0);
 }
 
+export async function dismissInstallPrompt(page:Page){
+	const prompt=page.getByRole('dialog',{name:'Install Aurevia App'});
+	if(await prompt.isVisible())await prompt.getByRole('button',{name:'Not now'}).click();
+}
+
 export async function loginAs(page:Page,email:string,password:string,options:{acceptTerms?:boolean;secondFactorCode?:string}={}){
 	const loginIp=isolatedLoginIp();
 	const addIsolatedLoginIp=(route:import('@playwright/test').Route)=>route.continue({headers:{...route.request().headers(),'x-forwarded-for':loginIp}});
@@ -89,7 +94,7 @@ export async function loginAs(page:Page,email:string,password:string,options:{ac
 				return administrator?pathname==='/admin'||pathname.startsWith('/admin/')&&!pathname.startsWith('/admin/login'):pathname.startsWith('/dashboard');
 			},{timeout:30000}).toBe(true);
 		}catch(error){
-			const signInError=await page.locator('.auth-signin-card [role="alert"]').textContent().catch(()=>null);
+			const signInError=await page.locator(administrator?'.admin-login-card [role="alert"]':'.auth-signin-card [role="alert"]').textContent().catch(()=>null);
 			throw new Error(`${error instanceof Error?error.message:String(error)}${signInError?` Sign-in response: ${signInError}`:''}`);
 		}
 		await page.waitForLoadState('load');
@@ -117,8 +122,7 @@ export async function loginAs(page:Page,email:string,password:string,options:{ac
 }
 
 export async function logout(page:Page){
-	const installPrompt=page.getByRole('dialog',{name:'Install Aurevia App'});
-	if(await installPrompt.isVisible())await installPrompt.getByRole('button',{name:'Not now'}).click();
+	await dismissInstallPrompt(page);
 	const button=page.getByRole('button',{name:/^(?:Logout|Sign out)$/});
 	const accountMenu=page.getByRole('button',{name:'More account navigation'});
 	const menu=page.getByRole('button',{name:/More navigation|Close More navigation|Open admin menu|Close admin menu/});
@@ -262,11 +266,14 @@ test.afterEach(async({page},testInfo)=>{
 			&&(url.endsWith('/api/funding/options')||url.endsWith('/api/wallet'))&&status===503;
 		const currencyRateUnavailable=title.includes('display currency preference')
 			&&new URL(url).pathname==='/api/currency-rates'&&status===503;
+		const cryptoDepositsDisabled=title.includes('REAL funding remains internal and orders fail closed without market data')
+			&&new URL(url).pathname==='/api/wallet/crypto/deposit-addresses'&&status===403;
 		return title.includes('current terms acceptance')&&url.endsWith('/api/policy-consent')&&status===503
 			||title.includes('registration fails closed when Akedly credentials are unavailable')&&url.endsWith('/api/register')&&status===503
 			||url.endsWith('/api/auth/callback/credentials')&&status===401
 			||title.includes('TOTP enrollment')&&url.endsWith('/api/security/totp')&&status===400
 			||currencyRateUnavailable
+			||cryptoDepositsDisabled
 			||totpSessionRevoked
 			||notificationsUnauthorized
 			||accountDeletionDenied
@@ -314,6 +321,7 @@ test.afterEach(async({page},testInfo)=>{
 	const cancelledConsoleErrors=new Map(cancelledTargets);
 	const appHost=new URL(appOrigin).host;
 	let remainingTermsForbiddenErrors=expectedTermsDenials.length+expectedLandingConsentDenials.length;
+	let remainingExpectedCryptoDepositDenials=expectedClientErrors.filter(response=>new URL(response.url).pathname==='/api/wallet/crypto/deposit-addresses'&&response.status===403).length;
 	let remainingExpectedThemeErrors=expectedTermsDenials.length+expectedLandingConsentDenials.filter(response=>response.url.endsWith('/api/theme-preference')).length;
 	const unexpectedConsoleErrors=capture.consoleErrors.filter(message=>{
 		const cancelledTarget=cancelledFetchConsoleTarget(message);
@@ -324,6 +332,10 @@ test.afterEach(async({page},testInfo)=>{
 		}
 		if(message==='Failed to load resource: the server responded with a status of 403 (Forbidden)'&&remainingTermsForbiddenErrors>0){
 			remainingTermsForbiddenErrors--;
+			return false;
+		}
+		if(message==='Failed to load resource: the server responded with a status of 403 (Forbidden)'&&remainingExpectedCryptoDepositDenials>0){
+			remainingExpectedCryptoDepositDenials--;
 			return false;
 		}
 		if(message==='Unable to refresh the account tier. Error'&&expectedConsentProfileDenied)return false;

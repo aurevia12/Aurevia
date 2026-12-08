@@ -1,5 +1,5 @@
 import {NextResponse} from 'next/server';
-import {AccountMode,FundingStatus,FundingType,NotificationType,Prisma} from '@prisma/client';
+import {AccountMode,FundingStatus,FundingType,NotificationType,Prisma,Role} from '@prisma/client';
 import {z,ZodError} from 'zod';
 import {requireAdmin,requireFinancialReviewer} from '@/lib/auth';
 import {db} from '@/lib/db';
@@ -72,10 +72,29 @@ export async function PATCH(req:Request){
 				await createNotification(tx,{userId:updated.userId,type:updated.type===FundingType.DEPOSIT?NotificationType.DEPOSIT:NotificationType.WITHDRAWAL,title:'More information requested',message:`An administrator needs more information about your internal REAL ${updated.type.toLowerCase()} request. ${input.note} No external payment is processed through Aurevia.`,dedupeKey:`funding:${updated.id}:info:${updated.updatedAt.toISOString()}`,relatedEntity:'FUNDING',relatedId:updated.id,actionUrl:`/wallet/transactions/${updated.id}`});
 				return {request:updated,approvalRequired:false};
 			}
-			const creditCurrency='USD';
 			const approvedFee=input.decision==='APPROVED'?roundUsdAmount(current.amount.times(COMMUNITY_FINANCE_POLICY.depositFeePercent).div(100)):null;
 			const approvedCredit=input.decision==='APPROVED'?roundUsdAmount(current.amount.minus(approvedFee!)):null;
 			if(input.decision==='APPROVED')validateDepositApproval(current.amount.toString(),approvedCredit!.toString(),approvedFee!.toString());
+			if(input.decision==='APPROVED'&&!current.approvalInitiatedById){
+				if(admin.role!==Role.ADMIN)throw new Error('FUNDING_ADMIN_APPROVAL_REQUIRED');
+				const changed=await tx.fundingRequest.updateMany({
+					where:{id:current.id,status:{in:pendingStatuses},approvalInitiatedById:null},
+					data:{approvalInitiatedById:admin.id,adminNote:input.note||null},
+				});
+				if(changed.count!==1)throw new Error('FUNDING_ALREADY_REVIEWED');
+				const updated=await tx.fundingRequest.findUniqueOrThrow({where:{id:current.id}});
+				await tx.auditLog.create({data:{actorId:admin.id,action:'FUNDING_APPROVAL_INITIATED',entity:'FUNDING',entityId:updated.id,metadata:{
+					userId:updated.userId,type:updated.type,accountMode:updated.accountMode,currency:updated.currency,amount:updated.amount.toString(),
+					approvalInitiatedById:admin.id,status:updated.status,ledgerTransactionReference:null,internalLedgerOnly:true,
+					externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference,
+				}}});
+				return {request:updated,approvalRequired:true};
+			}
+			if(input.decision==='APPROVED'){
+				if(current.approvalInitiatedById===admin.id)throw new Error('FUNDING_APPROVAL_SELF_REVIEW_FORBIDDEN');
+				if(admin.role!==Role.REVIEWER)throw new Error('FUNDING_REVIEWER_REQUIRED');
+			}
+			const creditCurrency='USD';
 			const reviewedAt=new Date();
 			const finalStatus=input.decision==='REJECTED'?FundingStatus.REJECTED:FundingStatus.APPROVED;
 			const changed=await tx.fundingRequest.updateMany({where:{id:current.id,status:{in:pendingStatuses},approvalInitiatedById:current.approvalInitiatedById},data:{status:finalStatus,adminNote:input.note||null,reviewedAt,creditedAmount:approvedCredit,feeAmount:approvedFee,feePercent:input.decision==='APPROVED'?COMMUNITY_FINANCE_POLICY.depositFeePercent:null,creditedCurrency:approvedCredit?creditCurrency:null}});
@@ -94,7 +113,7 @@ export async function PATCH(req:Request){
 				resultingBalance=await balance(tx,account.id);
 			}
 			const updated=await tx.fundingRequest.findUniqueOrThrow({where:{id:current.id}});
-			await tx.auditLog.create({data:{actorId:admin.id,action:`FUNDING_${input.decision}`,entity:'FUNDING',entityId:updated.id,metadata:{userId:updated.userId,type:updated.type,accountMode:updated.accountMode,currency:updated.currency,amount:updated.amount.toString(),feeAmount:updated.feeAmount?.toString()??null,feePercent:updated.feePercent?.toString()??null,status:updated.status,creditedAmount:updated.creditedAmount?.toString()??null,creditedCurrency:updated.creditedCurrency,userSubmittedReference:updated.transactionReference,ledgerTransactionReference,settlementReference:updated.settlementReference,internalLedgerOnly:true,externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference,previousBalance:previousBalance?.toString()??null,resultingBalance:resultingBalance?.toString()??null}}});
+			await tx.auditLog.create({data:{actorId:admin.id,action:`FUNDING_${input.decision}`,entity:'FUNDING',entityId:updated.id,metadata:{userId:updated.userId,type:updated.type,accountMode:updated.accountMode,currency:updated.currency,amount:updated.amount.toString(),feeAmount:updated.feeAmount?.toString()??null,feePercent:updated.feePercent?.toString()??null,status:updated.status,creditedAmount:updated.creditedAmount?.toString()??null,creditedCurrency:updated.creditedCurrency,userSubmittedReference:updated.transactionReference,approvalInitiatedById:updated.approvalInitiatedById,approvedById:admin.id,ledgerTransactionReference,settlementReference:updated.settlementReference,internalLedgerOnly:true,externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference,previousBalance:previousBalance?.toString()??null,resultingBalance:resultingBalance?.toString()??null}}});
 			const notificationType=updated.type===FundingType.DEPOSIT?NotificationType.DEPOSIT:NotificationType.WITHDRAWAL;
 			const approved=input.decision==='APPROVED';
 			const message=approved
@@ -118,6 +137,9 @@ export async function PATCH(req:Request){
 		if(error instanceof Error&&error.message==='FORBIDDEN')return NextResponse.json({error:'Forbidden'},{status:403});
 		if(error instanceof Error&&error.message==='ADMIN_ACCOUNT_REQUIRED')return NextResponse.json({error:'An active administrator account is required.'},{status:403});
 		if(error instanceof Error&&error.message==='FUNDING_SELF_REVIEW_FORBIDDEN')return NextResponse.json({error:'Administrators cannot review their own funding requests.'},{status:403});
+		if(error instanceof Error&&error.message==='FUNDING_APPROVAL_SELF_REVIEW_FORBIDDEN')return NextResponse.json({error:'A different financial reviewer must confirm this funding approval.'},{status:403});
+		if(error instanceof Error&&error.message==='FUNDING_ADMIN_APPROVAL_REQUIRED')return NextResponse.json({error:'Only the primary administrator can initiate a REAL funding approval.'},{status:403});
+		if(error instanceof Error&&error.message==='FUNDING_REVIEWER_REQUIRED')return NextResponse.json({error:'A financial reviewer must confirm an initiated REAL funding approval.'},{status:403});
 		if(error instanceof Error&&error.message==='WITHDRAWAL_LIFECYCLE_REQUIRED')return NextResponse.json({error:'Withdrawals must use the audited approval, processing, and internal ledger confirmation workflow.'},{status:409});
 		if(error instanceof Error&&error.message==='DEMO_FUNDING_DISABLED')return NextResponse.json({error:'Deposits and withdrawals are available in REAL Mode only. Existing DEMO requests may only be rejected.'},{status:409});
 		if(error instanceof Error&&error.message==='INTERNAL_USD_FUNDING_REQUIRED')return NextResponse.json({error:'Only internal USD funding requests can be approved. Legacy external-currency requests may be rejected but cannot be credited.'},{status:409});

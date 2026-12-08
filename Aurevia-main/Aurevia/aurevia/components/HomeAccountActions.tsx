@@ -10,7 +10,7 @@ type Variant='hero'|'cta'|'trade'|'market';
 export default function HomeAccountActions({variant}:{variant:Variant}){
 	const {data,status}=useSession();
 	const {translate}=useLocale();
-	if(status==='loading')return <div className="home-auth-actions" aria-busy="true" aria-label={translate('restoringSession')}/>;
+	if(status==='loading')return <div className="home-auth-actions" role="status" aria-busy="true" aria-label={translate('restoringSession')}/>;
 	if(status==='authenticated'&&data?.user){
 		if(variant==='trade'&&data.user.accountMode==='DEMO')return <Link href="/trade" className="text-link">{translate('openDemoTrade')} <ArrowRight size={16}/></Link>;
 		if(variant==='trade')return <Link href="/wallet" className="text-link">{translate('reviewRealAccountActivity')} <ArrowRight size={16}/></Link>;

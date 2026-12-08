@@ -5,6 +5,7 @@ const mocks=vi.hoisted(()=>({
 	getServerSession:vi.fn(),
 	requireUser:vi.fn(),
 	requireAdmin:vi.fn(),
+	requireFinancialReviewer:vi.fn(),
 	currentDocuments:vi.fn(),
 	acceptanceStatus:vi.fn(),
 	recordAcceptances:vi.fn(),
@@ -22,6 +23,7 @@ vi.mock('@/lib/auth',()=>({
 	authFailureStatus:(error:unknown)=>error instanceof Error&&error.message==='UNAUTHORIZED'?401:error instanceof Error&&error.message==='FORBIDDEN'?403:null,
 	requireUser:mocks.requireUser,
 	requireAdmin:mocks.requireAdmin,
+	requireFinancialReviewer:mocks.requireFinancialReviewer,
 }));
 vi.mock('@/lib/db',()=>({db:{$transaction:mocks.transaction}}));
 vi.mock('@/lib/legal-acceptance',()=>({
@@ -43,6 +45,7 @@ beforeEach(()=>{
 	mocks.getServerSession.mockResolvedValue({user:{id:'user-a',role:'USER'}});
 	mocks.requireUser.mockResolvedValue({id:'user-a'});
 	mocks.requireAdmin.mockResolvedValue({id:'admin-a'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-a'});
 	mocks.currentDocuments.mockResolvedValue(documents);
 	mocks.acceptanceStatus.mockResolvedValue(documents.map(document=>({...document,accepted:false,acceptedAt:null})));
 	mocks.recordAcceptances.mockResolvedValue(undefined);
@@ -87,6 +90,14 @@ describe('policy consent API',()=>{
 		expect(response.status).toBe(200);
 		expect(mocks.requireAdmin).toHaveBeenCalledWith({skipTermsAcceptance:true});
 		expect(mocks.acceptanceStatus).toHaveBeenCalledWith('admin-a');
+	});
+
+	it('allows an authenticated financial reviewer to view their own acceptance status',async()=>{
+		mocks.getServerSession.mockResolvedValue({user:{id:'reviewer-a',role:'REVIEWER'}});
+		const response=await GET();
+		expect(response.status).toBe(200);
+		expect(mocks.requireFinancialReviewer).toHaveBeenCalledWith({skipTermsAcceptance:true});
+		expect(mocks.acceptanceStatus).toHaveBeenCalledWith('reviewer-a');
 	});
 
 	it('rejects unauthenticated requests and never writes an acceptance',async()=>{

@@ -150,11 +150,11 @@ test('homepage testimonial profile stays visible when its portrait is unavailabl
 	}));
 	await page.goto('/');
 	await waitForStartup(page);
-	const profile=page.locator('.client-story-stage').filter({hasText:'Sam Example'});
+	const profile=page.locator('.client-testimonial-card').filter({hasText:'Sam Example'});
 	await expect(profile).toBeVisible();
 	await expect(profile.getByText('I can review my account in one place.')).toBeVisible();
 	await profile.scrollIntoViewIfNeeded();
-	await expect(profile.locator('.client-story-monogram')).toHaveText('S');
+	await expect(profile.locator('.client-testimonial-monogram')).toHaveText('S');
 });
 });
 
@@ -590,7 +590,7 @@ test('market ticker loops provider quotes and Aurevia logos navigate home on des
 
 test.describe('mocked homepage market APIs',()=>{
 test.use({serviceWorkers:'block'});
-test('homepage clearly shows simulated DEMO prices when live providers are unavailable',async({page})=>{
+test('homepage does not substitute DEMO prices when live providers are unavailable',async({page})=>{
 	await page.route('**/api/live-markets?*',async route=>{
 		await new Promise(resolve=>setTimeout(resolve,6_000));
 		try{
@@ -615,14 +615,14 @@ test('homepage clearly shows simulated DEMO prices when live providers are unava
 		}]),
 	}));
 	await page.goto('/');
-	await expect(page.locator('.market-time .live-pill')).toHaveText('DEMO');
-	await expect(page.locator('.market-stage-price')).toContainText('92,500.00');
-	await expect(page.locator('.market-stage-price')).toContainText('Simulated DEMO price');
-	await expect(page.locator('.market-chart-empty')).toContainText('not a live market quote');
-	await expect(page.locator('.market-feed-status')).toContainText('Simulated DEMO prices · not live');
+	await expect(page.locator('.market-time .live-pill')).toHaveText('UNAVAILABLE');
+	await expect(page.locator('.market-stage-price')).toContainText('Unavailable');
+	await expect(page.locator('.market-stage-price')).not.toContainText('92,500.00');
+	await expect(page.locator('.market-stage-price')).not.toContainText('Simulated DEMO price');
+	await expect(page.locator('.market-chart-empty')).toContainText('Provider history unavailable');
 });
 
-test('homepage can show provider history separately from a simulated DEMO reference price',async({page})=>{
+test('homepage can show provider history without inventing a DEMO reference price',async({page})=>{
 	await page.route('**/api/live-markets?*',route=>route.fulfill({
 		status:200,
 		contentType:'application/json',
@@ -650,9 +650,10 @@ test('homepage can show provider history separately from a simulated DEMO refere
 	}));
 
 	await page.goto('/');
-	await expect(page.locator('.market-time .live-pill')).toHaveText('DEMO');
-	await expect(page.locator('.market-stage-price')).toContainText('92,500.00');
-	await expect(page.locator('.market-chart-source-note')).toContainText('simulated DEMO reference, not a live quote');
+	await expect(page.locator('.market-time .live-pill')).toHaveText('UNAVAILABLE');
+	await expect(page.locator('.market-stage-price')).toContainText('Unavailable');
+	await expect(page.locator('.market-stage-price')).not.toContainText('92,500.00');
+	await expect(page.locator('.market-chart-source-note')).not.toContainText('DEMO');
 	await expect(page.locator('.market-chart-source-note')).toContainText('historical candles from Twelve Data');
 	await expect(page.locator('.live-chart-data-status')).toContainText('Twelve Data');
 	await expect(page.locator('.market-chart-empty')).toHaveCount(0);
@@ -665,11 +666,11 @@ test('homepage clearly labels stock and crypto trading modes',async({page})=>{
 	const stocks=page.locator('.asset-item').filter({hasText:'Stock trading'}).first();
 	await expect(stocks).toContainText('DEMO');
 	await expect(stocks).toContainText('NVDA');
-	await expect(stocks).toContainText('wallet-funded internal simulation');
+	await expect(stocks).toContainText('wallet-funded S2 execution inside Aurevia');
 	const crypto=page.locator('.asset-item').filter({hasText:'Crypto trading'}).first();
 	await expect(crypto).toContainText('BTC/USD');
 	await expect(crypto).toContainText('ETH/USD');
-	await expect(crypto).toContainText('wallet-funded internal simulation');
+	await expect(crypto).toContainText('wallet-funded S2 execution inside Aurevia');
 });
 
 test.describe('theme preference across navigation and devices',()=>{

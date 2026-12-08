@@ -625,7 +625,7 @@ export default function RegistrationExperience(){
 					<div className="registration-wizard-actions">
 						<button className="registration-secondary-button" type="button" disabled={step===0||busy} onClick={()=>goToStep(step-1)}><ChevronLeft size={17}/> Previous</button>
 						{step<steps.length-1
-							?<button className="registration-primary-button" type="button" onClick={()=>goToStep(step+1)}>Continue <ChevronRight size={17}/></button>
+							?<button className="registration-primary-button" type="button" disabled={busy||step===4&&!legalAccepted} onClick={()=>goToStep(step+1)}>Continue <ChevronRight size={17}/></button>
 							:<button className="registration-primary-button registration-create-button" type="submit" disabled={busy||!confirmAccuracy||!legalAccepted} aria-busy={busy}>{busy?'Creating secure account…':'Create account'} <ArrowRight size={16}/></button>}
 					</div>
 				</form>

@@ -6,7 +6,7 @@ const stories=[
 ];
 
 test('homepage client testimonials show as a gallery',async({page})=>{
-	await page.route('**/api/client-stories',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(stories)}));
+	await page.route('**/api/client-stories**',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(stories)}));
 	await page.goto('/');
 	const gallery=page.locator('.client-story-home-gallery');
 	await expect(gallery).toBeVisible();
@@ -18,7 +18,7 @@ test('homepage client testimonials show as a gallery',async({page})=>{
 
 test('testimonial feed failures can be retried without reloading the homepage',async({page})=>{
 	let attempts=0;
-	await page.route('**/api/client-stories',route=>{
+	await page.route('**/api/client-stories**',route=>{
 		attempts++;
 		if(attempts===1)return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Stories temporarily unavailable.'})});
 		return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(stories)});
@@ -31,18 +31,18 @@ test('testimonial feed failures can be retried without reloading the homepage',a
 
 test('Aurevia TV rotates published client testimonies when no video programmes are available',async({page})=>{
 	await page.route('**/api/news-feed**',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({items:[],page:1,pageSize:12,total:0,hasMore:false,stale:false,lastSuccessAt:null,sources:[]})}));
-	await page.route('**/api/client-stories',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(stories)}));
+	await page.route('**/api/client-stories**',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(stories)}));
 	await page.goto('/news');
 	await expect(page.getByRole('region',{name:'Aurevia TV'})).toBeVisible();
-	await expect(page.getByText('The first customer experience.')).toBeVisible();
+	await expect(page.locator('.news-tv-testimonial')).toContainText('The first customer experience.');
 	await expect(page.getByRole('img',{name:'Illustrated avatar for Aurevia Client One'})).toBeVisible();
 	await page.getByRole('button',{name:'Next testimony'}).click();
-	await expect(page.getByText('The second customer experience.')).toBeVisible();
+	await expect(page.locator('.news-tv-testimonial')).toContainText('The second customer experience.');
 });
 
 test('Aurevia TV shows an empty state when no videos or published testimonies exist',async({page})=>{
 	await page.route('**/api/news-feed**',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({items:[],page:1,pageSize:12,total:0,hasMore:false,stale:false,lastSuccessAt:null,sources:[]})}));
-	await page.route('**/api/client-stories',route=>route.fulfill({status:200,contentType:'application/json',body:'[]'}));
+	await page.route('**/api/client-stories**',route=>route.fulfill({status:200,contentType:'application/json',body:'[]'}));
 	await page.goto('/news');
 	await expect(page.getByRole('region',{name:'Aurevia TV'})).toBeVisible();
 	await expect(page.getByText('No published testimonies yet')).toBeVisible();

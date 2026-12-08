@@ -359,7 +359,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
 .preview-chart-lines{position:relative;height:110px;margin-top:10px;background:repeating-linear-gradient(to bottom,transparent 0 26px,rgba(218,228,218,.07) 27px)}
 .preview-chart-path{position:absolute;inset:12px 2% 12px;display:flex;align-items:flex-end;justify-content:space-between;border-bottom:1px solid rgba(197,164,107,.75);clip-path:polygon(0 68%,12% 55%,24% 60%,37% 30%,49% 45%,60% 20%,73% 38%,85% 14%,100% 4%,100% 100%,0 100%);background:linear-gradient(180deg,rgba(197,164,107,.21),rgba(197,164,107,.01))}
 .preview-chart-path i{z-index:1;width:4px;height:4px;border:1px solid #dcc28e;border-radius:50%;background:#14231b}
-.preview-chart-axis{margin-top:7px;color:#768378;font-size:8px}
+.preview-chart-axis{margin-top:7px;color:#7e8d82;font-size:8px}
 .preview-side-note{position:absolute;right:-25px;bottom:25px;display:flex;align-items:center;gap:11px;max-width:260px;padding:13px 15px;border:1px solid rgba(218,228,218,.14);border-radius:4px;background:rgba(13,29,21,.95);box-shadow:0 15px 35px rgba(0,0,0,.3)}
 .preview-side-note .note-mark{width:22px;height:22px}
 .preview-side-note b{color:#dfe5dd;font-size:10px;font-weight:600}
@@ -392,7 +392,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
 .education-section .home-section{padding-block:100px}
 .education-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--color-border);border-left:1px solid var(--color-border)}
 .education-grid article{position:relative;min-height:172px;padding:19px 16px;border-right:1px solid var(--color-border);border-bottom:1px solid var(--color-border);color:var(--color-gold)}
-.education-grid article>span{position:absolute;top:20px;right:15px;color:#738077;font-size:8px}
+.education-grid article>span{position:absolute;top:20px;right:15px;color:#7b897f;font-size:8px}
 .education-grid h3{margin:21px 0 7px;color:#e1e7df;font-size:12px;font-weight:600}
 .education-grid p{margin:0;color:#8e9b91;font-size:10px;line-height:1.6}
 

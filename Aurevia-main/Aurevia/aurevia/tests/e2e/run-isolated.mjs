@@ -78,6 +78,8 @@ async function acquireBuildLock(){
 }
 
 const containerName=`aurevia-e2e-${randomUUID()}`;
+const e2eAdminEmail=`aurevia-e2e-admin-${randomUUID()}@example.invalid`;
+const e2eAdminPassword=`Aa1!${randomUUID()}`;
 const databaseName='aurevia_e2e';
 const databaseUser='aurevia_e2e';
 const twelveDataMock=process.argv.includes('--twelve-data-mock');
@@ -108,6 +110,8 @@ try{
 		AUREVIA_E2E_APP_PORT:String(appPortReservation.port),AUREVIA_E2E_PROVIDER_PORT:String(providerPortReservation.port),
 		AUREVIA_E2E_APP_URL:appUrl,AUREVIA_E2E_PROVIDER_URL:providerUrl,NEXTAUTH_URL:appUrl,NEXT_PUBLIC_APP_URL:appUrl,
 		CRON_SECRET:randomUUID(),PORT:String(appPortReservation.port),NODE_ENV:'production',
+		ADMIN_EMAIL:e2eAdminEmail,ADMIN_PASSWORD:e2eAdminPassword,
+		AUREVIA_E2E_ADMIN_EMAIL:e2eAdminEmail,AUREVIA_E2E_ADMIN_PASSWORD:e2eAdminPassword,
 		TWELVE_DATA_API_KEY:'',TWELVE_DATA_BASE_URL:'https://api.twelvedata.com',
 		MARKET_DATA_DISPLAY_LICENSES_CONFIRMED:'false',
 		AUREVIA_E2E_TWELVE_DATA_MOCK:twelveDataMock?'1':'',

@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {getServerSession} from 'next-auth';
 import {z,ZodError} from 'zod';
-import {authFailureStatus,requireAdmin,requireUser} from '@/lib/auth';
+import {authFailureStatus,requireAdmin,requireFinancialReviewer,requireUser} from '@/lib/auth';
 import {authOptions} from '@/lib/auth-options';
 import {db} from '@/lib/db';
 import {isSameOriginRequest} from '@/lib/push-notifications';
@@ -19,9 +19,9 @@ const privateHeaders={'Cache-Control':'private, no-store'};
 
 async function requireTermsAccount(){
 	const session=await getServerSession(authOptions);
-	return session?.user?.role==='ADMIN'
-		?requireAdmin({skipTermsAcceptance:true})
-		:requireUser({skipTermsAcceptance:true});
+	if(session?.user?.role==='ADMIN')return requireAdmin({skipTermsAcceptance:true});
+	if(session?.user?.role==='REVIEWER')return requireFinancialReviewer({skipTermsAcceptance:true});
+	return requireUser({skipTermsAcceptance:true});
 }
 
 export async function GET(){

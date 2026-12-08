@@ -60,12 +60,13 @@ export function HomeMarketDataProvider({children}:{children:ReactNode}){
 						cache:'no-store',
 						signal:controller.signal,
 					},liveQuoteTimeoutMs);
+					if(!response.ok)throw new Error(`External market quotes are unavailable (${response.status}).`);
 					const payload=await response.json() as {quotes?:Array<MarketQuote|{asset?:{id?:string};error?:string}>;marketDataStatus?:string};
 					const quoteEntries=payload.quotes??[];
 					const quotes=mapExternalHomeMarketQuotes(payload);
 					const reportedStatus=payload.marketDataStatus==='AVAILABLE'||payload.marketDataStatus==='PARTIAL'||payload.marketDataStatus==='STALE'?payload.marketDataStatus:'UNAVAILABLE';
 					const marketDataStatus=reportedStatus==='UNAVAILABLE'||!quotes.length?'UNAVAILABLE':reportedStatus==='PARTIAL'||quotes.length<quoteEntries.length?'PARTIAL':reportedStatus;
-					if(response.ok&&quotes.length&&marketDataStatus!=='UNAVAILABLE'){
+					if(quotes.length&&marketDataStatus!=='UNAVAILABLE'){
 						if(!active)return;
 						setData({
 							markets:quotes,
@@ -75,8 +76,9 @@ export function HomeMarketDataProvider({children}:{children:ReactNode}){
 						});
 						return;
 					}
+					if(active)setData({markets:[],status:'error',marketDataStatus:'UNAVAILABLE',updatedAt:null});
 				}catch{
-					if(active)setData(current=>({...current,status:'error',marketDataStatus:'UNAVAILABLE'}));
+					if(active)setData({markets:[],status:'error',marketDataStatus:'UNAVAILABLE',updatedAt:null});
 				}
 			}catch{
 				if(active)setData(current=>({...current,status:'error'}));

@@ -22,13 +22,15 @@ test('homepage ticker loops seamlessly, pauses on desktop hover, and honors redu
 	await page.setViewportSize({width:1440,height:900});
 	await page.goto('/');
 	await waitForStartup(page);
-	const ticker=page.locator('.market-ribbon .ticker-scroll');
-	await expect(ticker.locator('.ticker-track')).toBeVisible();
-	const track=ticker.locator('.ticker-track');
-	await expect.poll(()=>track.evaluate(element=>getComputedStyle(element).animationName)).toBe('tickerMarquee');
-	const firstSet=ticker.locator('.ticker-set').first();
-	const secondSet=ticker.locator('.ticker-set').nth(1);
-	await expect.poll(async()=>firstSet.evaluate(element=>element.getBoundingClientRect().width>=(element.closest<HTMLElement>('.ticker-scroll')?.clientWidth??0))).toBe(true);
+	const ticker=page.getByRole('complementary',{name:'Market updates'});
+	await expect(ticker).toHaveAttribute('data-market-status','ready');
+	const tickerWindow=ticker.locator('.global-market-ticker-window');
+	const track=ticker.locator('.global-market-ticker-track');
+	await expect(track).toBeVisible();
+	await expect.poll(()=>track.evaluate(element=>getComputedStyle(element).animationName)).toBe('global-market-scroll');
+	const firstSet=ticker.locator('.global-market-ticker-set').first();
+	const secondSet=ticker.locator('.global-market-ticker-set').nth(1);
+	await expect.poll(async()=>firstSet.evaluate(element=>element.getBoundingClientRect().width>=(element.closest<HTMLElement>('.global-market-ticker-window')?.clientWidth??0))).toBe(true);
 	const firstWidth=await firstSet.evaluate(element=>element.getBoundingClientRect().width);
 	const secondWidth=await secondSet.evaluate(element=>element.getBoundingClientRect().width);
 	expect(Math.abs(firstWidth-secondWidth)).toBeLessThanOrEqual(1);
@@ -42,8 +44,8 @@ test('homepage ticker loops seamlessly, pauses on desktop hover, and honors redu
 	await expect.poll(()=>track.evaluate(element=>getComputedStyle(element).animationPlayState)).toBe('running');
 
 	await page.setViewportSize({width:390,height:844});
-	await expect.poll(async()=>firstSet.evaluate(element=>element.getBoundingClientRect().width>=(element.closest<HTMLElement>('.ticker-scroll')?.clientWidth??0))).toBe(true);
+	await expect.poll(async()=>firstSet.evaluate(element=>element.getBoundingClientRect().width>=(element.closest<HTMLElement>('.global-market-ticker-window')?.clientWidth??0))).toBe(true);
 	await page.emulateMedia({reducedMotion:'reduce'});
 	await expect.poll(()=>track.evaluate(element=>getComputedStyle(element).animationName)).toBe('none');
-	await expect(ticker).toHaveCSS('overflow-x','auto');
+	await expect(tickerWindow).toHaveCSS('overflow-x','auto');
 });

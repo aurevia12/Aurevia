@@ -14,9 +14,17 @@ import {REGISTRATION_LEGAL_DOCUMENTS} from '../../lib/registration-legal';
 export default async function globalSetup(){
 	const configuredE2eDatabaseUrl=process.env.AUREVIA_E2E_DATABASE_URL;
 	const configuredE2eDirectUrl=process.env.AUREVIA_E2E_DIRECT_URL;
+	const configuredE2eAdminEmail=process.env.AUREVIA_E2E_ADMIN_EMAIL;
+	const configuredE2eAdminPassword=process.env.AUREVIA_E2E_ADMIN_PASSWORD;
+	const configuredAdminEmail=process.env.ADMIN_EMAIL;
+	const configuredAdminPassword=process.env.ADMIN_PASSWORD;
 	loadEnvConfig(process.cwd(),false,undefined,true);
 	if(configuredE2eDatabaseUrl)process.env.AUREVIA_E2E_DATABASE_URL=configuredE2eDatabaseUrl;
 	if(configuredE2eDirectUrl)process.env.AUREVIA_E2E_DIRECT_URL=configuredE2eDirectUrl;
+	if(configuredE2eAdminEmail)process.env.AUREVIA_E2E_ADMIN_EMAIL=configuredE2eAdminEmail;
+	if(configuredE2eAdminPassword)process.env.AUREVIA_E2E_ADMIN_PASSWORD=configuredE2eAdminPassword;
+	if(configuredAdminEmail)process.env.ADMIN_EMAIL=configuredAdminEmail;
+	if(configuredAdminPassword)process.env.ADMIN_PASSWORD=configuredAdminPassword;
 	const databaseUrl=process.env.AUREVIA_E2E_DATABASE_URL;
 	const directUrl=process.env.AUREVIA_E2E_DIRECT_URL;
 	const localHosts=new Set(['localhost','127.0.0.1','::1']);
@@ -38,7 +46,7 @@ export default async function globalSetup(){
 	const legacyUserId=`e2e-legacy-user-${runId}`;
 	const investorId=`e2e-investor-${runId}`;
 	const userEmail=`aurevia-e2e-${runId}@example.invalid`;
-	const adminEmail=`aurevia-e2e-admin-${runId}@example.invalid`;
+	const adminEmail=process.env.AUREVIA_E2E_ADMIN_EMAIL||`aurevia-e2e-admin-${runId}@example.invalid`;
 	const reviewerEmail=`aurevia-e2e-reviewer-${runId}@example.invalid`;
 	const legacyUserEmail=`aurevia-e2e-legacy-${runId}@example.invalid`;
 	const investorEmail=`aurevia-e2e-investor-${runId}@example.invalid`;
@@ -46,7 +54,7 @@ export default async function globalSetup(){
 	const deletionEmail=`aurevia-e2e-delete-${runId}@example.invalid`;
 	const deletionPassword=`Aa1!${randomBytes(20).toString('hex')}`;
 	const userPassword=`Aa1!${randomBytes(20).toString('hex')}`;
-	const adminPassword=`Aa1!${randomBytes(20).toString('hex')}`;
+	const adminPassword=process.env.AUREVIA_E2E_ADMIN_PASSWORD||`Aa1!${randomBytes(20).toString('hex')}`;
 	const reviewerPassword=`Aa1!${randomBytes(20).toString('hex')}`;
 	const legacyUserPassword=`Aa1!${randomBytes(20).toString('hex')}`;
 	const investorPassword=`Aa1!${randomBytes(20).toString('hex')}`;
@@ -65,6 +73,7 @@ export default async function globalSetup(){
 	process.env.AUREVIA_E2E_USER_EMAIL=userEmail;
 	process.env.AUREVIA_E2E_USER_PASSWORD=userPassword;
 	process.env.AUREVIA_E2E_ADMIN_EMAIL=adminEmail;
+	process.env.AUREVIA_E2E_ADMIN_PASSWORD=adminPassword;
 	process.env.AUREVIA_E2E_ADMIN_PASSWORD=adminPassword;
 	process.env.AUREVIA_E2E_REVIEWER_EMAIL=reviewerEmail;
 	process.env.AUREVIA_E2E_REVIEWER_PASSWORD=reviewerPassword;
@@ -106,7 +115,7 @@ export default async function globalSetup(){
 			orderBy:[{publishedAt:'desc'},{createdAt:'desc'}],
 		});
 		const currentTermsVersion=currentTerms?.version||CURRENT_TERMS_VERSION;
-		await db.termsAcceptance.createMany({data:[userId,adminId,legacyUserId,investorId,deletionUserId].map(id=>({userId:id,version:currentTermsVersion}))});
+		await db.termsAcceptance.createMany({data:[userId,adminId,reviewerId,legacyUserId,investorId,deletionUserId].map(id=>({userId:id,version:currentTermsVersion}))});
 		const fixtureUsers=[userId,adminId,reviewerId,legacyUserId,investorId,deletionUserId];
 		await db.registrationLegalAcceptance.createMany({
 			data:fixtureUsers.flatMap(id=>REGISTRATION_LEGAL_DOCUMENTS.map(document=>({
