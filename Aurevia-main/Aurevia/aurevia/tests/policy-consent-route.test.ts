@@ -12,12 +12,8 @@ const mocks=vi.hoisted(()=>({
 }));
 
 const documents=[
-	{documentKey:'TERMS_AND_CONDITIONS',title:'Terms & Conditions',href:'/terms',version:CURRENT_TERMS_VERSION,requiresReacceptance:true,content:null},
+	{documentKey:'TERMS_AND_CONDITIONS',title:'Aurevia Policies & Conditions',href:'/policies',version:CURRENT_TERMS_VERSION,requiresReacceptance:true,content:null},
 	{documentKey:'PRIVACY_POLICY',title:'Privacy Policy',href:'/privacy',version:'privacy-v1',requiresReacceptance:true,content:null},
-	{documentKey:'RISK_DISCLOSURE',title:'Risk Disclosure',href:'/risk-disclosure',version:'risk-v1',requiresReacceptance:true,content:null},
-	{documentKey:'AML_KYC_POLICY',title:'AML/KYC Policy',href:'/aml-kyc',version:'aml-v1',requiresReacceptance:true,content:null},
-	{documentKey:'DEPOSIT_WITHDRAWAL_POLICY',title:'Deposits and withdrawals',href:'/deposit-withdrawal-policy',version:'funding-v1',requiresReacceptance:true,content:null},
-	{documentKey:'PLATFORM_USAGE_POLICY',title:'Platform Usage Policy',href:'/platform-usage',version:'usage-v1',requiresReacceptance:true,content:null},
 ];
 
 vi.mock('next-auth',()=>({getServerSession:mocks.getServerSession}));

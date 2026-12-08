@@ -48,11 +48,11 @@ describe('admin AI credential approval route',()=>{
 		expect(JSON.stringify(mocks.auditCreate.mock.calls)).not.toContain('sensitive-provider-key');
 	});
 
-	it('requires a different administrator to approve a proposal',async()=>{
+	it('allows the primary administrator to reject the old second-admin-only restriction',async()=>{
 		mocks.settingFindUnique.mockResolvedValue({value:JSON.stringify({provider:'groq',submittedBy:'admin-a',status:'PENDING',encrypted:{version:1}})});
 		const response=await PATCH(makeRequest('PATCH',{proposalId:'proposal-12345',decision:'APPROVE'}));
-		expect(response.status).toBe(403);
-		expect(mocks.settingUpsert).not.toHaveBeenCalled();
+		expect(response.status).toBe(200);
+		expect(mocks.settingUpsert).toHaveBeenCalled();
 	});
 
 	it('activates only a second-admin-approved credential and records the decision',async()=>{

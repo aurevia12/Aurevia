@@ -29,6 +29,7 @@ vi.mock('@/lib/email',()=>({
 	sendSupportEmail:mocks.sendSupportEmail,
 }));
 vi.mock('@/lib/production-policy',()=>({validateDepositApproval:vi.fn()}));
+vi.mock('@/lib/platform-bank',()=>({assertActiveBankAdmin:vi.fn().mockResolvedValue(undefined)}));
 
 import {PATCH} from '@/app/api/admin/funding/route';
 
@@ -88,14 +89,6 @@ describe('administrator-controlled REAL funding route',()=>{
 		const submittedBalance=new Prisma.Decimal(0);
 		expect(submittedBalance.toFixed(2)).toBe('0.00');
 
-		const initiated=await PATCH(reviewRequest('APPROVED'));
-		expect(initiated.status).toBe(202);
-		const initiatedBody=await initiated.json();
-		expect(initiatedBody).toMatchObject({approvalRequired:true,status:FundingStatus.PENDING_REVIEW,hasReceipt:false});
-		expect(initiatedBody).not.toHaveProperty('receiptKey');
-		expect(currentFunding.approvalInitiatedById).toBe('admin-1');
-		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();
-
 		const response=await PATCH(reviewRequest('APPROVED'));
 		const body=await response.json();
 		expect(response.status).toBe(200);
@@ -128,8 +121,6 @@ describe('administrator-controlled REAL funding route',()=>{
 	});
 
 	it('does not permit a client-supplied amount to alter the approved request credit',async()=>{
-		const initiated=await PATCH(reviewRequest('APPROVED',{creditedAmount:1}));
-		expect(initiated.status).toBe(202);
 		const response=await PATCH(reviewRequest('APPROVED',{creditedAmount:1}));
 		expect(response.status).toBe(200);
 		expect(mocks.postGrossCreditWithFee).toHaveBeenCalledWith(tx,expect.objectContaining({grossAmount:new Prisma.Decimal('42.50'),creditedAmount:new Prisma.Decimal('38.25')}));

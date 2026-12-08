@@ -92,7 +92,7 @@ export async function POST(request:Request){
 		let orderDraft:{instrumentId:string;symbol:string;side:'BUY'|'SELL';type:'MARKET';quantity:number;expectedPrice:number;observedAt:string;estimatedValue:number;accountMode:'DEMO'}|undefined;
 		let orderAnswer:string|undefined;
 		if(demoProfitWithdrawal){
-			orderAnswer='DEMO funds and profits are simulated practice values. They cannot be transferred to a REAL wallet or withdrawn as cash. DEMO activity never credits withdrawable REAL funds.';
+			orderAnswer='S2 · DEMO funds and profits are practice values. They cannot be transferred to a REAL wallet or withdrawn as cash. DEMO activity never credits withdrawable REAL funds.';
 		}else if(orderIntentRequested){
 			if(requestsUnsupportedOrderType(input.question)){
 				orderAnswer='Nova can currently prepare DEMO market-order previews only. Limit and stop orders are not prepared here; review their conditions in Trade. No order has been created.';
@@ -119,7 +119,7 @@ export async function POST(request:Request){
 								const quote=await resolveExecutionQuote(instrument.symbol,orderIntent.side);
 								const expectedPrice=quote.price;
 								orderDraft={instrumentId:instrument.id,symbol:instrument.symbol,side:orderIntent.side,type:'MARKET',quantity:orderIntent.quantity,expectedPrice,observedAt:quote.updatedAt,estimatedValue:Number((expectedPrice*orderIntent.quantity).toFixed(6)),accountMode:'DEMO'};
-								orderAnswer=`I prepared a DEMO-only market order preview for ${orderIntent.side} ${orderIntent.quantity} ${instrument.symbol} using the fresh ${quote.source} quote. Estimated notional: ${orderDraft.estimatedValue}. The order executes only in Aurevia's internal simulated account after you explicitly confirm.`;
+								orderAnswer=`I prepared an S2 · DEMO-only market order preview for ${orderIntent.side} ${orderIntent.quantity} ${instrument.symbol} using the fresh ${quote.source} quote. Estimated notional: ${orderDraft.estimatedValue}. The order is recorded only in Aurevia's S2 environment after you explicitly confirm.`;
 								await db.auditLog.create({data:{actorId:userId,action:'NOVA_DEMO_ORDER_PREPARED',entity:'NOVA_ACTIVITY',entityId:input.conversationId||null,metadata:{eventTypes:['DEMO_ORDER_PREPARED'],accountMode:'DEMO',symbol:instrument.symbol,marketDataProvider:quote.source,marketQuoteTimestamp:quote.updatedAt,externalAction:false,providerResult:'quote-returned'}}});
 							}catch{
 								orderAnswer=`A fresh external market quote is unavailable for ${instrument.symbol}. No DEMO order preview or order has been created.`;
@@ -130,7 +130,7 @@ export async function POST(request:Request){
 							const quote=await resolveExecutionQuote(instrument.symbol,orderIntent.side);
 							const expectedPrice=quote.price;
 							orderDraft={instrumentId:instrument.id,symbol:instrument.symbol,side:orderIntent.side,type:'MARKET',quantity:orderIntent.quantity,expectedPrice,observedAt:quote.updatedAt,estimatedValue:Number((expectedPrice*orderIntent.quantity).toFixed(6)),accountMode:'DEMO'};
-							orderAnswer=`I prepared a DEMO-only market order preview for ${orderIntent.side} ${orderIntent.quantity} ${instrument.symbol} using the fresh ${quote.source} quote. Estimated notional: ${orderDraft.estimatedValue}. The order executes only in Aurevia's internal simulated account after you explicitly confirm.`;
+							orderAnswer=`I prepared an S2 · DEMO-only market order preview for ${orderIntent.side} ${orderIntent.quantity} ${instrument.symbol} using the fresh ${quote.source} quote. Estimated notional: ${orderDraft.estimatedValue}. The order is recorded only in Aurevia's S2 environment after you explicitly confirm.`;
 							await db.auditLog.create({data:{actorId:userId,action:'NOVA_DEMO_ORDER_PREPARED',entity:'NOVA_ACTIVITY',entityId:input.conversationId||null,metadata:{eventTypes:['DEMO_ORDER_PREPARED'],accountMode:'DEMO',symbol:instrument.symbol,marketDataProvider:quote.source,marketQuoteTimestamp:quote.updatedAt,externalAction:false,providerResult:'quote-returned'}}});
 						}catch{
 							orderAnswer=`A fresh external market quote is unavailable for ${instrument.symbol}. No DEMO order preview or order has been created.`;
@@ -270,7 +270,7 @@ export async function POST(request:Request){
 							return `${position.side} ${position.quantity.toString()} ${position.instrument.symbol} at entry ${position.entryPrice.toString()}; current external quote unavailable, so unrealized P&L cannot be calculated`;
 						}
 					}))).join('; ');
-					answers.push(`${user.accountMode} account has ${openPositionCount} open position${openPositionCount===1?'':'s'}${holdings?`. Latest records: ${holdings}`:'. No open positions are recorded.'} Unrealized P&L is approximate and is not realized until an internal simulated order fills.`);
+					answers.push(`${user.accountMode} account has ${openPositionCount} open position${openPositionCount===1?'':'s'}${holdings?`. Latest records: ${holdings}`:'. No open positions are recorded.'} Unrealized P&L is approximate and is not realized until an internal S2 order fills.`);
 					eventTypes.push('PORTFOLIO_SUMMARY_LOOKUP');
 				}
 				if(/\b(orders?|trades?|execution|fill)\b/.test(requested)){
@@ -340,9 +340,9 @@ export async function POST(request:Request){
 		if(userId&&quoteAudit)await db.auditLog.create({data:{actorId:userId,action:'NOVA_MARKET_DATA_LOOKUP',entity:'NOVA_ACTIVITY',entityId:input.conversationId||null,metadata:quoteAudit}});
 		const contact=getSupportContact();
 		const platformAnswer= /\b(broker|paper trading|paper execution|live exchange|live execution)\b/i.test(input.question)
-			?'Aurevia does not route orders to an external broker or exchange. REAL orders use Aurevia’s internal wallet-funded simulated execution; DEMO orders use an isolated practice account.'
+			?'Aurevia does not route orders to an external broker or exchange. REAL orders use Aurevia’s internal wallet-funded S2 execution; DEMO orders use an isolated S2 practice account.'
 			:/\b(demo|real|account mode)\b/i.test(input.question)
-			?'Aurevia keeps DEMO and REAL activity in separate account ledgers. DEMO funds and profits are simulated, cannot be withdrawn, and never credit the REAL wallet. REAL wallet balances come from the Aurevia ledger; funding and withdrawal requests remain subject to the existing administrator review workflow.'
+			?'Aurevia keeps DEMO and REAL activity in separate account ledgers. DEMO funds and profits are S2 practice values, cannot be withdrawn, and never credit the REAL wallet. REAL wallet balances come from the Aurevia ledger; funding and withdrawal requests remain subject to the existing administrator review workflow.'
 			:/\b(deposit|funding|withdraw|payout|payment)\b/i.test(input.question)
 				?user?.accountMode===AccountMode.DEMO
 					?'Deposits, withdrawals, and payment requests are unavailable in DEMO mode. DEMO funds are virtual and remain separate from REAL account balances.'

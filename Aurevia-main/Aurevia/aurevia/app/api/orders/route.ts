@@ -11,6 +11,7 @@ import {LEGACY_EXTERNAL_PROVIDER} from '@/lib/bitcoin-funding';
 import {isAllowedMutationOrigin} from '@/lib/request-security';
 import {distributedRateLimit} from '@/lib/distributed-rate-limit';
 import {writeSecurityEvent} from '@/lib/structured-security';
+import {MarketDataError} from '@/lib/live-market';
 
 const schema=z.object({instrumentId:z.string().min(1),accountMode:z.nativeEnum(AccountMode).optional(),side:z.enum(['BUY','SELL']),type:z.enum(['MARKET','LIMIT','STOP']),quantity:z.number().positive().max(1_000_000_000),price:z.number().positive().optional(),stopPrice:z.number().positive().optional(),expectedPrice:z.number().positive(),observedAt:z.string().datetime()});
 const privateOrderFields=['providerName','providerAccountId','providerOrderId','providerClientOrderId','providerStatus','providerAcceptedAt','providerUpdatedAt','providerReservedAmount','reconciliationStatus','reconciledAt','idempotencyKey'];
@@ -82,6 +83,7 @@ export async function POST(request:Request){
 		if(error instanceof Error&&error.message==='ORDER_CURRENCY_MISMATCH')return NextResponse.json({error:'The instrument settlement currency changed. Refresh the instrument and try again.'},{status:409});
 		if(error instanceof Error&&error.message==='STALE_MARKET_QUOTE')return NextResponse.json({error:'The market quote is stale. Refresh market data before submitting this order.'},{status:503});
 		if(error instanceof Error&&error.message==='MARKET_QUOTE_UNAVAILABLE')return NextResponse.json({error:'A fresh market quote is unavailable. No order was executed.'},{status:503});
+		if(error instanceof MarketDataError)return NextResponse.json({error:'A fresh market quote is unavailable. No order was executed.'},{status:503});
 		if(error instanceof Error&&error.message==='ACCOUNT_MODE_CHANGED')return NextResponse.json({error:'Your active account mode changed. Refresh and submit the order again.'},{status:409});
 		if(error instanceof Error&&error.message==='ORDER_ACCOUNT_UNAVAILABLE')return NextResponse.json({error:'This account cannot submit orders.'},{status:403});
 		if(error&&typeof error==='object'&&'code'in error&&String(error.code)==='P2034')return NextResponse.json({error:'The account changed while submitting this order. Refresh and try again.'},{status:409});

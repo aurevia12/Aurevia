@@ -29,6 +29,7 @@ export default function Login(){
 	const [callbackUrlReady,setCallbackUrlReady]=useState(false);
 	const [busy,setBusy]=useState(false);
 	const submissionInProgress=useRef(false);
+	const redirectStarted=useRef(false);
 	const {data:session,status}=useSession();
 
 	useEffect(()=>{
@@ -77,7 +78,8 @@ export default function Login(){
 	},[]);
 
 	useEffect(()=>{
-		if(!callbackUrlReady||status!=='authenticated'||!session?.user?.id)return;
+		if(!callbackUrlReady||status!=='authenticated'||!session?.user?.id||submissionInProgress.current||redirectStarted.current)return;
+		redirectStarted.current=true;
 		router.replace(session.user.role==='ADMIN'?'/admin':callbackUrl);
 	},[callbackUrl,callbackUrlReady,router,session?.user?.id,session?.user?.role,status]);
 
@@ -95,6 +97,8 @@ export default function Login(){
 					setStorageNotice('Secure device storage is unavailable. Your sign-in succeeded, but your email was not remembered.');
 				}
 				setLoginSuccess(true);
+				redirectStarted.current=true;
+				router.replace(session?.user?.role==='ADMIN'?'/admin':callbackUrl);
 			}else if(result?.error==='CredentialsSignin'){
 				setError('Sign-in details are incorrect.');
 			}else if(result?.error?.startsWith('AUTHENTICATION_SERVICE_UNAVAILABLE:')){

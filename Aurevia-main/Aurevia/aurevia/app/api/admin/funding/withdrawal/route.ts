@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {AccountMode,BankAccountStatus,FundingStatus,FundingType,NotificationType,Prisma} from '@prisma/client';
 import {z,ZodError} from 'zod';
-import {requireAdmin} from '@/lib/auth';
+import {requireFinancialReviewer} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {balance,ensureSystemAccount,ensureUserLedger,postWithdrawalDebitWithFee,postWithdrawalRefund} from '@/lib/ledger';
 import {createNotification} from '@/lib/notifications';
@@ -9,7 +9,7 @@ import {rateLimit} from '@/lib/rate-limit';
 import {jsonSafe} from '@/lib/serializers';
 import {getRealWithdrawableBalance} from '@/lib/real-withdrawals';
 import {MAX_REAL_WITHDRAWAL_USD,MIN_REAL_WITHDRAWAL_USD,REQUIRED_REAL_WITHDRAWAL_RESERVE_USD} from '@/lib/withdrawal-fee';
-import {assertActiveBankAdmin} from '@/lib/platform-bank';
+import {assertActiveBankReviewer} from '@/lib/platform-bank';
 import {lockRealWalletCurrencies} from '@/lib/real-wallet-reservations';
 import {cancelWithdrawalApprovalSms,enqueueWithdrawalApprovalSms} from '@/lib/withdrawal-approval-sms-outbox';
 
@@ -29,13 +29,13 @@ const pendingStatuses:FundingStatus[]=[FundingStatus.PENDING,FundingStatus.PENDI
 
 export async function POST(request:Request){
 	try{
-		const admin=await requireAdmin();
+		const admin=await requireFinancialReviewer();
 		rateLimit(`admin-withdrawal:${admin.id}`,30,60_000);
 		const input=schema.parse(await request.json());
 		const idempotencyKey=request.headers.get('Idempotency-Key')||'';
 		if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return NextResponse.json({error:'A valid idempotency key is required.'},{status:400});
 		const result=await db.$transaction(async tx=>{
-			await assertActiveBankAdmin(tx,admin.id);
+			await assertActiveBankReviewer(tx,admin.id);
 			const replay=await tx.auditLog.findFirst({where:{entity:'FUNDING',entityId:input.id,metadata:{path:['idempotencyKey'],equals:idempotencyKey}},select:{id:true,action:true}});
 			if(replay){
 				const initiatedAction=`WITHDRAWAL_${input.action}_INITIATED`;
@@ -53,16 +53,10 @@ export async function POST(request:Request){
 			const stamp=new Date();
 			let update:Prisma.FundingRequestUncheckedUpdateManyInput;
 			let nextStatus:FundingStatus;
-			let approvalRequired=false;
+			const approvalRequired=false;
 			switch(input.action){
 				case 'APPROVE':
 					if(!pendingStatuses.includes(current.status))throw new Error('WITHDRAWAL_INVALID_TRANSITION');
-					if(!current.approvalInitiatedById){
-						update={approvalInitiatedById:admin.id};
-						nextStatus=current.status;
-						approvalRequired=true;
-						break;
-					}
 					await lockRealWalletCurrencies(tx,current.userId,[current.currency]);
 					const account=await ensureUserLedger(tx,current.userId,AccountMode.REAL,current.currency);
 					const ledgerBalance=await balance(tx,account.id);
@@ -106,12 +100,6 @@ export async function POST(request:Request){
 					if(current.status!==FundingStatus.PROCESSING)throw new Error('WITHDRAWAL_INVALID_TRANSITION');
 					if(current.amount.lt(MIN_REAL_WITHDRAWAL_USD))throw new Error('WITHDRAWAL_BELOW_MINIMUM');
 					if(current.amount.gt(MAX_REAL_WITHDRAWAL_USD))throw new Error('WITHDRAWAL_ABOVE_MAXIMUM');
-					if(!current.completionInitiatedById||current.completionProcessingReference!=='INTERNAL_LEDGER_SETTLEMENT'){
-						update={completionInitiatedById:admin.id,completionProcessingReference:'INTERNAL_LEDGER_SETTLEMENT'};
-						nextStatus=current.status;
-						approvalRequired=true;
-						break;
-					}
 					await lockRealWalletCurrencies(tx,current.userId,[current.currency]);
 					const account=await ensureUserLedger(tx,current.userId,AccountMode.REAL,current.currency);
 					const ledgerBalance=await balance(tx,account.id);

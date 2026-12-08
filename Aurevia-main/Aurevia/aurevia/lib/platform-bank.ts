@@ -9,11 +9,13 @@ import {
 	NotificationType,
 	Prisma,
 	PrismaClient,
+	Role,
 	UserStatus,
 } from '@prisma/client';
 import {balance,ensureSystemAccount,ensureUserLedger} from '@/lib/ledger';
 import {getRealWithdrawableBalance} from '@/lib/real-withdrawals';
 import {createNotification,notifyActiveAdmins} from '@/lib/notifications';
+import {assertPrimaryAdminAccount} from '@/lib/single-admin';
 
 type TransactionClient=PrismaClient|Prisma.TransactionClient;
 
@@ -33,8 +35,15 @@ export async function ensureBankAccount(tx:TransactionClient,userId:string){
 }
 
 export async function assertActiveBankAdmin(tx:TransactionClient,adminId:string){
-	const administrator=await tx.user.findUnique({where:{id:adminId},select:{role:true,status:true}});
-	if(!administrator||administrator.role!=='ADMIN'||administrator.status!==UserStatus.ACTIVE)throw new Error('ADMIN_ACCOUNT_REQUIRED');
+	await assertPrimaryAdminAccount(tx,adminId);
+}
+
+export async function assertActiveBankReviewer(tx:TransactionClient,reviewerId:string){
+	const reviewer=await tx.user.findUnique({where:{id:reviewerId},select:{role:true,status:true}});
+	if(!reviewer||reviewer.status!==UserStatus.ACTIVE||(reviewer.role!==Role.ADMIN&&reviewer.role!==Role.REVIEWER)){
+		throw new Error('ADMIN_ACCOUNT_REQUIRED');
+	}
+	if(reviewer.role===Role.ADMIN)await assertPrimaryAdminAccount(tx,reviewerId);
 }
 
 export async function assertBankAccountActive(tx:TransactionClient,userId:string){
@@ -137,7 +146,7 @@ export async function createBankOperationRequest(tx:TransactionClient,input:Crea
 	await notifyActiveAdmins(tx,{
 		type:NotificationType.ACCOUNT,
 		title:'Internal bank operation awaiting approval',
-		message:`${operation.type.replaceAll('_',' ')} request ${operation.reference} requires approval by a different administrator.`,
+		message:`${operation.type.replaceAll('_',' ')} request ${operation.reference} is pending administrator review.`,
 		dedupeKey:`bank-operation:${operation.id}:pending`,
 		relatedEntity:'BANK_OPERATION',
 		relatedId:operation.id,
@@ -147,13 +156,13 @@ export async function createBankOperationRequest(tx:TransactionClient,input:Crea
 }
 
 export async function reviewBankOperation(tx:TransactionClient,operationId:string,reviewerId:string,decision:'APPROVE'|'REJECT'){
-	await assertActiveBankAdmin(tx,reviewerId);
+	await assertActiveBankReviewer(tx,reviewerId);
 
 	const operation=await tx.bankOperation.findUnique({where:{id:operationId}});
 	if(!operation)throw new Error('BANK_OPERATION_NOT_FOUND');
+	if(operation.initiatedById===reviewerId)throw new Error('BANK_OPERATION_SELF_REVIEW_FORBIDDEN');
 	if(operation.status===BankOperationStatus.POSTED||operation.status===BankOperationStatus.REJECTED)return {operation,replayed:true};
 	if(operation.status!==BankOperationStatus.PENDING)throw new Error('BANK_OPERATION_NOT_PENDING');
-	if(operation.initiatedById===reviewerId)throw new Error('DISTINCT_ADMIN_REQUIRED');
 
 	const now=new Date();
 	if(decision==='REJECT'){

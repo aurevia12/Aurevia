@@ -117,6 +117,8 @@ export async function loginAs(page:Page,email:string,password:string,options:{ac
 }
 
 export async function logout(page:Page){
+	const installPrompt=page.getByRole('dialog',{name:'Install Aurevia App'});
+	if(await installPrompt.isVisible())await installPrompt.getByRole('button',{name:'Not now'}).click();
 	const button=page.getByRole('button',{name:/^(?:Logout|Sign out)$/});
 	const accountMenu=page.getByRole('button',{name:'More account navigation'});
 	const menu=page.getByRole('button',{name:/More navigation|Close More navigation|Open admin menu|Close admin menu/});
@@ -274,14 +276,23 @@ test.afterEach(async({page},testInfo)=>{
 			||url.endsWith('/api/orderbook')&&status===503&&!marketProviderConfigured
 			||title.includes('KYC access is owner-scoped')&&url.endsWith('/api/kyc/documents')&&status===409;
 	})];
-	const expectedTermsDenials=testInfo.title.includes('current terms acceptance')?capture.failedResponses.filter(response=>response.url.endsWith('/api/theme-preference')&&response.status===403):[];
+	const consentBlockedPaths=new Set([
+		'/api/account/workspace-preferences',
+		'/api/currency-preference',
+		'/api/language-preference',
+		'/api/notifications',
+		'/api/profile',
+		'/api/profile/avatar',
+		'/api/support',
+		'/api/tax-services/access',
+		'/api/theme-preference',
+		'/api/wallet/crypto/deposit-addresses',
+	]);
+	const expectedTermsDenials=testInfo.title.includes('current terms acceptance')
+		?capture.failedResponses.filter(response=>consentBlockedPaths.has(new URL(response.url).pathname)&&response.status===403)
+		:[];
 	const expectedLandingConsentDenials=testInfo.title.includes('homepage remains visible while signed-in users review required terms')
-		?capture.failedResponses.filter(response=>response.status===403&&[
-			'/api/language-preference',
-			'/api/theme-preference',
-			'/api/notifications',
-			'/api/support',
-		].includes(new URL(response.url).pathname))
+		?capture.failedResponses.filter(response=>response.status===403&&consentBlockedPaths.has(new URL(response.url).pathname))
 		:[];
 	if(testInfo.title.includes('support fallback'))expectedClientErrors.push(...capture.failedResponses.filter(response=>response.url.endsWith('/api/support/nova')&&response.status===503));
 	if(testInfo.title.includes('account deletion'))expectedClientErrors.push(...capture.failedResponses.filter(response=>(response.url.endsWith('/api/profile')&&response.status===403)||(response.url.endsWith('/api/dashboard/overview')&&[401,403].includes(response.status))));
@@ -292,6 +303,7 @@ test.afterEach(async({page},testInfo)=>{
 		return route==='/api/cards/theme-id'&&response.status===404||route==='/api/funding/theme-id'&&response.status===404||route==='/api/tax-services/cases/theme-id'&&response.status===403;
 	}):[];
 	const unexpectedResponses=capture.failedResponses.filter(response=>!expectedClientErrors.includes(response)&&!expectedSyntheticRouteFailures.includes(response)&&!expectedTermsDenials.includes(response)&&!expectedLandingConsentDenials.includes(response));
+	const expectedConsentProfileDenied=[...expectedTermsDenials,...expectedLandingConsentDenials].some(response=>new URL(response.url).pathname==='/api/profile');
 	const accountClosureAccessDenied=testInfo.title.includes('account deletion')&&capture.failedResponses.some(response=>(response.url.endsWith('/api/profile')&&[401,403].includes(response.status))||(response.url.endsWith('/api/dashboard/overview')&&[401,403].includes(response.status)));
 	const accountClosureProfileDenied=testInfo.title.includes('account deletion')&&capture.failedResponses.some(response=>response.url.endsWith('/api/profile')&&[401,403].includes(response.status));
 	let remainingExpectedFallbackErrors=expectedFallbackResponse.length;
@@ -314,6 +326,7 @@ test.afterEach(async({page},testInfo)=>{
 			remainingTermsForbiddenErrors--;
 			return false;
 		}
+		if(message==='Unable to refresh the account tier. Error'&&expectedConsentProfileDenied)return false;
 		if(message==='Failed to load resource: the server responded with a status of 404 (Not Found)'&&remainingExpectedFallbackErrors>0){
 			remainingExpectedFallbackErrors--;
 			return false;

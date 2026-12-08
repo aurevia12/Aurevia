@@ -77,12 +77,12 @@ export function InvestmentProgressCard({investment,onMaturity}:{investment:Inves
 			<span style={{width:`${display.progress*100}%`}}/>
 		</div>
 		<div className="investment-live-footer">
-			<span>{display.matured?'Maturity reached · settlement processing':remainingText(display.secondsRemaining)}</span>
+			<span>{display.matured?'Maturity reached · internal posting processing':remainingText(display.secondsRemaining)}</span>
 			<span>{(display.progress*100).toFixed(1)}% elapsed</span>
 		</div>
 		<p className="investment-live-disclosure">{investment.accountMode==='REAL'
-			?'Internally modeled, display-only estimate from recorded terms—not external investment performance. At settlement, any returned principal is credited to your wallet; simulated earnings are not withdrawable as cash.'
-			:'Internally modeled, display-only estimate from recorded terms—not external investment performance. The modeled payout is credited to your virtual DEMO wallet only after server settlement at expiry.'}</p>
+			?'S2 internal, display-only estimate from recorded terms—not external investment performance. At completion, any returned principal is credited to your wallet; S2 earnings are not withdrawable as cash.'
+			:'S2 internal, display-only estimate from recorded terms—not external investment performance. The modeled payout is credited to your virtual DEMO wallet only after internal processing at expiry.'}</p>
 	</article>;
 }
 
@@ -92,9 +92,9 @@ export function InvestmentCompletionCard({investment}:{investment:InvestmentProg
 	return <div className={`investment-completion-card ${settled?'is-settled':''}`}>
 		<div><b>{settled?'Investment completed':'Investment period complete'}</b><p>{settled
 			?investment.accountMode==='REAL'
-				?'Any returned principal has been credited to your internal REAL wallet. Modeled earnings remain simulated P&L and are not withdrawable cash or external investment proceeds.'
-				:`The server credited the internally modeled payout of ${formatDisplayUsd(investment.simulatedPayout||investment.amount)} to your virtual DEMO wallet at expiry. It is simulated practice value, not external investment proceeds.`
-			:'The investment period is complete and settlement is pending. No principal return is available in your balance until settlement is recorded.'}</p></div>
+				?'Any returned principal has been credited to your internal REAL wallet. Modeled earnings remain S2 P&L and are not withdrawable cash or external investment proceeds.'
+				:`The server credited the S2 modeled payout of ${formatDisplayUsd(investment.simulatedPayout||investment.amount)} to your virtual DEMO wallet at expiry. It is S2 practice value, not external investment proceeds.`
+			:'The investment period is complete and internal processing is pending. No principal return is available in your balance until posting is recorded.'}</p></div>
 		{settled&&<div className="investment-completion-actions">{investment.accountMode==='REAL'&&<Link href="/wallet?action=WITHDRAWAL"><WalletCards size={13}/>Request withdrawal</Link>}<Link href="/wallet"><WalletCards size={13}/>View wallet</Link><Link href="/investments">Browse investments <ArrowRight size={13}/></Link></div>}
 	</div>;
 }

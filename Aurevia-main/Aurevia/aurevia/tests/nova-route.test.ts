@@ -216,9 +216,9 @@ describe('Nova financial and platform intelligence',()=>{
 		expect(body.marketData.status).toBe('unavailable');
 	});
 
-	it('discloses that Aurevia orders use internal simulated execution',async()=>{
+	it('discloses that Aurevia orders use internal S2 execution',async()=>{
 		const {body}=await ask('Are Aurevia orders live exchange trades?');
-		expect(body.answer).toContain('wallet-funded simulated execution');
+		expect(body.answer).toContain('wallet-funded S2 execution');
 		expect(body.answer).toContain('does not route orders to an external broker or exchange');
 	});
 

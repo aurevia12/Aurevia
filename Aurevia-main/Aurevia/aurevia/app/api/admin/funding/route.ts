@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {AccountMode,FundingStatus,FundingType,NotificationType,Prisma} from '@prisma/client';
 import {z,ZodError} from 'zod';
-import {requireAdmin} from '@/lib/auth';
+import {requireAdmin,requireFinancialReviewer} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {ensureSystemAccount,ensureUserLedger,postGrossCreditWithFee,balance,roundUsdAmount} from '@/lib/ledger';
 import {jsonSafe} from '@/lib/serializers';
@@ -9,7 +9,7 @@ import {createNotification} from '@/lib/notifications';
 import {emailDeliveryStatus,sendSupportEmail} from '@/lib/email';
 import {validateDepositApproval} from '@/lib/production-policy';
 import {COMMUNITY_FINANCE_POLICY} from '@/lib/community-finance-policy';
-import {assertActiveBankAdmin} from '@/lib/platform-bank';
+import {assertActiveBankReviewer} from '@/lib/platform-bank';
 
 const schema=z.object({id:z.string().min(1),decision:z.enum(['APPROVED','REJECTED','REQUEST_INFO']),note:z.string().trim().max(500).optional()}).superRefine((value,context)=>{
 	if(value.decision==='REQUEST_INFO'&&(!value.note||value.note.trim().length<3))context.addIssue({code:z.ZodIssueCode.custom,path:['note'],message:'An administrator review note of at least 3 characters is required.'});
@@ -54,10 +54,10 @@ export async function GET(req:Request){
 
 export async function PATCH(req:Request){
 	try{
-		const admin=await requireAdmin();
+		const admin=await requireFinancialReviewer();
 		const input=schema.parse(await req.json());
 		const result=await db.$transaction(async tx=>{
-			await assertActiveBankAdmin(tx,admin.id);
+			await assertActiveBankReviewer(tx,admin.id);
 			const current=await tx.fundingRequest.findUnique({where:{id:input.id}});
 			if(!current||!pendingStatuses.includes(current.status))throw new Error('FUNDING_NOT_PENDING');
 			if(admin.id===current.userId)throw new Error('FUNDING_SELF_REVIEW_FORBIDDEN');
@@ -71,15 +71,6 @@ export async function PATCH(req:Request){
 				await tx.auditLog.create({data:{actorId:admin.id,action:'FUNDING_INFO_REQUESTED',entity:'FUNDING',entityId:updated.id,metadata:{type:updated.type,accountMode:updated.accountMode,reason:input.note,externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference}}});
 				await createNotification(tx,{userId:updated.userId,type:updated.type===FundingType.DEPOSIT?NotificationType.DEPOSIT:NotificationType.WITHDRAWAL,title:'More information requested',message:`An administrator needs more information about your internal REAL ${updated.type.toLowerCase()} request. ${input.note} No external payment is processed through Aurevia.`,dedupeKey:`funding:${updated.id}:info:${updated.updatedAt.toISOString()}`,relatedEntity:'FUNDING',relatedId:updated.id,actionUrl:`/wallet/transactions/${updated.id}`});
 				return {request:updated,approvalRequired:false};
-			}
-			if(input.decision==='APPROVED'&&current.type===FundingType.DEPOSIT&&current.accountMode===AccountMode.REAL){
-				if(!current.approvalInitiatedById){
-					const changed=await tx.fundingRequest.updateMany({where:{id:current.id,status:{in:pendingStatuses},approvalInitiatedById:null},data:{approvalInitiatedById:admin.id}});
-					if(changed.count!==1)throw new Error('FUNDING_ALREADY_REVIEWED');
-					const updated=await tx.fundingRequest.findUniqueOrThrow({where:{id:current.id}});
-					await tx.auditLog.create({data:{actorId:admin.id,action:'FUNDING_APPROVAL_INITIATED',entity:'FUNDING',entityId:updated.id,metadata:{type:updated.type,accountMode:updated.accountMode,amount:updated.amount.toString(),approvalInitiatedById:admin.id,externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference,ledgerCreditPosted:false}}});
-					return {request:updated,approvalRequired:true};
-				}
 			}
 			const creditCurrency='USD';
 			const approvedFee=input.decision==='APPROVED'?roundUsdAmount(current.amount.times(COMMUNITY_FINANCE_POLICY.depositFeePercent).div(100)):null;

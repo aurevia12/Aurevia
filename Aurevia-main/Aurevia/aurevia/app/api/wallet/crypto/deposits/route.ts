@@ -6,6 +6,7 @@ import {db} from '@/lib/db';
 import {isAllowedMutationOrigin} from '@/lib/request-security';
 import {distributedRateLimit} from '@/lib/distributed-rate-limit';
 import {writeSecurityEvent} from '@/lib/structured-security';
+import {isCryptoAutoCreditEnabled} from '@/lib/crypto-deposit';
 
 const schema=z.object({
 	addressId:z.string().min(1).max(64),
@@ -29,6 +30,7 @@ export async function GET(){
 
 export async function POST(request:Request){
 	try{
+		if(isCryptoAutoCreditEnabled())return NextResponse.json({error:'Automatic crypto deposit crediting is disabled.'},{status:403});
 		if(!isAllowedMutationOrigin(request)){
 			await writeSecurityEvent({type:'ORIGIN_REJECTED',action:'CRYPTO_DEPOSIT_ORIGIN_REJECTED',entity:'CRYPTO_DEPOSIT',alert:true,metadata:{origin:request.headers.get('origin')}});
 			return NextResponse.json({error:'Cross-origin request rejected.'},{status:403});

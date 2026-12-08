@@ -133,13 +133,13 @@ export default function PortfolioExperience(){
 	const positive=data?.totalPnl!==null&&data?.totalPnl!==undefined&&Number(data.totalPnl)>=0;
 
 	async function resetDemo(event:FormEvent<HTMLFormElement>){
-		event.preventDefault();if(resetBusy||resetConfirmation!=='RESET DEMO ACCOUNT')return;
+		event.preventDefault();if(resetBusy||resetConfirmation!=='RESET S2 ACCOUNT')return;
 		setResetBusy(true);setError('');setNotice('');
 		try{
-			const response=await fetchWithTimeout('/api/account/demo-reset',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirmation:resetConfirmation})},10_000);
-			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to reset DEMO account.');
-			setNotice(`DEMO portfolio reset to ${displayMoney(result.balance)}. Historical ledger and audit entries were retained.`);setResetConfirmation('');setResetOpen(false);await load();
-		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to reset DEMO account.');}
+			const response=await fetchWithTimeout('/api/account/demo-reset',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirmation:'RESET DEMO ACCOUNT'})},10_000);
+			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to reset the S2 · DEMO account.');
+			setNotice(`S2 · DEMO portfolio reset to ${displayMoney(result.balance)}. Historical ledger and audit entries were retained.`);setResetConfirmation('');setResetOpen(false);await load();
+		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to reset the S2 · DEMO account.');}
 		finally{setResetBusy(false);}
 	}
 
@@ -188,7 +188,7 @@ export default function PortfolioExperience(){
 			</section>
 			{data&&<PortfolioExtras cashBalance={data.cashBalance} totalValue={data.totalValue} holdings={data.holdings||[]} allocations={data.allocations||[]} accountMode={data.accountMode} onRefresh={()=>void load(true)} refreshing={loading} />}<PortfolioAssistant/>
 			<TradingJournalAssistant/>
-			{data.accountMode==='REAL'&&['INTERNAL_SIMULATED','MIXED_MARKS','PARTIAL_SIMULATED'].includes(data.marketDataMode)&&<div className="account-callout mt-4" role="status">This valuation includes indicative Aurevia-generated simulated prices. These marks are not verified external market quotes.</div>}
+			{data.accountMode==='REAL'&&['INTERNAL_SIMULATED','MIXED_MARKS','PARTIAL_SIMULATED'].includes(data.marketDataMode)&&<div className="account-callout mt-4" role="status">This valuation includes indicative Aurevia-generated S2 prices. These marks are not verified external market quotes.</div>}
 			{data.accountMode==='REAL'&&data.positionValuationStatus!=='CURRENT'&&data.positionValuationStatus!=='NOT_APPLICABLE'&&<div className="account-callout mt-4" role="status">Current market prices are unavailable for some open positions. Unvalued positions are excluded from account value and profit/loss until a reliable price is available.</div>}
 			<DisplayCurrencyPanel values={[
 				{label:'Recorded total value',amount:data.totalValue},
@@ -196,10 +196,10 @@ export default function PortfolioExperience(){
 				{label:'Open position value',amount:data.positionValue},
 				...(data.accountMode==='REAL'?[{label:'Allocated investment principal',amount:data.investmentValue}]:[]),
 			]}/>
-			{data.accountMode==='DEMO'&&<section className="demo-reset-control"><div><b>{translate('portfolioResetTitle')}</b><p>{translate('resetPortfolioDescription')}</p></div>{!resetOpen?<button type="button" className="button-secondary" onClick={()=>setResetOpen(true)}>{translate('resetDemo')}</button>:<form onSubmit={event=>void resetDemo(event)}><label className="account-label">{translate('typeResetConfirmation')}<input className="input" autoComplete="off" value={resetConfirmation} onChange={event=>setResetConfirmation(event.target.value)}/></label><div className="flex flex-wrap gap-2"><button className="btn bg-loss" disabled={resetBusy||resetConfirmation!=='RESET DEMO ACCOUNT'}>{resetBusy?translate('portfolioResetting'):translate('portfolioConfirmReset')}</button><button className="btn bg-white/5" type="button" onClick={()=>{setResetOpen(false);setResetConfirmation('');}}>{translate('cancel')}</button></div></form>}</section>}
+			{data.accountMode==='DEMO'&&<section className="demo-reset-control"><div><b>{translate('portfolioResetTitle')}</b><p>{translate('resetPortfolioDescription')}</p></div>{!resetOpen?<button type="button" className="button-secondary" onClick={()=>setResetOpen(true)}>{translate('resetDemo')}</button>:<form onSubmit={event=>void resetDemo(event)}><label className="account-label">{translate('typeResetConfirmation')}<input className="input" autoComplete="off" value={resetConfirmation} onChange={event=>setResetConfirmation(event.target.value)}/></label><div className="flex flex-wrap gap-2"><button className="btn bg-loss" disabled={resetBusy||resetConfirmation!=='RESET S2 ACCOUNT'}>{resetBusy?translate('portfolioResetting'):translate('portfolioConfirmReset')}</button><button className="btn bg-white/5" type="button" onClick={()=>{setResetOpen(false);setResetConfirmation('');}}>{translate('cancel')}</button></div></form>}</section>}
 			<div className="portfolio-content-grid portfolio-premium-grid">
 				<section className="account-panel card p-5">
-					<div className="account-panel-title"><div><h2>Portfolio performance</h2><p className="account-panel-subtitle">Saved account snapshots · no backfilled or estimated history</p></div><span className="muted text-xs">{data.accountMode==='DEMO'?'Practice prices':['INTERNAL_SIMULATED','MIXED_MARKS','PARTIAL_SIMULATED'].includes(data.marketDataMode)?'Indicative simulated prices':data.positionValuationStatus==='CURRENT'?'Current market prices':'Market prices'}</span></div>
+					<div className="account-panel-title"><div><h2>Portfolio performance</h2><p className="account-panel-subtitle">Saved account snapshots · no backfilled or estimated history</p></div><span className="muted text-xs">{data.accountMode==='DEMO'?'S2 · DEMO practice prices':['INTERNAL_SIMULATED','MIXED_MARKS','PARTIAL_SIMULATED'].includes(data.marketDataMode)?'Indicative S2 prices':data.positionValuationStatus==='CURRENT'?'Current market prices':'Market prices'}</span></div>
 					<div className="orders-filters portfolio-timeframes" role="group" aria-label="Performance timeframe">
 						{timeframes.map(item=><button type="button" key={item.value} className={timeframe===item.value?'is-active':''} aria-pressed={timeframe===item.value} onClick={()=>setTimeframe(item.value)}>{item.label}</button>)}
 					</div>

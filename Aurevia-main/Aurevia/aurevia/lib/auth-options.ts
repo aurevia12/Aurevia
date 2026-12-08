@@ -99,7 +99,7 @@ function canUseDatabaseGrace(error:unknown,token:{id?:unknown;role?:unknown;sess
   );
   const validatedAt=token.authValidatedAt;
   return transient&&typeof token.id==='string'&&token.id.length>0
-    &&(token.role==='USER'||token.role==='ADMIN')
+    &&(token.role==='USER'||token.role==='ADMIN'||token.role==='REVIEWER')
     &&typeof token.sessionId==='string'&&token.sessionId.length>0
     &&typeof validatedAt==='number'&&Date.now()>=validatedAt&&Date.now()-validatedAt<=AUTH_SESSION_DATABASE_GRACE_MS;
 }
@@ -256,14 +256,14 @@ export const authOptions:NextAuthOptions={
         const passwordHash=await bcrypt.hash(authConfig.adminPassword,12);
         u=await db.$transaction(async tx=>{
           const account=await tx.user.findUnique({where:{email:configuredEmail},select:passwordCredentialSelect});
-          const existingAdmin=await tx.user.findFirst({where:{role:Role.ADMIN},select:{id:true}});
-          if(existingAdmin&&existingAdmin.id!==account?.id){
-            if(account)return account;
-            return tx.user.update({where:{id:existingAdmin.id},data:{email:configuredEmail,passwordHash,name:authConfig.adminUsername!.trim(),status:UserStatus.ACTIVE},select:passwordCredentialSelect});
+          const existingAdmin=await tx.user.findFirst({where:{role:Role.ADMIN},select:{id:true,email:true}});
+          if(existingAdmin){
+            if(account&&account.id===existingAdmin.id&&account.role===Role.ADMIN)return account;
+            return null;
           }
           if(account){
-            if(account.role===Role.ADMIN)return account;
-            return null;
+            if(account.role!==Role.USER)return null;
+            return tx.user.update({where:{id:account.id},data:{passwordHash,name:authConfig.adminUsername!.trim(),role:Role.ADMIN,status:UserStatus.ACTIVE},select:passwordCredentialSelect});
           }
           return tx.user.create({data:{email:configuredEmail,passwordHash,name:authConfig.adminUsername!.trim(),role:Role.ADMIN,status:UserStatus.ACTIVE},select:passwordCredentialSelect});
         },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
@@ -295,7 +295,7 @@ export const authOptions:NextAuthOptions={
         await writeLoginAudit('FAILED',authenticatedUser.id,undefined,'INVALID_CREDENTIALS');
         return null;
       }
-      if(isAdminUsername&&authenticatedUser.role!=='ADMIN'){await writeLoginAudit('FAILED',authenticatedUser.id,undefined,'ADMIN_ROLE_REQUIRED');return null;}
+      if(isAdminUsername&&authenticatedUser.role!=='ADMIN'&&authenticatedUser.role!=='REVIEWER'){await writeLoginAudit('FAILED',authenticatedUser.id,undefined,'ADMIN_ROLE_REQUIRED');return null;}
       const now=new Date();
       try{
         await clearPersistentRateLimit(accountAttemptKey);
@@ -455,7 +455,7 @@ export const authOptions:NextAuthOptions={
       });
       return token;
     },
-    async session({session,token}){if(session.user){session.user.id=String(token.id||'');session.user.name=typeof token.name==='string'?token.name:null;session.user.email=typeof token.email==='string'?token.email:null;session.user.role=token.role as 'USER'|'ADMIN';session.user.accountMode=token.accountMode as 'DEMO'|'REAL';const sessionHash=typeof token.sessionId==='string'?hashSessionId(token.sessionId):'';session.user.sessionId=sessionHash.slice(0,12);session.user.sessionHash=sessionHash;}return session}
+    async session({session,token}){if(session.user){session.user.id=String(token.id||'');session.user.name=typeof token.name==='string'?token.name:null;session.user.email=typeof token.email==='string'?token.email:null;session.user.role=token.role as 'USER'|'ADMIN'|'REVIEWER';session.user.accountMode=token.accountMode as 'DEMO'|'REAL';const sessionHash=typeof token.sessionId==='string'?hashSessionId(token.sessionId):'';session.user.sessionId=sessionHash.slice(0,12);session.user.sessionHash=sessionHash;}return session}
   },
   events:{
     async signIn({user}){

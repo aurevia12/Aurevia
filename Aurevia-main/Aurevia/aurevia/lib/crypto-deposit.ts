@@ -1,6 +1,10 @@
 export type CryptoAsset='BTC'|'ETH'|'USDT'|'USDC';
 export type CryptoNetwork='Bitcoin'|'Ethereum'|'TRON'|'BNB Smart Chain'|'Polygon';
 
+export function isCryptoAutoCreditEnabled(source:Record<string,string|undefined>={...process.env}):boolean{
+	return source.CRYPTO_AUTO_CREDIT_ENABLED?.trim().toLowerCase()==='true';
+}
+
 export const CRYPTO_ASSET_NETWORKS:Record<CryptoAsset,CryptoNetwork[]>={
 	BTC:['Bitcoin'],
 	ETH:['Ethereum','BNB Smart Chain','Polygon'],

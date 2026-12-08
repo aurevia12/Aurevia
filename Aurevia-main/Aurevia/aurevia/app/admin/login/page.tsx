@@ -29,6 +29,7 @@ export default function AdminLogin(){
  },[]);
  useEffect(()=>{
   if(status==='authenticated'&&session?.user?.id&&session.user.role==='ADMIN')router.replace(callbackUrl);
+  else if(status==='authenticated'&&session?.user?.id&&session.user.role==='REVIEWER')router.replace('/admin/reviews');
  },[callbackUrl,router,session?.user?.id,session?.user?.role,status]);
  async function submit(e:FormEvent){
    e.preventDefault();

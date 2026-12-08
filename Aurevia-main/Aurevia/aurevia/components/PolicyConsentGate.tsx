@@ -9,7 +9,7 @@ type ConsentState='checking'|'required'|'accepted'|'error'|'inactive';
 type ConsentDocument={documentKey:string;title:string;href:string;version:string;accepted:boolean;acceptedAt:string|null;content:string|null};
 type ConsentResponse={accepted?:boolean;version?:string;error?:string;documents?:ConsentDocument[];outstanding?:ConsentDocument[]};
 type DeviceAcceptanceMarker={userId:string;documents:Array<{documentKey:string;version:string;acceptedAt:string}>};
-const policyPaths=new Set(['/terms','/privacy','/risk-disclosure','/aml-kyc','/deposit-withdrawal-policy','/platform-usage','/legal-centre']);
+const policyPaths=new Set(['/policies','/terms','/privacy','/risk-disclosure','/aml-kyc','/deposit-withdrawal-policy','/platform-usage','/legal-centre']);
 const markerKey=(userId:string)=>`aurevia-policy-consent:v1:${userId}`;
 
 function readDeviceMarker(userId:string):DeviceAcceptanceMarker|null{
@@ -151,8 +151,8 @@ export default function PolicyConsentGate({children,initialUserId}:{children:Rea
 	>
 		<div className="policy-consent-content">
 			<p className="policy-consent-eyebrow">AUREVIA EXCHANGE</p>
-			<h2 id="policy-consent-title">Review required legal documents</h2>
-			<p id="policy-consent-description">Accept the outstanding current policy versions to continue. Previously accepted versions remain recorded in your account.</p>
+			<h2 id="policy-consent-title">Review current policies</h2>
+			<p id="policy-consent-description">Accept the current Aurevia Policies & Conditions, separate Privacy Policy, and any required disclosures listed below to continue. Previously accepted versions remain recorded in your account.</p>
 			<div className="policy-consent-links">{outstanding.map(document=><Link key={`${document.documentKey}:${document.version}`} href={document.href}>{document.title} · v{document.version}</Link>)}<Link href="/legal-centre">Legal Centre · version history and acceptance status</Link></div>
 			{state==='error'&&<p className="policy-consent-error" role="alert">{error}</p>}
 			{state==='required'&&error&&<p className="policy-consent-error" role="alert">{error}</p>}

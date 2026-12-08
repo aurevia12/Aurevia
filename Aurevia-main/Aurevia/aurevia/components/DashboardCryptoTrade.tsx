@@ -78,7 +78,7 @@ export default function DashboardCryptoTrade({accountMode,cash,onTradeComplete}:
   setSubmitting(true);setError('');setNotice('');
   try{
    const age=Date.now()-Date.parse(selected.liveQuote.updatedAt);
-   if(selected.liveQuote.isStale||age < -5_000||age>30_000)throw new Error('A fresh external market quote is required before submitting this simulated order.');
+   if(selected.liveQuote.isStale||age < -5_000||age>30_000)throw new Error('A fresh external market quote is required before submitting this S2 order.');
    const response=await fetchWithTimeout('/api/orders',{method:'POST',headers:{'content-type':'application/json','Idempotency-Key':window.crypto.randomUUID()},body:JSON.stringify({instrumentId:selected.id,side,type:'MARKET',quantity:amount,expectedPrice:selectedPrice,observedAt:selected.liveQuote.updatedAt})},10_000);
    const result=await response.json();
    if(!response.ok)throw new Error(result.error||'The DEMO order was rejected.');

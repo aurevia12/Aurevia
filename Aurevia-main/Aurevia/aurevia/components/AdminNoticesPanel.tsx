@@ -15,7 +15,7 @@ type Acceptance={id:string;version:string;acceptedAt:string;user:{id:string;name
 type LegalAcceptance={id:string;documentKey:string;version:string;acceptedAt:string;auditMetadata:unknown;user:{id:string;name:string|null;email:string;aureviaExchangeId:string|null}|null};
 type History={id:string;action:string;entityId:string|null;metadata:unknown;createdAt:string;actor:{name:string|null;email:string}|null};
 type Draft={type:NoticeType;title:string;content:string;version:string;visibility:Visibility;requiresReacceptance:boolean;startsAt:string;endsAt:string};
-type ResponseData={notices:Notice[];acceptances:Acceptance[];acceptanceTotal:number;legalAcceptances:LegalAcceptance[];legalAcceptanceTotal:number;acceptancePage:number;acceptancePageSize:number;history:History[]};
+type ResponseData={notices:Notice[];acceptances:Acceptance[];acceptanceTotal:number;legalAcceptances:LegalAcceptance[];legalAcceptanceTotal:number;acceptancePage:number;acceptancePageSize:number;history:History[];currentPolicyVersion:string;outstandingUsers:Array<{id:string;name:string|null;email:string;aureviaExchangeId:string|null}>;outstandingUserTotal:number};
 
 const initialDraft:Draft={type:'ANNOUNCEMENT',title:'',content:'',version:'',visibility:'HIDDEN',requiresReacceptance:false,startsAt:'',endsAt:''};
 
@@ -40,7 +40,7 @@ function formatDate(value:string|null|undefined){
 }
 
 export default function AdminNoticesPanel(){
-	const [data,setData]=useState<ResponseData>({notices:[],acceptances:[],acceptanceTotal:0,legalAcceptances:[],legalAcceptanceTotal:0,acceptancePage:1,acceptancePageSize:50,history:[]});
+	const [data,setData]=useState<ResponseData>({notices:[],acceptances:[],acceptanceTotal:0,legalAcceptances:[],legalAcceptanceTotal:0,acceptancePage:1,acceptancePageSize:50,history:[],currentPolicyVersion:'',outstandingUsers:[],outstandingUserTotal:0});
 	const [draft,setDraft]=useState<Draft>(initialDraft);
 	const [editingId,setEditingId]=useState('');
 	const [acceptancePage,setAcceptancePage]=useState(1);
@@ -123,9 +123,9 @@ export default function AdminNoticesPanel(){
 		{error&&<p className="account-callout mb-3" role="alert">{error}</p>}{message&&<p className="mb-3 text-sm text-profit" role="status">{message}</p>}
 
 		<section className="account-panel p-5">
-			<div className="account-panel-title"><div><h2>{editingId?'Edit draft notice':'Create notice or policy version'}</h2><p className="account-panel-subtitle">Use reviewed legal text only. Policy versions cannot be edited after first publication; create a new version instead.</p></div><FileCheck2 size={18} className="gold"/></div>
+			<div className="account-panel-title"><div><h2>{editingId?'Edit draft notice':'Create notice or policy version'}</h2><p className="account-panel-subtitle">Use reviewed legal text only. Publish the authoritative user agreement as “Aurevia Policies & Conditions” under Terms &amp; Conditions. Its versions cannot be edited after publication; create a new version instead.</p></div><FileCheck2 size={18} className="gold"/></div>
 			<form className="admin-notice-form mt-4" onSubmit={event=>void save(event)}>
-				<label className="account-label">Content type<select className="input" value={draft.type} disabled={Boolean(editingId)} onChange={event=>changeType(event.target.value as NoticeType)}><option value="ANNOUNCEMENT">Announcement</option><option value="TERMS">Terms &amp; Conditions</option><option value="PRIVACY">Privacy Policy</option><option value="RISK_DISCLOSURE">Risk Disclosure</option><option value="AML_KYC">AML/KYC Policy</option><option value="DEPOSIT_WITHDRAWAL">Deposit &amp; Withdrawal Policy</option><option value="PLATFORM_USAGE">Platform Usage Policy</option><option value="COOKIE_POLICY">Cookie Policy</option><option value="TRADING_AGREEMENT">Trading Agreement</option></select></label>
+				<label className="account-label">Content type<select className="input" value={draft.type} disabled={Boolean(editingId)} onChange={event=>changeType(event.target.value as NoticeType)}><option value="ANNOUNCEMENT">Announcement</option><option value="TERMS">Aurevia Policies &amp; Conditions</option><option value="PRIVACY">Privacy Policy</option><option value="RISK_DISCLOSURE">Risk Disclosure</option><option value="AML_KYC">AML/KYC Policy</option><option value="DEPOSIT_WITHDRAWAL">Deposit &amp; Withdrawal Policy</option><option value="PLATFORM_USAGE">Platform Usage Policy</option><option value="COOKIE_POLICY">Cookie Policy</option><option value="TRADING_AGREEMENT">Trading Agreement</option></select></label>
 				<label className="account-label">Visibility<select className="input" value={draft.visibility} onChange={event=>setDraft({...draft,visibility:event.target.value as Visibility})}>{visibilityOptions(draft.type).map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
 				{draft.type!=='ANNOUNCEMENT'&&<label className="account-label">Policy version<input className="input" required maxLength={64} value={draft.version} onChange={event=>setDraft({...draft,version:event.target.value})} placeholder="For example, 2026-11-10"/></label>}
 				<label className="account-label">Title<input className="input" required minLength={3} maxLength={160} value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})}/></label>
@@ -151,6 +151,12 @@ export default function AdminNoticesPanel(){
 					</div>
 				</article>;
 			})}</div>:<p className="account-empty">No managed notices or policy versions exist.</p>}
+		</section>
+
+		<section className="mt-5 account-panel p-5">
+			<div className="account-panel-title"><div><h2>Users needing policy acceptance</h2><p className="account-panel-subtitle">Current required version: {data.currentPolicyVersion||'Loading'} · {data.outstandingUserTotal} active accounts need to accept it.</p></div><ShieldCheck size={18} className="gold"/></div>
+			{data.outstandingUsers.length?<div className="admin-notice-table-wrap"><table className="admin-notice-table"><thead><tr><th>User</th><th>Aurevia ID</th><th>Current version</th></tr></thead><tbody>{data.outstandingUsers.map(user=><tr key={user.id}><td>{user.name||'Account holder'}<small>{user.email}</small></td><td>{user.aureviaExchangeId||'—'}</td><td>{data.currentPolicyVersion}</td></tr>)}</tbody></table></div>:<p className="account-empty mt-3">{data.outstandingUserTotal?'No users shown on this page.':'All active accounts have accepted the current required policy version.'}</p>}
+			{data.outstandingUserTotal>data.outstandingUsers.length&&<p className="mt-3 text-xs muted">Showing {data.outstandingUsers.length} of {data.outstandingUserTotal}. Acceptance enforcement remains active for all accounts.</p>}
 		</section>
 
 		<section className="mt-5 account-panel p-5">

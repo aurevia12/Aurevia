@@ -4,6 +4,7 @@ import {balance,ensureSystemAccount,ensureUserLedger,initializeDemoAccount} from
 import {availableWalletAmount,getWalletReservations,roundWalletAmount} from '@/lib/real-wallet-reservations';
 import {createNotification} from '@/lib/notifications';
 import {db} from '@/lib/db';
+import {assertBankAccountActive} from '@/lib/platform-bank';
 
 type Tx=Prisma.TransactionClient;
 const Decimal=Prisma.Decimal;
@@ -121,6 +122,7 @@ export async function createWalletOperation(tx:Tx,input:{
 	if(!owner||owner.role!=='USER'||owner.status!==UserStatus.ACTIVE||owner.accountRestricted)throw new WalletOperationError('WALLET_ACCOUNT_UNAVAILABLE');
 	if(owner.accountMode!==input.accountMode)throw new WalletOperationError('ACCOUNT_MODE_CHANGED');
 	if(!isUserWalletOperationType(input.type)&&input.type!==WalletOperationType.SCHEDULED_PAYMENT)throw new WalletOperationError('UNSUPPORTED_WALLET_OPERATION');
+	if(input.accountMode===AccountMode.REAL)await assertBankAccountActive(tx,owner.id);
 
 	let counterparty:null|{id:string;accountMode:AccountMode;status:UserStatus;accountRestricted:boolean}=null;
 	let payee:null|{id:string;code:string;name:string;type:WalletPayeeType;currencies:string[];active:boolean}=null;
@@ -130,6 +132,7 @@ export async function createWalletOperation(tx:Tx,input:{
 			throw new WalletOperationError('RECIPIENT_UNAVAILABLE');
 		}
 		if(counterparty.id===owner.id)throw new WalletOperationError('SELF_TRANSFER_NOT_ALLOWED');
+		if(input.accountMode===AccountMode.REAL)await assertBankAccountActive(tx,counterparty.id);
 	}
 	if(input.payeeId){
 		payee=await tx.walletPayee.findUnique({where:{id:input.payeeId},select:{id:true,code:true,name:true,type:true,currencies:true,active:true}});
@@ -205,6 +208,27 @@ export async function createWalletOperation(tx:Tx,input:{
 		entityId:operation.id,
 		metadata:{type:operation.type,accountMode:operation.accountMode,currency:operation.currency,amount:operation.amount.toString(),feeAmount:operation.feeAmount.toString(),reference:operation.reference,ledgerTransactionId:ledgerTransaction.id,payeeId:operation.payeeId,counterpartyUserId:operation.counterpartyUserId,internalOnly:true},
 	}});
+	if(input.accountMode===AccountMode.REAL){
+		const reviewThreshold=(policy?.dailyLimit??defaultPolicy.dailyLimit).times('0.5');
+		if(quote.amount.gte(reviewThreshold)){
+			await tx.bankingReview.create({data:{
+				userId:owner.id,
+				reference:operation.reference,
+				amount:quote.amount,
+				currency:quote.currency,
+				operationType:operation.type,
+				reason:'Large REAL internal payment exceeded 50 percent of the configured daily operation limit.',
+				ledgerTransactionId:ledgerTransaction.id,
+			}});
+			await tx.auditLog.create({data:{
+				actorId:owner.id,
+				action:'BANKING_TRANSACTION_REVIEW_FLAGGED',
+				entity:'BANKING_REVIEW',
+				entityId:operation.reference,
+				metadata:{operationId:operation.id,reference:operation.reference,amount:operation.amount.toString(),currency:operation.currency,reason:'Large internal transaction threshold',internalOnly:true},
+			}});
+		}
+	}
 	if(counterparty){
 		await createNotification(tx,{
 			userId:counterparty.id,
@@ -363,7 +387,7 @@ export async function processDueWalletSchedules(limit=50,now=new Date()){
 				failed++;
 			}
 			const runCount=schedule.runCount+1;
-			const nextRunAt=advanceWalletSchedule(now,schedule.frequency);
+			const nextRunAt=advanceWalletSchedule(schedule.nextRunAt,schedule.frequency);
 			const finished=Boolean((schedule.maximumRuns&&runCount>=schedule.maximumRuns)||(schedule.endsAt&&nextRunAt>schedule.endsAt));
 			await tx.walletSchedule.update({where:{id:schedule.id},data:{runCount,lastExecutedAt:now,nextRunAt,active:!finished}});
 		}

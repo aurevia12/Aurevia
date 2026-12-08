@@ -7,6 +7,7 @@
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
   },
+  "runArgs": ["--group-add=800"],
   "workspaceFolder": "/workspaces/Aurevia/Aurevia-main/Aurevia/aurevia",
   "remoteUser": "node",
   "containerEnv": {

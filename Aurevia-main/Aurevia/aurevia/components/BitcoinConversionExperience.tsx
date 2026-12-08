@@ -94,11 +94,11 @@ export default function BitcoinConversionExperience(){
 				body:JSON.stringify({direction,amount,confirmed:true,referencePrice:String(preview.rate),observedAt:preview.observedAt}),
 			});
 			const payload=await response.json();
-			if(!response.ok)throw new Error(payload.error||'Unable to submit the internal simulated Bitcoin order.');
+			if(!response.ok)throw new Error(payload.error||'Unable to submit the internal S2 Bitcoin order.');
 			setResult(payload as ConversionResult);
 			await load();
 		}catch(exception){
-			setError(exception instanceof Error?exception.message:'Unable to submit the internal simulated Bitcoin order.');
+			setError(exception instanceof Error?exception.message:'Unable to submit the internal S2 Bitcoin order.');
 		}finally{setSubmitting(false);}
 	}
 

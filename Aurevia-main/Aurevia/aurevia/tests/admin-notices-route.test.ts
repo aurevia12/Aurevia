@@ -9,6 +9,7 @@ const mocks=vi.hoisted(()=>({
 	managedNoticeCreate:vi.fn(),
 	managedNoticeUpdateMany:vi.fn(),
 	userFindMany:vi.fn(),
+	userCount:vi.fn(),
 	notificationCreateMany:vi.fn(),
 	notificationFindMany:vi.fn(),
 	pushOutboxCreateMany:vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('@/lib/db',()=>({db:{
 	},
 	termsAcceptance:{findMany:mocks.termsAcceptanceFindMany,count:mocks.termsAcceptanceCount},
 	registrationLegalAcceptance:{findMany:mocks.legalAcceptanceFindMany,count:mocks.legalAcceptanceCount},
+	user:{findMany:mocks.userFindMany,count:mocks.userCount},
 	auditLog:{findMany:mocks.auditLogFindMany},
 	$transaction:mocks.transaction,
 }}));
@@ -62,6 +64,7 @@ beforeEach(()=>{
 	mocks.managedNoticeCreate.mockResolvedValue(draftNotice);
 	mocks.managedNoticeUpdateMany.mockResolvedValue({count:1});
 	mocks.userFindMany.mockResolvedValue([{id:'user-1'},{id:'user-2'}]);
+	mocks.userCount.mockResolvedValue(2);
 	mocks.notificationCreateMany.mockResolvedValue({count:2});
 	mocks.notificationFindMany.mockResolvedValue([{id:'notification-1',userId:'user-1'},{id:'notification-2',userId:'user-2'}]);
 	mocks.pushOutboxCreateMany.mockResolvedValue({count:2});
@@ -98,9 +101,16 @@ describe('admin Notices & Conditions API',()=>{
 		const response=await GET(request('GET'));
 		expect(response.status).toBe(200);
 		expect(response.headers.get('Cache-Control')).toBe('private, no-store');
-		expect(await response.json()).toMatchObject({notices:[],acceptances:[],history:[],acceptanceTotal:0});
+		expect(await response.json()).toMatchObject({notices:[],acceptances:[],history:[],acceptanceTotal:0,currentPolicyVersion:'2026-10-27',outstandingUserTotal:2});
 		expect(mocks.termsAcceptanceFindMany).toHaveBeenCalledWith(expect.objectContaining({take:50,skip:0}));
 		expect(mocks.legalAcceptanceFindMany).toHaveBeenCalledWith(expect.objectContaining({take:50,skip:0}));
+		expect(mocks.userFindMany).toHaveBeenCalledWith(expect.objectContaining({
+			where:expect.objectContaining({AND:expect.arrayContaining([
+				{registrationLegalAcceptances:{none:{documentKey:'TERMS_AND_CONDITIONS',version:'2026-10-27'}}},
+				{termsAcceptances:{none:{version:'2026-10-27'}}},
+			])}),
+			take:50,skip:0,
+		}));
 	});
 
 	it('creates a hidden, disabled draft and records its initial snapshot',async()=>{

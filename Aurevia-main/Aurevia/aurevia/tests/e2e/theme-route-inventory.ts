@@ -10,6 +10,7 @@ export const publicRoutes=[
 	'/legal-centre',
 	'/login',
 	'/platform-usage',
+	'/policies',
 	'/privacy',
 	'/register',
 	'/reset-password',

@@ -582,7 +582,7 @@ export default function Trade() {
     event.preventDefault();
     if (placing||orderOutcomeUnknown) return;
     if(!cur||!executionQuote||!executionQuoteFresh){
-      setMessage({text:accountMode==="REAL"?"A fresh provider market quote is required before submitting this order.":"A fresh simulated market quote is required before submitting this order.",kind:'error'});
+      setMessage({text:accountMode==="REAL"?"A fresh provider market quote is required before submitting this order.":"A fresh S2 market quote is required before submitting this order.",kind:'error'});
       return;
     }
     setPlacing(true);
@@ -669,7 +669,7 @@ export default function Trade() {
     const position=positions.find((item)=>item.id===id);
     if(!position)return;
     if(position.requiresSellOrder){
-      setMessage({text:"This is a retained legacy provider-linked position and is not backed by a matching Aurevia Wallet asset. It cannot be closed as an internal simulated wallet order.",kind:'error'});
+      setMessage({text:"This is a retained legacy provider-linked position and is not backed by a matching Aurevia Wallet asset. It cannot be closed as an internal S2 wallet order.",kind:'error'});
       return;
     }
     const r = await fetchWithTimeout("/api/positions", {
@@ -757,8 +757,8 @@ export default function Trade() {
                     {(book.source||book.quoteSource)&&<p className="muted">{book.source?`Top-of-book source: ${book.source}`:`Market quote source: ${book.quoteSource}`}{formatBookUpdate(book.updatedAt)?` · ${book.timestampKind==='OBSERVED'?'Observed':'Provider time'} ${formatBookUpdate(book.updatedAt)}`:''}</p>}
                     {book.error&&<div className="trade-inline-notice" role="status"><span>{book.error}</span><button type="button" aria-label="Dismiss market data notice" onClick={()=>setBook(current=>({...current,error:undefined}))}><X size={15}/></button></div>}
                   </div>
-                  :<div className="trade-demo-book mt-3 text-xs" aria-label="Simulated DEMO order book">
-                  <div className="trade-demo-book-heading"><span>SELL ORDERS</span><span>DEMO · SIMULATED</span></div>
+                  :<div className="trade-demo-book mt-3 text-xs" aria-label="S2 DEMO order book">
+                  <div className="trade-demo-book-heading"><span>SELL ORDERS</span><span>S2 · DEMO</span></div>
                   {book.asks
                     ?.slice()
                     .reverse()
@@ -770,7 +770,7 @@ export default function Trade() {
                         <span>{x.price.toFixed(6)}</span><span>{x.quantity}</span>
                       </div>
                     ))}
-                  <div className="trade-demo-book-heading trade-demo-book-bids"><span>BUY ORDERS</span><span>DEMO · SIMULATED</span></div>
+                  <div className="trade-demo-book-heading trade-demo-book-bids"><span>BUY ORDERS</span><span>S2 · DEMO</span></div>
                   {book.bids?.map((x) => (
                     <div
                       key={x.price}
@@ -785,7 +785,7 @@ export default function Trade() {
             </div>
           </section>
           <section ref={orderTicketRef} id="trade-order-ticket" className="trade-ticket-card card p-5">
-            <div className="account-panel-title"><div><h2>{translate('orderTicket')}</h2><p className="account-panel-subtitle">{accountMode==='REAL'?'Aurevia internal simulated execution':'DEMO practice order'}</p></div></div>
+            <div className="account-panel-title"><div><h2>{translate('orderTicket')}</h2><p className="account-panel-subtitle">{accountMode==='REAL'?'Aurevia internal S2 execution':'S2 · DEMO practice order'}</p></div></div>
             <form onSubmit={place} className="space-y-3">
               <fieldset className="space-y-3" disabled={placing||orderOutcomeUnknown}>
               <div className="grid grid-cols-2 gap-2" role="group" aria-label={translate('orderSide')}>
@@ -812,8 +812,8 @@ export default function Trade() {
               <label className="account-label">Order amount (USD)<input className="input" type="number" min={side==="BUY"?MINIMUM_ORDER_NOTIONAL_USD:"0.00000001"} step={side==="BUY"?"0.01":"any"} inputMode="decimal" required value={orderAmount} onChange={(event) => setOrderAmount(event.target.value)} placeholder="50.00"/></label>
               <p className="trade-estimate-note">{side==="BUY"?"Minimum $50.":"Partial sells must be at least $50; full available-asset sales may be smaller. Sell quantity is capped at available holdings."} Estimated quantity: {requestedQuantity.toLocaleString(undefined,{maximumFractionDigits:10})} {selectedBaseCurrency}.</p>
               {type !== "MARKET" && <label className="account-label">{type === "STOP" ? translate('stopPrice') : translate('limitPrice')}<input className="input" type="number" min="0.00000001" step="any" inputMode="decimal" required value={price} onChange={(event) => setPrice(event.target.value)} placeholder="0.00"/></label>}
-              <div className="trade-estimate" aria-live="polite"><div><span>Available Aurevia wallet · {accountMode} · {accountMode==='REAL'?tradeWalletCurrency:'USD'}</span><b>{availableTradeBalance===null?"Loading…":formatWalletAmount(availableTradeBalance,accountMode==='REAL'?tradeWalletCurrency:'USD')}</b></div>{accountMode==='REAL'&&<><div><span>Reserved {side==='BUY'?'funds':'assets'} · {tradeWalletCurrency}</span><b>{formatWalletAmount(reservedTradeBalance,tradeWalletCurrency)}</b></div><div><span>Available to trade · {tradeWalletCurrency}</span><b>{formatWalletAmount(availableTradeBalance,tradeWalletCurrency)}</b></div>{side==='SELL'&&<div><span>Available quantity to sell</span><b>{availableSellQuantity.toLocaleString(undefined,{maximumFractionDigits:8})} {tradeWalletCurrency}</b></div>}<div><span>Provider {side==='BUY'?'ask':'bid'} · internal simulated price</span><b>{formatWalletAmount(estimatedPrice,selectedQuoteCurrency)}</b></div></>}<div><span>{side==='BUY'?'Estimated required funds':'Estimated net proceeds'} · {accountMode==='REAL'?selectedQuoteCurrency:'USD'}</span><b>{formatWalletAmount(estimatedTradeValue,accountMode==='REAL'?selectedQuoteCurrency:'USD')}</b></div><div><span>{translate('estimatedFee')}</span><b>{cur?.takerFee===undefined?"Not configured":formatWalletAmount(estimatedFee,accountMode==='REAL'?selectedQuoteCurrency:'USD')}</b></div></div>
-              <p className="trade-estimate-note">{accountMode==='REAL'?"Orders use Aurevia's internal simulated trading engine; no external exchange order is placed.":'Quotes, order matching, positions, and P/L are for practice and isolated to your DEMO account.'}</p>
+              <div className="trade-estimate" aria-live="polite"><div><span>Available Aurevia wallet · {accountMode} · {accountMode==='REAL'?tradeWalletCurrency:'USD'}</span><b>{availableTradeBalance===null?"Loading…":formatWalletAmount(availableTradeBalance,accountMode==='REAL'?tradeWalletCurrency:'USD')}</b></div>{accountMode==='REAL'&&<><div><span>Reserved {side==='BUY'?'funds':'assets'} · {tradeWalletCurrency}</span><b>{formatWalletAmount(reservedTradeBalance,tradeWalletCurrency)}</b></div><div><span>Available to trade · {tradeWalletCurrency}</span><b>{formatWalletAmount(availableTradeBalance,tradeWalletCurrency)}</b></div>{side==='SELL'&&<div><span>Available quantity to sell</span><b>{availableSellQuantity.toLocaleString(undefined,{maximumFractionDigits:8})} {tradeWalletCurrency}</b></div>}<div><span>Provider {side==='BUY'?'ask':'bid'} · S2 indicative price</span><b>{formatWalletAmount(estimatedPrice,selectedQuoteCurrency)}</b></div></>}<div><span>{side==='BUY'?'Estimated required funds':'Estimated net proceeds'} · {accountMode==='REAL'?selectedQuoteCurrency:'USD'}</span><b>{formatWalletAmount(estimatedTradeValue,accountMode==='REAL'?selectedQuoteCurrency:'USD')}</b></div><div><span>{translate('estimatedFee')}</span><b>{cur?.takerFee===undefined?"Not configured":formatWalletAmount(estimatedFee,accountMode==='REAL'?selectedQuoteCurrency:'USD')}</b></div></div>
+              <p className="trade-estimate-note">{accountMode==='REAL'?"Orders use Aurevia's internal S2 trading engine; no external exchange order is placed.":'S2 quotes, order matching, positions, and P/L are for practice and isolated to your DEMO account.'}</p>
               <button type="submit" disabled={placing||orderOutcomeUnknown||!selected||!cur||!executionQuoteFresh||!Number.isFinite(orderAmountUsd)||(side==="BUY"&&orderAmountUsd<MINIMUM_ORDER_NOTIONAL_USD)||(side==="SELL"&&orderAmountUsd<MINIMUM_ORDER_NOTIONAL_USD&&requestedQuantity<availableSellQuantity)||!requestedQuantity||requestedQuantity>1_000_000_000} className="btn w-full bg-gold text-black disabled:opacity-50">{placing?translate('submittingOrder'):translate('placeOrder',{side})}</button>
               </fieldset>
               {message&&<div className={`trade-message is-${message.kind}`} role={message.kind==='error'?'alert':'status'}><span className="trade-message-icon">{message.kind==='success'?<CheckCircle2 size={17}/>:<AlertCircle size={17}/>}</span><p>{message.text}</p>{orderOutcomeUnknown?<button type="button" className="trade-message-reload" aria-label="Reload and check order status" onClick={()=>window.location.reload()}>Reload</button>:<button type="button" aria-label="Dismiss message" onClick={()=>setMessage(null)}><X size={16}/></button>}</div>}

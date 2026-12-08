@@ -1,10 +1,10 @@
 export const REGISTRATION_LEGAL_DOCUMENTS=[
-	{key:'TERMS_AND_CONDITIONS',title:'Terms & Conditions',href:'/terms',version:'terms'},
+	{key:'TERMS_AND_CONDITIONS',title:'Aurevia Policies & Conditions',href:'/policies',version:'terms'},
 	{key:'PRIVACY_POLICY',title:'Privacy Policy',href:'/privacy',version:'privacy'},
 	{key:'RISK_DISCLOSURE',title:'Risk Disclosure',href:'/risk-disclosure',version:'2026-10-27'},
-	{key:'AML_KYC_POLICY',title:'AML/KYC Policy',href:'/aml-kyc',version:'2026-11-15-v1'},
-	{key:'DEPOSIT_WITHDRAWAL_POLICY',title:'Deposit & Withdrawal Policy',href:'/deposit-withdrawal-policy',version:'2026-11-15-v1'},
-	{key:'PLATFORM_USAGE_POLICY',title:'Platform Usage Policy',href:'/platform-usage',version:'2026-11-15-v1'},
+	{key:'AML_KYC_POLICY',title:'Identity and account review',href:'/aml-kyc',version:'2026-11-15-v1'},
+	{key:'DEPOSIT_WITHDRAWAL_POLICY',title:'Deposits and withdrawals',href:'/deposit-withdrawal-policy',version:'2026-11-15-v1'},
+	{key:'PLATFORM_USAGE_POLICY',title:'Platform usage',href:'/platform-usage',version:'2026-11-15-v1'},
 ] as const;
 
 export type RegistrationLegalDocumentKey=typeof REGISTRATION_LEGAL_DOCUMENTS[number]['key'];

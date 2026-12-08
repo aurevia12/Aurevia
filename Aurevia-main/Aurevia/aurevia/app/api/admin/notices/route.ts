@@ -7,6 +7,7 @@ import {isSameOriginRequest} from '@/lib/push-notifications';
 import {jsonSafe} from '@/lib/serializers';
 import {activePolicyWhere} from '@/lib/managed-notice-policy';
 import {deliverNoticeToActiveUsers} from '@/lib/managed-notice-delivery';
+import {CURRENT_TERMS_VERSION} from '@/lib/policy-consent';
 
 export const dynamic='force-dynamic';
 const privateHeaders={'Cache-Control':'private, no-store'};
@@ -116,7 +117,21 @@ export async function GET(request:Request){
 				'Cache-Control':'private, no-store',
 			}});
 		}
-		const [notices,acceptances,acceptanceTotal,legalAcceptances,legalAcceptanceTotal,history]=await Promise.all([
+		const currentTerms=await db.managedNotice.findFirst({
+			where:activePolicyWhere(ManagedNoticeType.TERMS,NoticeVisibility.MANDATORY_ACCEPTANCE),
+			orderBy:[{publishedAt:'desc'},{createdAt:'desc'}],
+			select:{version:true,requiresReacceptance:true},
+		});
+		const currentPolicyVersion=currentTerms?.version||CURRENT_TERMS_VERSION;
+		const outstandingUsersWhere:Prisma.UserWhereInput={
+			status:'ACTIVE',
+			role:{in:['USER','ADMIN']},
+			AND:[
+				{registrationLegalAcceptances:{none:{documentKey:'TERMS_AND_CONDITIONS',version:currentPolicyVersion}}},
+				{termsAcceptances:{none:{version:currentPolicyVersion}}},
+			],
+		};
+		const [notices,acceptances,acceptanceTotal,legalAcceptances,legalAcceptanceTotal,history,outstandingUsers,outstandingUserTotal]=await Promise.all([
 			db.managedNotice.findMany({
 				include:{
 					createdBy:{select:{id:true,name:true,email:true}},
@@ -145,8 +160,19 @@ export async function GET(request:Request){
 				orderBy:{createdAt:'desc'},
 				take:200,
 			}),
+			!currentTerms||currentTerms.requiresReacceptance
+				?db.user.findMany({where:outstandingUsersWhere,select:{id:true,name:true,email:true,aureviaExchangeId:true},orderBy:{createdAt:'asc'},skip:(requestedPage-1)*acceptancePageSize,take:acceptancePageSize})
+				:Promise.resolve([]),
+			!currentTerms||currentTerms.requiresReacceptance
+				?db.user.count({where:outstandingUsersWhere})
+				:Promise.resolve(0),
 		]);
-		return NextResponse.json(jsonSafe({notices,acceptances,acceptanceTotal,legalAcceptances,legalAcceptanceTotal,acceptancePage:requestedPage,acceptancePageSize,history}),{headers:privateHeaders});
+		return NextResponse.json(jsonSafe({
+			notices,acceptances,acceptanceTotal,legalAcceptances,legalAcceptanceTotal,acceptancePage:requestedPage,
+			acceptancePageSize,history,currentPolicyVersion,
+			outstandingUsers:currentTerms?.requiresReacceptance===false?[]:outstandingUsers,
+			outstandingUserTotal:currentTerms?.requiresReacceptance===false?0:outstandingUserTotal,
+		}),{headers:privateHeaders});
 	}catch(error){return errorResponse(error)}
 }
 

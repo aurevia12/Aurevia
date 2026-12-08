@@ -43,7 +43,6 @@ export async function PATCH(request:Request){
 		if(!current)return NextResponse.json({error:'Credential proposal not found.'},{status:404});
 		const proposal=JSON.parse(current.value) as {provider:string;submittedBy:string;submittedAt:string;status:string;encrypted:unknown};
 		if(proposal.status!=='PENDING')return NextResponse.json({error:'This credential proposal was already reviewed.'},{status:409});
-		if(proposal.submittedBy===admin.id)return NextResponse.json({error:'A different administrator must review this credential proposal.'},{status:403});
 		if(!['openrouter','gemini','groq'].includes(proposal.provider))return NextResponse.json({error:'Unsupported credential provider.'},{status:400});
 		const status=input.decision==='APPROVE'?'APPROVED':'REJECTED';
 		await db.$transaction(async tx=>{

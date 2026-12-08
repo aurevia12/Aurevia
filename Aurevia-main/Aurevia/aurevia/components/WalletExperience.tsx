@@ -18,6 +18,7 @@ import {getFundingStatusNotice} from '@/lib/funding-status-notice';
 import {openPrivateFile} from '@/lib/private-file-client';
 import {useSearchParams} from 'next/navigation';
 import {fetchWithTimeout} from '@/lib/client-fetch';
+import {removeSimulatedLabels} from '@/lib/display-copy';
 
 type FundingRecord={id:string;type:'DEPOSIT'|'WITHDRAWAL';method:string;amount:number|string;creditedAmount?:number|string|null;creditedCurrency?:string|null;feeAmount?:number|string|null;feePercent?:number|string|null;currency:string;status:string;accountMode:'DEMO'|'REAL';createdAt:string;reviewedAt?:string|null;verifiedAt?:string|null;settledAt?:string|null;settlementReference?:string|null;processingReference?:string|null;processingConfirmedAt?:string|null;withdrawalDestinationId?:string|null;withdrawalDestination?:{nickname:string;countryCode:string;network:string|null;asset:string|null;maskedLabel:string}|null;reviewedBy?:{name:string|null;email:string}|null;transactionReference?:string|null;referenceInfo?:string|null;senderInfo?:string|null;destinationInfo?:string|null;beneficiaryInfo?:string|null;note?:string|null;adminNote?:string|null;previousBalance?:string|null;resultingBalance?:string|null;hasReceipt?:boolean;network?:string|null;user?:{name:string|null;email:string}};
 type LedgerReceipt={id:string;reference:string;description:string;type:'CREDIT'|'DEBIT';amount:number|string;currency:string;createdAt:string};
@@ -37,8 +38,8 @@ const receiptStatus=(status:string):ReceiptData['status']=>{
 };
 const reserves=['PENDING','PENDING_REVIEW','APPROVED','PROCESSING'];
 const formatFundingMethodLabel=(method:string)=>{
-	const value=String(method||'');
-	return value.replace(/^Internal\s+simulated\b/i,'Internal').replace(/^Admin configured\s+/i,'Administrator ').replace(/\s+REAL deposit$/i,' Real Account deposit').replace(/\bsimulated\b/gi,'').replace(/\s+/g,' ').trim();
+	const value=removeSimulatedLabels(String(method||''));
+	return value.replace(/^Admin configured\s+/i,'Administrator ').replace(/\s+REAL deposit$/i,' Real Account deposit').replace(/\s+/g,' ').trim();
 };
 const withdrawalEligibilityMessage=(issue:ReturnType<typeof getWithdrawalEligibilityIssue>)=>{
 	if(issue==='BELOW_MINIMUM')return `Minimum withdrawal: ${money(MIN_REAL_WITHDRAWAL_USD,'USD')}. No separate fee is required.`;
@@ -347,7 +348,7 @@ export default function WalletExperience(){
 				<div className="text-xs uppercase tracking-[0.18em] text-emerald-200/80">Internal {data.accountMode} balance · {displayCurrency} display</div>
 				<div className={`wallet-balance-value mt-2 text-3xl font-semibold text-white${walletLoading&&!hasWalletData?' is-loading':''}`}>{walletLoading&&!hasWalletData?<span className="wallet-balance-skeleton" aria-label="Loading wallet balance"/>:!hasWalletData||data.balance===null?'Unavailable':balanceVisible?displayMoney(Number(data.balance)):`•••••• ${displayCurrency}`}</div>
 				<div className="mt-1 text-sm text-slate-300">{displayCurrency==='USD'?'Account balance':'Approximate · USD ledger'}</div>
-				{data.accountMode==='REAL'&&<div className="mt-3 border-t border-white/10 pt-3 text-sm text-slate-300">Available for internal withdrawal after reservations and simulated-profit exclusions: <b className="text-white">{!hasWalletData||data.withdrawableBalance===null||data.withdrawableBalance===undefined?'Unavailable':balanceVisible?money(Number(data.withdrawableBalance),'USD'):'•••••• USD'}</b><p className="mt-1 text-xs muted">Simulated trading and investment profits cannot be withdrawn. Approval reserves eligible funds; an administrator posts the final debit to Aurevia’s internal ledger. No external payout occurs.</p></div>}
+				{data.accountMode==='REAL'&&<div className="mt-3 border-t border-white/10 pt-3 text-sm text-slate-300">Available for internal withdrawal after reservations and S2-profit exclusions: <b className="text-white">{!hasWalletData||data.withdrawableBalance===null||data.withdrawableBalance===undefined?'Unavailable':balanceVisible?money(Number(data.withdrawableBalance),'USD'):'•••••• USD'}</b><p className="mt-1 text-xs muted">S2 trading and investment profits cannot be withdrawn. Approval reserves eligible funds; an administrator posts the final debit to Aurevia’s internal ledger. No external payout occurs.</p></div>}
 			</div>
 			<p className="wallet-demo-note">{hasWalletData?translate('walletDemoNote'):'Balance could not be retrieved. No balance is assumed.'}</p>
 			<div className="wallet-currency-list">{data.balances.filter(item=>item.currency!=='BTC').map(item=><span key={item.currency}>{balanceVisible?money(Number(item.balance),item.currency):`${item.currency} ••••••`}</span>)}</div>

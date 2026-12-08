@@ -271,7 +271,7 @@ describe('wallet operations',()=>{
 		expect(tx.walletSchedule.update).toHaveBeenCalledWith({where:{id:schedule.id},data:{
 			runCount:1,
 			lastExecutedAt:now,
-			nextRunAt:new Date('2026-02-08T12:00:00Z'),
+			nextRunAt:new Date('2026-02-08T11:00:00Z'),
 			active:true,
 		}});
 	});

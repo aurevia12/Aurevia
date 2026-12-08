@@ -1,7 +1,6 @@
 'use client';
 
 import {type FormEvent,useCallback,useEffect,useState} from 'react';
-import {useSession} from 'next-auth/react';
 import {Download,Landmark,RefreshCw,ShieldCheck,UsersRound} from 'lucide-react';
 import AdminNav from '@/components/AdminNav';
 
@@ -17,7 +16,6 @@ const readable=(value:string)=>value.replaceAll('_',' ').toLowerCase().replace(/
 const initialForm:OperationForm={type:'TREASURY_FUNDING',direction:'INCREASE',userId:'',amount:'',sourceClassification:'AUTHORIZED_CAPITAL',reason:''};
 
 export default function AdminBankPage(){
-	const {data:session}=useSession();
 	const [data,setData]=useState<AdminBankData|null>(null);
 	const [searchInput,setSearchInput]=useState('');
 	const [search,setSearch]=useState('');
@@ -161,7 +159,7 @@ export default function AdminBankPage(){
 					<label className="account-label">Amount (USD)<input className="input mt-1" required type="number" min="0.01" step="0.01" value={form.amount} onChange={event=>updateForm('amount',event.target.value)}/></label>
 					<label className="account-label">Source / category<input className="input mt-1" required minLength={2} maxLength={64} value={form.sourceClassification} onChange={event=>updateForm('sourceClassification',event.target.value)}/></label>
 					<label className="account-label sm:col-span-2">Reason<textarea className="input mt-1 min-h-20" required minLength={3} maxLength={300} value={form.reason} onChange={event=>updateForm('reason',event.target.value)}/></label>
-					<button className="btn min-h-11 bg-gold text-black sm:col-span-2" type="submit" disabled={busy||loading||walletOperation&&!form.userId}>{busy?'Submitting…':'Submit for second-admin approval'}</button>
+					<button className="btn min-h-11 bg-gold text-black sm:col-span-2" type="submit" disabled={busy||loading||walletOperation&&!form.userId}>{busy?'Submitting…':'Submit for administrator review'}</button>
 					<p className="sm:col-span-2 text-xs muted">Treasury entries are internal accounting records only. They are not external-funds evidence and do not initiate a bank transfer.</p>
 				</form>
 
@@ -181,8 +179,8 @@ export default function AdminBankPage(){
 			</section>
 
 			<section className="card mt-5 p-5">
-				<div><span className="account-kicker">SEPARATION OF DUTIES</span><h2 className="mt-1 text-lg font-semibold">Awaiting a second administrator</h2></div>
-				{data?.pendingOperations.length?<ul className="mt-4 divide-y divide-white/10">{data.pendingOperations.map(operation=><li key={operation.id} className="flex flex-wrap items-center justify-between gap-4 py-4"><div className="min-w-60 flex-1"><b>{readable(operation.type)} · {money(operation.amount)}</b><p className="mt-1 text-xs muted">{operation.user?.email||'Treasury'} · {operation.sourceClassification} · {operation.reason}</p><p className="mt-1 font-mono text-xs muted">{operation.reference} · requested by {operation.initiatedBy?.name||operation.initiatedBy?.email||'Unavailable admin'}</p></div><div className="flex gap-2"><button className="btn bg-profit text-black" type="button" disabled={busy||operation.initiatedById===session?.user?.id} title={operation.initiatedById===session?.user?.id?'A different administrator must approve this request.':'Approve and post atomically'} onClick={()=>void reviewOperation(operation.id,'APPROVE')}>Approve & post</button><button className="btn bg-white/10" type="button" disabled={busy||operation.initiatedById===session?.user?.id} title="A different administrator must review this request." onClick={()=>void reviewOperation(operation.id,'REJECT')}>Reject</button></div></li>)}</ul>:<p className="mt-4 text-sm muted">No operations are awaiting approval.</p>}
+				<div><span className="account-kicker">AUTHORIZED ADMINISTRATOR</span><h2 className="mt-1 text-lg font-semibold">Awaiting administrator review</h2></div>
+				{data?.pendingOperations.length?<ul className="mt-4 divide-y divide-white/10">{data.pendingOperations.map(operation=><li key={operation.id} className="flex flex-wrap items-center justify-between gap-4 py-4"><div className="min-w-60 flex-1"><b>{readable(operation.type)} · {money(operation.amount)}</b><p className="mt-1 text-xs muted">{operation.user?.email||'Treasury'} · {operation.sourceClassification} · {operation.reason}</p><p className="mt-1 font-mono text-xs muted">{operation.reference} · submitted by {operation.initiatedBy?.name||operation.initiatedBy?.email||'Administrator'}</p></div><div className="flex gap-2"><button className="btn bg-profit text-black" type="button" disabled={busy} title="Approve and post atomically" onClick={()=>void reviewOperation(operation.id,'APPROVE')}>Approve & post</button><button className="btn bg-white/10" type="button" disabled={busy} onClick={()=>void reviewOperation(operation.id,'REJECT')}>Reject</button></div></li>)}</ul>:<p className="mt-4 text-sm muted">No operations are awaiting approval.</p>}
 			</section>
 
 			<section className="card mt-5 p-5"><div><span className="account-kicker">AUDIT TRAIL</span><h2 className="mt-1 text-lg font-semibold">Treasury and account operations</h2></div>

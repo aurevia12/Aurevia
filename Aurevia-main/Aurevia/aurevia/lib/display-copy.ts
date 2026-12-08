@@ -1,8 +1,6 @@
 export function removeSimulatedLabels(value:string){
-	if(/\bREAL\b/i.test(value))return value;
 	return value
-		.replace(/(^|[^a-z])simulating(?=$|[^a-z])/gi,'$1running in DEMO mode')
-		.replace(/(^|[^a-z])simulations(?=$|[^a-z])/gi,'$1practice sessions')
-		.replace(/(^|[^a-z])simulation(?=$|[^a-z])/gi,'$1practice')
-		.replace(/(^|[^a-z])simulated(?=$|[^a-z])/gi,'$1DEMO');
+		.replace(/\bsimulating\b/gi,'using S2')
+		.replace(/\bsimulations?\b/gi,'S2')
+		.replace(/\bsimulated\b/gi,'S2');
 }

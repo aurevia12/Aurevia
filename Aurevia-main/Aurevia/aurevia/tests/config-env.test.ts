@@ -39,6 +39,14 @@ describe('canonical environment configuration',()=>{
     expect(JSON.stringify(getPublicConfiguration(source))).not.toContain(legacyServiceRoleJwt);
   });
 
+  it('keeps crypto automatic crediting disabled by default and rejects explicit enablement',()=>{
+    expect(getServerConfiguration(source).crypto.autoCreditEnabled).toBe(false);
+    expect(validateServerConfiguration(getServerConfiguration({
+      ...source,
+      CRYPTO_AUTO_CREDIT_ENABLED:'true',
+    }))).toContain('CRYPTO_AUTO_CREDIT_ENABLED must remain false');
+  });
+
   it('accepts only known secure Frankfurter API base URLs',()=>{
     expect(normalizeFrankfurterApiUrl('https://api.frankfurter.dev/v2')).toBe('https://api.frankfurter.dev/v2');
     expect(normalizeFrankfurterApiUrl('https://api.frankfurter.app')).toBe('https://api.frankfurter.app');

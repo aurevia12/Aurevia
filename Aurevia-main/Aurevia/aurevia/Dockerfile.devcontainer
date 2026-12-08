@@ -10,6 +10,9 @@ WORKDIR /opt/aurevia/toolchain
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates git openssh-client \
 	&& rm -rf /var/lib/apt/lists/*
+# Match the Codespaces-provided Docker socket group without changing socket permissions.
+RUN if ! getent group 800 >/dev/null; then groupadd --gid 800 docker-host; fi \
+	&& usermod --append --groups "$(getent group 800 | cut -d: -f1)" node
 
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev

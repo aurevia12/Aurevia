@@ -20,6 +20,9 @@ export type ServerConfiguration = {
     marketTickMs: number;
     nodeEnv: string;
   };
+  crypto: {
+    autoCreditEnabled: boolean;
+  };
   supabase: {
     url: string;
     anonymousKey: string;
@@ -358,6 +361,9 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
       marketTickMs: Math.max(1000, numberEnv('MARKET_TICK_MS', 1000, source)),
       nodeEnv: source.NODE_ENV?.trim() || 'development',
     },
+    crypto: {
+      autoCreditEnabled: booleanEnv('CRYPTO_AUTO_CREDIT_ENABLED', source),
+    },
     supabase: {
       url: supabaseUrl,
       anonymousKey: supabasePublicApiKey(source),
@@ -481,6 +487,7 @@ export function validateServerConfiguration(config: ServerConfiguration): string
   if(!config.marketData.massiveApiBaseUrlValid)issues.push('MASSIVE_API_BASE_URL must be https://api.massive.com');
   if(!config.marketData.frankfurterApiUrlValid)issues.push('FRANKFURTER_API_URL must use a supported Frankfurter HTTPS endpoint');
   if(config.kyc.engine!=='internal')issues.push('AUREVIA_KYC_ENGINE must be internal');
+  if(config.crypto.autoCreditEnabled)issues.push('CRYPTO_AUTO_CREDIT_ENABLED must remain false');
   return issues;
 }
 

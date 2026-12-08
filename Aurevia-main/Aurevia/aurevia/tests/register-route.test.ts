@@ -51,10 +51,6 @@ const payload={
 	legalAcceptances:[
 		{documentKey:'TERMS_AND_CONDITIONS',version:'2026-10-27'},
 		{documentKey:'PRIVACY_POLICY',version:'privacy'},
-		{documentKey:'RISK_DISCLOSURE',version:'2026-10-27'},
-		{documentKey:'AML_KYC_POLICY',version:'2026-11-15-v1'},
-		{documentKey:'DEPOSIT_WITHDRAWAL_POLICY',version:'2026-11-15-v1'},
-		{documentKey:'PLATFORM_USAGE_POLICY',version:'2026-11-15-v1'},
 	],
 	website:'',
 };

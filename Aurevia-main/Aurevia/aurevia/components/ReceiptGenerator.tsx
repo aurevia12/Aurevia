@@ -106,7 +106,7 @@ export default function ReceiptGenerator({receipt}:{receipt:ReceiptData}){
 	const transactionLabel=kind==='CREDIT'?'Account credit':kind==='DEBIT'?'Account debit':kind==='WITHDRAWAL'?'Withdrawal':'Deposit';
 	const recipientName=currentReceipt.recipientName||currentReceipt.destinationName||(isWithdrawal&&!internalWithdrawal?'Legacy saved destination':'Aurevia internal ledger');
 	const recipientNumber=currentReceipt.recipientNumber||currentReceipt.destinationNumber||(isWithdrawal&&!internalWithdrawal?'Historical details masked':'Internal ledger entry');
-	const gateway=currentReceipt.gateway||(currentReceipt.accountMode==='REAL'?'Internal Aurevia ledger':'DEMO practice ledger');
+	const gateway=currentReceipt.gateway||(currentReceipt.accountMode==='REAL'?'Internal Aurevia ledger':'S2 · DEMO practice ledger');
 	const fileName=`aurevia-${kind.toLowerCase()}-${currentReceipt.status.toLowerCase()}-${currentReceipt.id}`;
 	const numericAmount=Number(currentReceipt.amount);
 	const numericFee=currentReceipt.fee===null||currentReceipt.fee===undefined?null:Number(currentReceipt.fee);
@@ -244,7 +244,7 @@ export default function ReceiptGenerator({receipt}:{receipt:ReceiptData}){
 				</section>
 				<footer className="receipt-footer">
 					<div className="receipt-seal" aria-label="Aurevia Exchange seal"><Image src="/aurevia-logo.png" alt="" width={44} height={44}/><span>AUREVIA<br/>EXCHANGE</span></div>
-					<small>{currentReceipt.accountMode==='REAL'?'REAL · INTERNAL LEDGER RECORD':currentReceipt.accountMode==='DEMO'?'DEMO · VIRTUAL ACCOUNT RECORD':'AUREVIA ACCOUNT RECORD'}</small>
+					<small>{currentReceipt.accountMode==='REAL'?'REAL · INTERNAL LEDGER RECORD':currentReceipt.accountMode==='DEMO'?'S2 · DEMO VIRTUAL ACCOUNT RECORD':'AUREVIA ACCOUNT RECORD'}</small>
 				</footer>
 			</div>
 		</article>

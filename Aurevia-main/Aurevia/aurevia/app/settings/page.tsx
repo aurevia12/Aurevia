@@ -103,7 +103,8 @@ export default function Settings(){
 			{label:'Transaction history',description:'View wallet deposits and withdrawals',href:'/wallet/transactions',icon:Download},
 		]},
 		{title:'More',tone:'more',links:[
-		{label:'Legal Centre',description:'Policies, version history, and acceptance records',href:'/legal-centre',icon:FileText},
+		{label:'Policies & Conditions',description:'Read the current platform policy',href:'/policies',icon:FileText},
+		{label:'Legal Centre',description:'Policy version history and acceptance records',href:'/legal-centre',icon:FileText},
 			{label:'Community finance',description:'Campaign contributions and loan eligibility',href:'/community',icon:HeartHandshake},
 			{label:'Explore markets',description:'Browse supported exchange markets',href:'/markets',icon:Store},
 			{label:'Support',description:'Get help with your account',href:'/support',icon:ShieldCheck},

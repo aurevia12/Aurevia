@@ -5,7 +5,7 @@ import Nav from '@/components/Nav';
 
 type Section={title:string;content:ReactNode};
 
-export default function InfoPage({eyebrow,title,lead,sections,updated='September 30, 2026',importantNote='DEMO activity is for practice. REAL orders use Aurevia Wallet funds and internal simulated execution; they are not sent to an external exchange. Wallet funding and withdrawal requests remain Aurevia ledger records.'}:{eyebrow:string;title:string;lead:string;sections:Section[];updated?:string;importantNote?:string}){
+export default function InfoPage({eyebrow,title,lead,sections,updated='September 30, 2026',importantNote=''}:{eyebrow:string;title:string;lead:string;sections:Section[];updated?:string;importantNote?:string}){
   return <><Nav/><main className="info-page">
     <Link href="/" className="info-back"><ArrowLeft size={14}/> Back to Aurevia Exchange</Link>
     <header className="info-header"><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p>{lead}</p><span>Platform information · Updated {updated}</span></header>

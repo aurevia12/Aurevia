@@ -45,7 +45,7 @@ export default function DashboardExperience(){
       <Metric icon={CircleDollarSign} label={translate('portfolioValue')} value={money(locale,data.portfolioValue)} detail={isDemo?translate('cashPlus'):translate('postedCash')} tone="gold"/>
       <Metric icon={WalletCards} label={translate('availableCash')} value={money(locale,data.cash)} detail={translate('buyPower')} tone="green"/>
       <Metric icon={Building2} label={translate('investedAmount')} value={money(locale,data.invested)} detail={translate('reservedDemo')} tone="blue"/>
-      <Metric icon={TrendingUp} label={isDemo?'DEMO position P/L':'Open-position P/L'} value={signed(locale,data.unrealized)} detail={data.unrealized===null?'A current market price is unavailable':data.usesInternalPriceMarks?'Indicative Aurevia simulated marks':'Current open positions'} tone={totalPnl===null?'gold':totalPnl>=0?'green':'red'}/>
+      <Metric icon={TrendingUp} label={isDemo?'DEMO position P/L':'Open-position P/L'} value={signed(locale,data.unrealized)} detail={data.unrealized===null?'A current market price is unavailable':data.usesInternalPriceMarks?'Indicative Aurevia S2 marks':'Current open positions'} tone={totalPnl===null?'gold':totalPnl>=0?'green':'red'}/>
       <Metric icon={Landmark} label={translate('openPositions')} value={String(data.activePositions)} detail={isDemo?translate('simulatedPositions'):'Account positions'} tone="gold"/>
     </section>
     <DashboardCryptoTrade accountMode={mode} cash={data.cash} onTradeComplete={load}/>

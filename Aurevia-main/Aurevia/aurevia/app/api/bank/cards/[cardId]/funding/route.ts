@@ -40,6 +40,9 @@ export async function POST(request:Request,{params}:Params){
 				update:{},
 				create:{userId:user.id,accountMode:AccountMode.REAL,code:`CARD:${card.id}:REAL:USD`,name:`Aurevia internal card ${card.referenceNumber}`,currency:'USD'},
 			});
+			for(const accountId of [wallet.id,cardLedger.id].sort()){
+				await tx.$queryRaw`SELECT "id" FROM "LedgerAccount" WHERE "id" = ${accountId} FOR UPDATE`;
+			}
 			const reference=`CARD:TOPUP:${card.id}:${input.idempotencyKey}`;
 			const prior=await tx.ledgerTransaction.findUnique({where:{reference},include:{entries:true}});
 			if(prior){

@@ -35,7 +35,6 @@ export async function getCurrentLegalDocuments(now=new Date(),client:LegalAccept
 		where:{
 			status:ManagedNoticeStatus.PUBLISHED,
 			enabled:true,
-			type:{not:ManagedNoticeType.ANNOUNCEMENT},
 			AND:[
 				{OR:[
 					{type:ManagedNoticeType.TERMS,visibility:NoticeVisibility.MANDATORY_ACCEPTANCE},
@@ -89,13 +88,13 @@ export async function getCurrentLegalDocuments(now=new Date(),client:LegalAccept
 	const otherRequiredDocuments=managedNotices.flatMap(notice=>{
 		const documentKey=Object.entries(managedTypeByKey).find(([,type])=>type===notice.type)?.[0] as LegalDocumentKey|undefined;
 		if(!documentKey||baseKeys.has(documentKey)||optionalPolicyDocuments.some(document=>document.key===documentKey)
-			||notice.visibility!==NoticeVisibility.MANDATORY_ACCEPTANCE||!notice.requiresReacceptance||!notice.version)return [];
+			||notice.visibility!==NoticeVisibility.MANDATORY_ACCEPTANCE||!notice.version)return [];
 		return [{
 			documentKey,
 			title:notice.title,
 			href:`/legal-centre?type=${encodeURIComponent(documentKey)}`,
 			version:notice.version,
-			requiresReacceptance:true,
+			requiresReacceptance:notice.requiresReacceptance,
 			content:notice.content,
 		}];
 	});

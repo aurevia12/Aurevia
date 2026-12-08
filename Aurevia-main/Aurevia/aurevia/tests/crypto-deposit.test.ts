@@ -1,7 +1,12 @@
 import {describe,expect,it} from 'vitest';
-import {CRYPTO_ASSET_NETWORKS,normalizeCryptoAsset,normalizeCryptoNetwork,validateCryptoReceivingAddress} from '@/lib/crypto-deposit';
+import {CRYPTO_ASSET_NETWORKS,isCryptoAutoCreditEnabled,normalizeCryptoAsset,normalizeCryptoNetwork,validateCryptoReceivingAddress} from '@/lib/crypto-deposit';
 
 describe('crypto deposit address validation',()=>{
+	it('defaults automatic crypto crediting to disabled and rejects true only explicitly',()=>{
+		expect(isCryptoAutoCreditEnabled({})).toBe(false);
+		expect(isCryptoAutoCreditEnabled({CRYPTO_AUTO_CREDIT_ENABLED:'false'})).toBe(false);
+		expect(isCryptoAutoCreditEnabled({CRYPTO_AUTO_CREDIT_ENABLED:'TRUE'})).toBe(true);
+	});
 	it('supports only explicitly compatible asset and network pairs',()=>{
 		expect(CRYPTO_ASSET_NETWORKS.BTC).toEqual(['Bitcoin']);
 		expect(normalizeCryptoAsset('btc')).toBe('BTC');

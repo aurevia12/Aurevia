@@ -23,6 +23,10 @@ export default withAuth(function middleware(request:NextRequestWithAuth){
 	if(pathname==='/admin/login')return NextResponse.next();
 	if(pathname.startsWith('/admin')){
 		if(role==='ADMIN')return NextResponse.next();
+		if(role==='REVIEWER'){
+			if(pathname==='/admin/reviews')return NextResponse.next();
+			return NextResponse.redirect(new URL('/admin/reviews',request.url));
+		}
 		if(role==='USER')return NextResponse.redirect(new URL('/dashboard',request.url));
 		const loginUrl=new URL('/admin/login',request.url);
 		loginUrl.searchParams.set('callbackUrl',destination);

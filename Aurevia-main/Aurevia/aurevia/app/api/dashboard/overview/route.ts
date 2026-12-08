@@ -193,7 +193,7 @@ export async function GET(){
 			limitations:{
 				balances:'Separate USD ledger balances for DEMO and REAL; never combined.',
 				portfolio:'Account cash, external-market-valued positions when current quotes are available, and active investment principal.',
-				realExecution:'REAL account orders use Aurevia wallet-funded internal simulated execution. New orders are not sent to an external exchange; historical provider-linked records remain available for reconciliation.',
+				realExecution:'REAL account orders use Aurevia wallet-funded internal S2 execution. New orders are not sent to an external exchange; historical provider-linked records remain available for reconciliation.',
 			},
 		}),{headers:{'Cache-Control':'private, no-store'}});
 	}catch(error){

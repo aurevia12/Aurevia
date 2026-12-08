@@ -401,7 +401,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 		const palette=readChartTheme();
 		currentPriceLine.current=series.createPriceLine({
 			price:quotePrice,color:palette.accent,lineWidth:1,lineStyle:LineStyle.Dashed,
-			axisLabelVisible:true,title:source==='Aurevia Internal'?'SIMULATED':quoteIsCurrent?'LIVE':'DELAYED',
+			axisLabelVisible:true,title:source==='Aurevia Internal'?'S2':quoteIsCurrent?'LIVE':'DELAYED',
 		});
 	},[quoteIsCurrent,quotePrice,source]);
 
@@ -490,6 +490,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 
 	const shown=hovered||currentCandle||displayCandles[displayCandles.length-1];
 	const marketStatus=historyStale?'STALE':quoteOnly?(internalDemoQuote?'SIMULATED':'QUOTE ONLY'):quoteIsCurrent?(internalDemoQuote?'SIMULATED':'CURRENT'):quotePrice!==undefined?'DELAYED':providerHistory?'HISTORY':'UNAVAILABLE';
+	const marketStatusLabel=marketStatus==='SIMULATED'?'S2':marketStatus;
 	const unavailableMessage=!chartHistoryAvailable&&source
 		?`Provider-backed candles are unavailable (${source} is indicative, not live market history).`
 		:!source?'Market data source is unavailable.':undefined;
@@ -527,7 +528,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 				{onBuy&&<button type="button" className="live-chart-buy" onClick={onBuy}>Buy</button>}
 				{onSell&&<button type="button" className="live-chart-sell" onClick={onSell}>Sell</button>}
 			</div>
-			<span className={`live-chart-data-status is-${quoteOnly?'quote-only':marketStatus.toLowerCase()}`}>{marketStatus}{quote&&quoteIsCurrent?` · ${internalDemoQuote?'Aurevia DEMO':quote.source}`:source?` · ${internalDemoQuote?'Aurevia DEMO':source}`:''}</span>
+			<span className={`live-chart-data-status is-${quoteOnly?'quote-only':marketStatus.toLowerCase()}`}>{marketStatusLabel}{quote&&quoteIsCurrent?` · ${internalDemoQuote?'Aurevia DEMO':quote.source}`:source?` · ${internalDemoQuote?'Aurevia DEMO':source}`:''}</span>
 		</div>
 		{alertOpen&&<form className="live-chart-control-panel" onSubmit={submitPriceAlert}>
 			<label htmlFor="live-chart-alert-price">Alert when price crosses</label>

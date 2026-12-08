@@ -7,6 +7,7 @@ import {assertActiveBankAdmin} from '@/lib/platform-bank';
 import {ensureSystemAccount,ensureUserLedger,postGrossCreditWithFee,balance,roundUsdAmount} from '@/lib/ledger';
 import {COMMUNITY_FINANCE_POLICY} from '@/lib/community-finance-policy';
 import {createNotification} from '@/lib/notifications';
+import {isCryptoAutoCreditEnabled} from '@/lib/crypto-deposit';
 
 const queryStatus=z.enum(['SUBMITTED','PENDING_VERIFICATION','CONFIRMING','VERIFIED','CREDITED','REJECTED','FAILED','MANUAL_REVIEW']).optional();
 const finalStatuses:CryptoDepositStatus[]=[CryptoDepositStatus.CREDITED,CryptoDepositStatus.REJECTED,CryptoDepositStatus.FAILED];
@@ -37,6 +38,7 @@ export async function GET(request:Request){
 
 export async function PATCH(request:Request){
 	try{
+		if(isCryptoAutoCreditEnabled())return NextResponse.json({error:'Automatic crypto deposit crediting is disabled.'},{status:403});
 		const admin=await requireAdmin();
 		const input=actionSchema.parse(await request.json());
 		const result=await db.$transaction(async tx=>{
@@ -69,8 +71,6 @@ export async function PATCH(request:Request){
 				return changed;
 			}
 			if(input.action==='APPROVE_CREDIT'){
-				if(!current.approvalInitiatedById)throw new Error('CRYPTO_DEPOSIT_APPROVAL_REQUIRED');
-				if(current.approvalInitiatedById===admin.id)throw new Error('CRYPTO_DEPOSIT_SELF_APPROVAL');
 				if(current.status!==CryptoDepositStatus.VERIFIED)throw new Error('CRYPTO_DEPOSIT_NOT_VERIFIED');
 				const gross=roundUsdAmount(input.creditedUsdAmount);
 				const fee=roundUsdAmount(gross.times(COMMUNITY_FINANCE_POLICY.depositFeePercent).div(100));
@@ -99,8 +99,6 @@ export async function PATCH(request:Request){
 		if(error instanceof ZodError)return NextResponse.json({error:'Invalid crypto deposit review details.'},{status:400});
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
 		if(error instanceof Error&&error.message==='ADMIN_ACCOUNT_REQUIRED')return NextResponse.json({error:'An active administrator account is required.'},{status:403});
-		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_SELF_APPROVAL')return NextResponse.json({error:'Administrators cannot approve their own crypto deposit credit.'},{status:403});
-		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_APPROVAL_REQUIRED')return NextResponse.json({error:'A first administrator verification approval is required.'},{status:409});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_FINAL')return NextResponse.json({error:'This crypto deposit is already in a final state.'},{status:409});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_NOT_VERIFIED')return NextResponse.json({error:'The deposit must be independently verified before credit.'},{status:409});
 		if(error instanceof Error&&error.message==='CRYPTO_DEPOSIT_APPROVAL_INITIATED')return NextResponse.json({error:'A first administrator approval is already in progress.'},{status:409});

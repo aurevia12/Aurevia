@@ -203,7 +203,7 @@ export default function AdminUsersPanel(){
 			const response=await fetch('/api/admin/balances',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({userId:user.id,accountMode:adjustment.accountMode,currency:adjustment.currency,amount:adjustment.amount,direction:adjustment.direction,category:adjustment.category,reason:adjustment.reason.trim(),idempotencyKey})});
 			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to record the ledger adjustment.');
 			if(adjustment.accountMode==='REAL'&&result.status==='PENDING'){
-				setNotice(`Submitted REAL wallet ${adjustment.direction.toLowerCase()} request for ${user.email}. A different administrator must approve it; no funds have moved. Reference: ${result.reference}`);
+				setNotice(`Submitted REAL wallet ${adjustment.direction.toLowerCase()} request for ${user.email}. Authorized administrator review is required; no funds have moved. Reference: ${result.reference}`);
 				return;
 			}
 			setNotice(`${result.replayed?'Previously recorded':'Recorded'} ${adjustment.direction.toLowerCase()} of ${Number(adjustment.amount).toFixed(2)} ${adjustment.currency} in ${adjustment.accountMode} for ${user.email}. Reference: ${result.reference}`);
@@ -275,7 +275,7 @@ export default function AdminUsersPanel(){
 						<button className="btn min-h-11 bg-loss text-black" type="button" disabled={busy||user.status==='CLOSED'} onClick={()=>void updateAccountControl(user,'accountRestricted',!user.accountRestricted)}>{user.accountRestricted?'Remove account restriction':'Restrict account'}</button>
 					</div>
 					<form className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={event=>void adjustBalance(event,user)}>
-						<p className="text-sm font-semibold sm:col-span-2 lg:col-span-4">Fund User Account · mode-specific ledger {user.accountMode==='REAL'&&<span className="muted font-normal">REAL changes require approval by a different administrator.</span>}</p>
+						<p className="text-sm font-semibold sm:col-span-2 lg:col-span-4">Fund User Account · mode-specific ledger {user.accountMode==='REAL'&&<span className="muted font-normal">REAL changes require authorized administrator review.</span>}</p>
 						<label className="account-label">Account<select className="input mt-1" value={(adjustments[user.id]||emptyAdjustment(user.accountMode)).accountMode} onChange={event=>updateAdjustment(user.id,user.accountMode,'accountMode',event.target.value)}><option value="DEMO">DEMO</option><option value="REAL">REAL · internal ledger</option></select></label>
 						<label className="account-label">Direction<select className="input mt-1" value={(adjustments[user.id]||emptyAdjustment(user.accountMode)).direction} onChange={event=>updateAdjustment(user.id,user.accountMode,'direction',event.target.value)}><option value="CREDIT">Credit</option><option value="DEBIT">Debit</option></select></label>
 						<label className="account-label">Category<select className="input mt-1" value={(adjustments[user.id]||emptyAdjustment(user.accountMode)).category} onChange={event=>updateAdjustment(user.id,user.accountMode,'category',event.target.value)}><option value="ADMIN_ALLOCATION">Admin allocation</option><option value="CORRECTION">Correction</option><option value="PROMOTIONAL">Promotional</option><option value="REVERSAL">Reversal</option></select></label>

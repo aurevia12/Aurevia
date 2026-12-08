@@ -14,7 +14,7 @@ import {findCountry} from '@/lib/countries';
 import {normalizePhoneE164,parseDateOfBirth} from '@/lib/registration-validation';
 
 type AccountMode='DEMO'|'REAL'|'';
-type LegalKey='termsAccepted'|'privacyAccepted'|'riskDisclosureAccepted'|'amlKycAccepted'|'depositWithdrawalAccepted'|'platformUsageAccepted';
+type LegalKey='termsAccepted'|'privacyAccepted';
 type RegistrationDetails={
 	firstName:string;middleName:string;lastName:string;dateOfBirth:string;
 	nationality:string;residenceCountry:string;preferredLanguage:string;
@@ -37,27 +37,19 @@ const initialDetails:RegistrationDetails={
 	accountMode:'DEMO',password:'',confirmPassword:'',
 };
 const legalItems:{key:LegalKey;label:string;href:string;description:string}[]=[
-	{key:'termsAccepted',label:'Terms & Conditions',href:'/terms',description:'The terms governing access to Aurevia Exchange.'},
-	{key:'privacyAccepted',label:'Privacy Policy',href:'/privacy',description:'How this application handles account and identity information.'},
-	{key:'riskDisclosureAccepted',label:'Risk Disclosure',href:'/risk-disclosure',description:'The risks and limits of simulated trading, market data, and internal wallet records.'},
-	{key:'amlKycAccepted',label:'Identity and account review',href:'/aml-kyc',description:'How REAL-mode identity checks and manual account reviews work.'},
-	{key:'depositWithdrawalAccepted',label:'Deposits and withdrawals',href:'/deposit-withdrawal-policy',description:'How funding requests, approval, fees, and ledger settlement work.'},
-	{key:'platformUsageAccepted',label:'Platform Usage Policy',href:'/platform-usage',description:'The distinction between DEMO practice and REAL account services.'},
+	{key:'termsAccepted',label:'Aurevia Policies & Conditions',href:'/policies',description:'One current document covering platform terms, S2, wallets, funding, markets, verification, security, and service limits.'},
+	{key:'privacyAccepted',label:'Privacy Policy',href:'/privacy',description:'Review how this application handles account and identity information.'},
 ];
 const legalDocumentKeyByCheckbox:Record<LegalKey,string>={
 	termsAccepted:'TERMS_AND_CONDITIONS',
 	privacyAccepted:'PRIVACY_POLICY',
-	riskDisclosureAccepted:'RISK_DISCLOSURE',
-	amlKycAccepted:'AML_KYC_POLICY',
-	depositWithdrawalAccepted:'DEPOSIT_WITHDRAWAL_POLICY',
-	platformUsageAccepted:'PLATFORM_USAGE_POLICY',
 };
 const steps=[
 	{title:'Personal information',description:'Tell us how to identify your Aurevia profile.',icon:UserRound},
 	{title:'Residential address',description:'Enter your address as it is used in your country.',icon:MapPin},
 	{title:'Contact information',description:'Use an email to sign in; add a phone number only if you want to.',icon:Globe2},
 	{title:'Account security',description:'Create a strong password for your account.',icon:LockKeyhole},
-	{title:'Legal agreements',description:'Review the documents and record each acknowledgement.',icon:ShieldCheck},
+	{title:'Policies & Conditions',description:'Review the current policy, privacy information, and any required disclosures.',icon:ShieldCheck},
 	{title:'Final review',description:'Check your details before creating your account.',icon:CircleCheck},
 ];
 const addressLabels:Record<string,{region:string;postal:string;city:string}>={
@@ -107,11 +99,9 @@ function summaryValue(value:string|null|undefined){
 export default function RegistrationExperience(){
 	const [details,setDetails]=useState(initialDetails);
 	const [legal,setLegal]=useState<LegalAcceptances>({
-		termsAccepted:false,privacyAccepted:false,riskDisclosureAccepted:false,amlKycAccepted:false,
-		depositWithdrawalAccepted:false,platformUsageAccepted:false,
+		termsAccepted:false,privacyAccepted:false,
 	});
 	const [currentLegalDocuments,setCurrentLegalDocuments]=useState<CurrentLegalDocument[]>([]);
-	const [additionalLegalAcceptances,setAdditionalLegalAcceptances]=useState<Record<string,boolean>>({});
 	const [legalDocumentsLoading,setLegalDocumentsLoading]=useState(true);
 	const [legalDocumentsError,setLegalDocumentsError]=useState('');
 	const [step,setStep]=useState(0);
@@ -133,11 +123,8 @@ export default function RegistrationExperience(){
 	const legalDocumentsRequest=useRef<AbortController|null>(null);
 	const phoneCountry=findCountry(details.phoneCountry);
 	const labels=addressLabels[details.addressCountry]||{region:'State / province / region',postal:'Postal code (if applicable)',city:'City / town'};
-	const knownLegalKeys=new Set(Object.values(legalDocumentKeyByCheckbox));
-	const additionalLegalDocuments=currentLegalDocuments.filter(document=>!knownLegalKeys.has(document.documentKey));
 	const legalAccepted=!legalDocumentsLoading&&!legalDocumentsError&&currentLegalDocuments.length>0
-		&&Object.values(legal).every(Boolean)
-		&&additionalLegalDocuments.every(document=>additionalLegalAcceptances[document.documentKey]===true);
+		&&Object.values(legal).every(Boolean);
 	const passwordStatus=passwordChecks(details.password);
 	const passwordStrength=passwordStatus.filter(item=>item.ok).length;
 	const phone=formatPhone(details.phoneNumber,details.phoneCountry);
@@ -250,7 +237,7 @@ export default function RegistrationExperience(){
 			if(passwordStatus.some(item=>!item.ok))return fail('Your password must include at least 10 characters, a lowercase letter, an uppercase letter, and a number.');
 			if(details.password!==details.confirmPassword)return fail('Your password confirmation does not match.');
 		}
-		if(target===4&&!legalAccepted)return fail('Review and individually accept each required policy to continue.');
+		if(target===4&&!legalAccepted)return fail('Review and accept the current Policies & Conditions, Privacy Policy, and any required disclosures to continue.');
 		if(target===5){
 			if(!confirmAccuracy)return fail('Confirm that the registration information is accurate and complete.');
 		}
@@ -280,12 +267,6 @@ export default function RegistrationExperience(){
 
 	function updateLegal(key:LegalKey,value:boolean){
 		setLegal(current=>({...current,[key]:value}));
-		setStepError('');setError('');
-	}
-
-	function updateAllLegal(value:boolean){
-		setLegal(Object.fromEntries(legalItems.map(item=>[item.key,value])) as LegalAcceptances);
-		setAdditionalLegalAcceptances(Object.fromEntries(additionalLegalDocuments.map(document=>[document.documentKey,value])));
 		setStepError('');setError('');
 	}
 
@@ -323,7 +304,14 @@ export default function RegistrationExperience(){
 				preferredContactMethod:details.preferredContactMethod||undefined,
 				password:details.password,
 				accountMode:details.accountMode,
-				legal,
+				legal:{
+					termsAccepted:legal.termsAccepted,
+					privacyAccepted:legal.privacyAccepted,
+					riskDisclosureAccepted:legal.termsAccepted,
+					amlKycAccepted:legal.termsAccepted,
+					depositWithdrawalAccepted:legal.termsAccepted,
+					platformUsageAccepted:legal.termsAccepted,
+				},
 				legalAcceptances:currentLegalDocuments.map(({documentKey,version})=>({documentKey,version})),
 				website:'',
 			};
@@ -387,12 +375,19 @@ export default function RegistrationExperience(){
 							&&typeof item.href==='string'&&typeof item.version==='string');
 						const previousByKey=new Map(currentLegalDocuments.map(document=>[document.documentKey,document.version]));
 						const latestByKey=new Map(latest.map(document=>[document.documentKey,document.version]));
+						const acknowledgedDocumentKeys=Object.values(legalDocumentKeyByCheckbox);
+						const previousSupplements=new Map(currentLegalDocuments
+							.filter(document=>!acknowledgedDocumentKeys.includes(document.documentKey))
+							.map(document=>[document.documentKey,document.version]));
+						const latestSupplements=new Map(latest
+							.filter(document=>!acknowledgedDocumentKeys.includes(document.documentKey))
+							.map(document=>[document.documentKey,document.version]));
+						const supplementsChanged=previousSupplements.size!==latestSupplements.size
+							||[...previousSupplements].some(([documentKey,version])=>latestSupplements.get(documentKey)!==version);
 						setLegal(current=>Object.fromEntries(Object.entries(legalDocumentKeyByCheckbox).map(([key,documentKey])=>[
-							key,previousByKey.get(documentKey)===latestByKey.get(documentKey)?current[key as LegalKey]:false,
+							key,key==='termsAccepted'&&supplementsChanged?false
+								:previousByKey.get(documentKey)===latestByKey.get(documentKey)?current[key as LegalKey]:false,
 						])) as LegalAcceptances);
-						setAdditionalLegalAcceptances(current=>Object.fromEntries(latest
-							.filter(document=>!knownLegalKeys.has(document.documentKey))
-							.map(document=>[document.documentKey,previousByKey.get(document.documentKey)===document.version&&current[document.documentKey]===true])));
 						setCurrentLegalDocuments(latest);
 						setLegalDocumentsError('');
 						setError('The legal documents changed during registration. Review and accept any updated or newly required versions.');
@@ -563,7 +558,7 @@ export default function RegistrationExperience(){
 							<div className="registration-field registration-field-wide"><span>Phone number <small>Optional · verify later in Settings</small></span><div className="registration-phone-row"><CountrySelector label="Phone country and calling code" value={details.phoneCountry} onChange={code=>update('phoneCountry',code)} showDialCode/><input className="auth-input" type="tel" inputMode="tel" autoComplete="tel-national" value={details.phoneNumber} onChange={event=>update('phoneNumber',event.target.value)} placeholder={phoneCountry?`Number for ${phoneCountry.name}`:'Select a country first'}/></div><small>No phone verification code is requested during sign-up. A valid format does not confirm phone ownership.</small></div>
 							<label className="registration-field registration-field-wide">Alternative phone number <small>Optional</small><input className="auth-input" type="tel" autoComplete="tel" inputMode="tel" value={details.alternativePhone} onChange={event=>update('alternativePhone',event.target.value)} placeholder="Uses the selected calling code"/></label>
 							<label className="registration-field">Preferred contact method <small>Optional</small><select className="auth-input" value={details.preferredContactMethod} onChange={event=>update('preferredContactMethod',event.target.value as RegistrationDetails['preferredContactMethod'])}><option value="">No preference</option><option value="EMAIL">Email</option><option value="PHONE" disabled={!details.phoneNumber.trim()}>Phone</option></select></label>
-							<label className="registration-field">Account mode<select className="auth-input" value={details.accountMode} onChange={event=>update('accountMode',event.target.value as AccountMode)}><option value="DEMO">DEMO · simulated practice</option><option value="REAL">REAL · start with $0</option></select><small>Choose DEMO or REAL. Real account access and deposits may require verification and approval.</small></label>
+							<label className="registration-field">Account mode<select className="auth-input" value={details.accountMode} onChange={event=>update('accountMode',event.target.value as AccountMode)}><option value="DEMO">S2 · DEMO practice</option><option value="REAL">REAL · start with $0</option></select><small>Choose DEMO or REAL. REAL account access and deposits may require verification and approval.</small></label>
 						</div>
 					</fieldset>}
 
@@ -581,7 +576,7 @@ export default function RegistrationExperience(){
 
 					{step===4&&<fieldset className="registration-step-content" aria-labelledby="registration-title">
 						<legend className="sr-only">Legal agreements</legend>
-						<p className="registration-helper">Open any policy in a new tab; your registration progress will remain on this page. Each acknowledgement is recorded by the server with the accepted document version and timestamp.</p>
+						<p className="registration-helper">Review the current Policies & Conditions and separate Privacy Policy. Any additional required disclosures are listed below. Acceptance is recorded with each document version and timestamp.</p>
 						{legalDocumentsLoading&&<p role="status">Loading current legal document versions…</p>}
 						{legalDocumentsError&&<div className="registration-legal-error" role="alert">
 							<p>{legalDocumentsError}</p>
@@ -589,10 +584,6 @@ export default function RegistrationExperience(){
 								{legalDocumentsLoading?'Checking…':'Retry'}
 							</button>
 						</div>}
-						{!legalDocumentsLoading&&!legalDocumentsError&&currentLegalDocuments.length>0&&<label className={`registration-legal-item registration-legal-select-all ${legalAccepted?'is-accepted':''}`}>
-							<input type="checkbox" checked={legalAccepted} onChange={event=>updateAllLegal(event.target.checked)}/>
-							<span className="registration-legal-copy"><b>Accept all required policies</b><small>I have reviewed and accept each current version listed below. You can still change individual acknowledgements.</small></span>
-						</label>}
 						<div className="registration-legal-list">
 							{legalItems.map(item=>{
 								const version=currentLegalDocuments.find(document=>document.documentKey===legalDocumentKeyByCheckbox[item.key])?.version;
@@ -602,13 +593,12 @@ export default function RegistrationExperience(){
 									<Link href={currentLegalDocuments.find(document=>document.documentKey===legalDocumentKeyByCheckbox[item.key])?.href||item.href} target="_blank" rel="noopener noreferrer" className="registration-legal-link">Review <ArrowRight size={13}/></Link>
 								</label>
 							})}
-							{additionalLegalDocuments.map(document=><label className={`registration-legal-item ${additionalLegalAcceptances[document.documentKey]?'is-accepted':''}`} key={document.documentKey}>
-								<input type="checkbox" checked={additionalLegalAcceptances[document.documentKey]===true} onChange={event=>setAdditionalLegalAcceptances(current=>({...current,[document.documentKey]:event.target.checked}))} disabled={legalDocumentsLoading||Boolean(legalDocumentsError)}/>
-								<span className="registration-legal-copy"><b>{document.title}</b><small>Required policy · Current version: {document.version}.</small></span>
-								<Link href={document.href} target="_blank" rel="noopener noreferrer" className="registration-legal-link">Review <ArrowRight size={13}/></Link>
-							</label>)}
 						</div>
-						<p className="registration-legal-note">Required acknowledgements are not preselected. Your choices are saved only when registration succeeds.</p>
+						{currentLegalDocuments.some(document=>!Object.values(legalDocumentKeyByCheckbox).includes(document.documentKey))&&<div className="registration-legal-supplements">
+							<p>Additional required disclosures, covered by the Policies & Conditions acknowledgement:</p>
+							<ul>{currentLegalDocuments.filter(document=>!Object.values(legalDocumentKeyByCheckbox).includes(document.documentKey)).map(document=><li key={`${document.documentKey}:${document.version}`}><Link href={document.href} target="_blank" rel="noopener noreferrer">{document.title} · v{document.version}</Link></li>)}</ul>
+						</div>}
+						<p className="registration-legal-note">One Policies & Conditions acknowledgement covers the current policy and listed required disclosures. Privacy consent remains separate. Choices are saved only when registration succeeds.</p>
 					</fieldset>}
 
 					{step===5&&<fieldset className="registration-step-content registration-review" aria-labelledby="registration-title">
@@ -618,7 +608,7 @@ export default function RegistrationExperience(){
 						<section className="registration-review-section"><div className="registration-review-heading"><h3>Residential address</h3><button type="button" onClick={()=>goToStep(1)}>Edit</button></div><dl><div><dt>Address</dt><dd>{summaryValue([details.streetAddress,details.addressLine2,details.apartment,details.buildingName,details.city,details.district,details.stateProvince,details.postalCode,countryName(details.addressCountry)].filter(Boolean).join(', '))}</dd></div><div><dt>Address type</dt><dd>{summaryValue(details.addressType||'RESIDENTIAL')}</dd></div></dl></section>
 						<section className="registration-review-section"><div className="registration-review-heading"><h3>Contact details</h3><button type="button" onClick={()=>goToStep(2)}>Edit</button></div><dl><div><dt>Email</dt><dd>{summaryValue(details.email)} · unverified</dd></div><div><dt>Phone</dt><dd>{phone||'Not provided'} · unverified</dd></div><div><dt>Alternative phone</dt><dd>{alternativePhone||'Not provided'}</dd></div><div><dt>Preferred contact</dt><dd>{summaryValue(details.preferredContactMethod||'No preference')}</dd></div></dl></section>
 						<section className="registration-review-section"><div className="registration-review-heading"><h3>Account type</h3><button type="button" onClick={()=>goToStep(2)}>Edit</button></div><p><b>{details.accountMode||'Not selected'} account</b><span>{accountDescription}</span></p></section>
-						<section className="registration-review-section"><div className="registration-review-heading"><h3>Legal acknowledgements</h3><button type="button" onClick={()=>goToStep(4)}>Edit</button></div><ul className="registration-review-legal">{legalItems.map(item=><li key={item.key}><Check size={13}/>{item.label} · {legal[item.key]?'Acknowledged':'Not acknowledged'}</li>)}{additionalLegalDocuments.map(document=><li key={document.documentKey}><Check size={13}/>{document.title} · {additionalLegalAcceptances[document.documentKey]?'Acknowledged':'Not acknowledged'}</li>)}</ul></section>
+						<section className="registration-review-section"><div className="registration-review-heading"><h3>Legal acknowledgements</h3><button type="button" onClick={()=>goToStep(4)}>Edit</button></div><ul className="registration-review-legal">{legalItems.map(item=><li key={item.key}><Check size={13}/>{item.label} · {legal[item.key]?'Acknowledged':'Not acknowledged'}</li>)}</ul></section>
 						<label className="registration-accuracy"><input type="checkbox" checked={confirmAccuracy} onChange={event=>{setConfirmAccuracy(event.target.checked);setStepError('')}}/><span>I confirm that the information supplied during registration is accurate and complete.</span></label>
 					</fieldset>}
 

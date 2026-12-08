@@ -82,7 +82,7 @@ export default function AdminCryptoDepositPanel(){
 			};
 			const response=await fetch('/api/admin/crypto/deposits',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to review crypto deposit.');
-			setMessage(action==='APPROVE_CREDIT'?'Second-administrator internal ledger credit posted.':'Crypto deposit review updated.');
+			setMessage(action==='APPROVE_CREDIT'?'Single-administrator internal ledger credit posted.':'Crypto deposit review updated.');
 			setReviewNote('');setCreditUsd('');await load();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to review crypto deposit.')}
 		finally{setBusy(false)}
@@ -90,7 +90,7 @@ export default function AdminCryptoDepositPanel(){
 
 	return <main className="account-page admin-wallet-operations">
 		<header className="account-heading"><div><span className="account-kicker">ADMIN · CRYPTO MANUAL REVIEW</span><h1>Crypto deposits</h1><p>Manage receiving addresses and independently reviewed deposit submissions. No blockchain provider or external settlement is implied.</p></div><button type="button" className="icon-action" aria-label="Refresh crypto deposits" onClick={()=>void load()}><RefreshCw size={15}/></button></header>
-		<div className="account-callout mb-4"><ShieldCheck size={17}/> Deposit addresses are application data. Users cannot prove payment by submitting a hash or copying an address. A transaction requires independent administrator evidence and a second administrator for the ledger credit.</div>
+		<div className="account-callout mb-4"><ShieldCheck size={17}/> Deposit addresses are application data. Users cannot prove payment by submitting a hash or copying an address. The authorized single administrator must independently verify evidence before an internal ledger credit.</div>
 		{error&&<div className="account-callout mb-3" role="alert">{error}</div>}
 		{message&&<div className="account-callout mb-3" role="status">{message}</div>}
 		<div className="grid gap-5 lg:grid-cols-2">

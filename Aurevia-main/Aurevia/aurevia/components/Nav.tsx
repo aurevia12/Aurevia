@@ -245,7 +245,7 @@ export default function Nav(){
   <div className="nav-inner">
    <Link href="/" className="brand dashboard-home-logo" onClick={close} title="Aurevia Exchange home" aria-label="Aurevia Exchange home"><Image className="brand-logo-image" src="/aurevia-logo.png" alt="Aurevia" width={36} height={36}/></Link>
    <div className="user-mode-control" role="group" aria-label={translate('accountMode')}>
-    <button type="button" className="user-mode-demo" aria-pressed={data.user.accountMode==='DEMO'} disabled={modeBusy||loggingOut||data.user.accountMode==='DEMO'} onClick={()=>void changeMode('DEMO')}>Demo</button>
+    <button type="button" className="user-mode-demo" aria-pressed={data.user.accountMode==='DEMO'} disabled={modeBusy||loggingOut||data.user.accountMode==='DEMO'} onClick={()=>void changeMode('DEMO')}>S2 · DEMO</button>
     <button type="button" className="user-mode-real" aria-pressed={data.user.accountMode==='REAL'} disabled={modeBusy||loggingOut||data.user.accountMode==='REAL'} onClick={()=>void changeMode('REAL')}>Real</button>
    </div>
   <div className="user-topbar-actions">
@@ -271,7 +271,7 @@ export default function Nav(){
   {!homeRoute&&<GlobalMarketTicker/>}
   </header>
   {!homeRoute&&<nav aria-label="Primary account navigation" className="user-bottom-navigation">
-   <Link href="/dashboard" aria-label="Dashboard" aria-current={pathname==='/dashboard'?'page':undefined} className={pathname==='/dashboard'?'is-active':''}><House size={20} strokeWidth={1.8}/><span>Dashboard</span></Link>
+   <Link href="/dashboard" prefetch={pathname==='/login'?false:undefined} aria-label="Dashboard" aria-current={pathname==='/dashboard'?'page':undefined} className={pathname==='/dashboard'?'is-active':''}><House size={20} strokeWidth={1.8}/><span>Dashboard</span></Link>
    <Link href="/markets" aria-current={active('/markets')?'page':undefined} className={active('/markets')?'is-active':''}><LineChart size={20} strokeWidth={1.8}/><span>Markets</span></Link>
    <Link href="/trade" aria-label="Trade markets" aria-current={active('/trade')?'page':undefined} className={`user-bottom-trade ${active('/trade')?'is-active':''}`}><ArrowLeftRight size={22} strokeWidth={2}/><span>Trade</span></Link>
    <Link href="/portfolio" aria-current={active('/portfolio')?'page':undefined} className={active('/portfolio')?'is-active':''}><ChartNoAxesCombined size={20} strokeWidth={1.8}/><span>Portfolio</span></Link>
@@ -292,7 +292,7 @@ export default function Nav(){
    <Link href="/" className="brand" onClick={close}><Image className="brand-logo-image" src="/aurevia-logo.png" alt="" width={38} height={38}/><span className="brand-copy"><strong>Aurevia</strong><small>EXCHANGE</small></span></Link>
    {status==='unauthenticated'&&<nav className="public-primary-nav" aria-label="Website navigation">
     <Link href="/#platform" aria-current={homeRoute&&currentHash==='#platform'?'location':undefined}>Platform</Link>
-    <Link href="/markets" aria-current={pathname==='/markets'?'page':undefined}>Markets</Link>
+    <Link href="/markets" prefetch={false} aria-current={pathname==='/markets'?'page':undefined}>Markets</Link>
     <Link href="/#how-it-works" aria-current={homeRoute&&currentHash==='#how-it-works'?'location':undefined}>How it works</Link>
     <Link href="/#education" aria-current={homeRoute&&currentHash==='#education'?'location':undefined}>Education</Link>
     <Link href="/support" aria-current={pathname.startsWith('/support')?'page':undefined}>{translate('support')}</Link>
@@ -362,7 +362,7 @@ export default function Nav(){
             onClick={()=>void changeMode('DEMO')}
           >
             <span className="mode-toggle-dot" aria-hidden="true"/>
-            {translate('demo')}
+            S2 · {translate('demo')}
           </button>
           <button
             type="button"
@@ -376,7 +376,7 @@ export default function Nav(){
           </button>
           <span className="mode-toggle-slider" aria-hidden="true"/>
         </div>
-        <p className="mode-toggle-hint">{data.user.accountMode==='DEMO'?'Demo account space':'Real account space'}</p>
+        <p className="mode-toggle-hint">{data.user.accountMode==='DEMO'?'S2 · DEMO practice account':'REAL account space'}</p>
       </div>
       {modeError&&<span className="text-xs text-loss" role="alert">{modeError}</span>}
       <button type="button" className="nav-logout" disabled={loggingOut} aria-busy={loggingOut} onClick={()=>void logout()}><LogOut size={16} aria-hidden="true"/>{loggingOut?translate('signingOut'):translate('logout')}</button>

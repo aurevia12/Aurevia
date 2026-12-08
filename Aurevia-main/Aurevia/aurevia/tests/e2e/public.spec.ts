@@ -499,7 +499,12 @@ test('homepage uses a static 3D fallback on narrow mobile screens',async({page})
 
 test('terms and privacy policies remain readable to signed-out visitors',async({page})=>{
 	await page.goto('/terms');
-	await expect(page.getByRole('heading',{name:'Terms of use'})).toBeVisible();
+	await expect(page.getByRole('heading',{name:'Aurevia Policies & Conditions'})).toBeVisible();
+	await expect(page.locator('.policy-consent-dialog')).toBeHidden();
+	await page.goto('/policies');
+	await expect(page.getByRole('heading',{name:'Aurevia Policies & Conditions'})).toBeVisible();
+	await expect(page.getByRole('heading',{name:'3. S2 simulated trading conditions'})).toBeVisible();
+	await expect(page.getByRole('heading',{name:'18. Policy updates and acceptance'})).toBeVisible();
 	await expect(page.locator('.policy-consent-dialog')).toBeHidden();
 	await page.goto('/privacy');
 	await expect(page.getByRole('heading',{name:'Privacy overview'})).toBeVisible();
@@ -722,12 +727,12 @@ test('authenticated dashboard logo returns to Home without a URL parsing error',
 	expect(pageErrors.filter(message=>message.includes('string did not match the expected pattern'))).toEqual([]);
 });
 
-test('public disclosures explain internal simulated orders and wallet records',async({page})=>{
-	await page.goto('/terms');
-	await expect(page.getByText(/REAL-mode orders are funded from the Aurevia Wallet and simulated internally/)).toBeVisible();
-	await expect(page.getByText(/no external exchange order is placed and wallet assets are not silently converted/)).toBeVisible();
+test('public disclosures explain S2 and internal wallet records',async({page})=>{
+	await page.goto('/policies');
+	await expect(page.getByText(/S2 describes activity modeled and recorded inside Aurevia/)).toBeVisible();
+	await expect(page.getByText(/An S2 order or fill is not an externally executed or settled transaction/)).toBeVisible();
 	await page.goto('/risk-disclosure');
-	await expect(page.getByText(/REAL-mode orders are funded from the Aurevia Wallet and simulated internally/)).toBeVisible();
+	await expect(page.getByText(/REAL-mode orders use Aurevia's internal S2 execution and wallet ledger/)).toBeVisible();
 	await expect(page.getByText(/They do not represent money held in custody or confirmation that an external payment occurred/)).toBeVisible();
 	await page.goto('/privacy');
 	await expect(page.getByText(/private object-storage bucket/)).toBeVisible();

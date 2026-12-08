@@ -72,7 +72,7 @@ export async function GET(request:Request){
 		if(error instanceof ZodError)return NextResponse.json({error:'Enter a valid conversion direction and amount.'},{status:400});
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
 		if(error instanceof Error&&error.message==='RATE_LIMITED')return NextResponse.json({error:'Conversion previews are temporarily limited.'},{status:429});
-		if(error instanceof Error&&error.message==='STALE_MARKET_QUOTE')return NextResponse.json({error:'The Bitcoin simulated quote is stale. Refresh and preview again.'},{status:503});
+		if(error instanceof Error&&error.message==='STALE_MARKET_QUOTE')return NextResponse.json({error:'The Bitcoin S2 quote is stale. Refresh and preview again.'},{status:503});
 		if(error instanceof Error&&error.message==='BITCOIN_INSTRUMENT_UNAVAILABLE')return NextResponse.json({error:'Bitcoin is not currently available for trading.'},{status:409});
 		return NextResponse.json({error:'Unable to create a conversion preview.'},{status:503});
 	}
@@ -119,12 +119,12 @@ export async function POST(request:Request){
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
 		if(error instanceof Error&&error.message==='RATE_LIMITED')return NextResponse.json({error:'Conversion requests are temporarily limited. Try again shortly.'},{status:429});
 		if(error instanceof Error&&error.message==='MARKET_QUOTE_UNAVAILABLE')return NextResponse.json({error:'A fresh market quote is unavailable. No conversion was executed.'},{status:503});
-		if(error instanceof Error&&error.message==='STALE_MARKET_QUOTE')return NextResponse.json({error:'The Bitcoin simulated quote is stale. Refresh and confirm again.'},{status:503});
+		if(error instanceof Error&&error.message==='STALE_MARKET_QUOTE')return NextResponse.json({error:'The Bitcoin S2 quote is stale. Refresh and confirm again.'},{status:503});
 		if(error instanceof Error&&error.message==='CONVERSION_QUOTE_CHANGED')return NextResponse.json({error:'The Bitcoin price changed after your preview. Review a new quote and confirm again.'},{status:409});
 		if(error instanceof Error&&error.message==='BITCOIN_INSTRUMENT_UNAVAILABLE')return NextResponse.json({error:'Bitcoin is not currently available for trading.'},{status:409});
 		if(error instanceof Error&&error.message==='INSUFFICIENT_REAL_WALLET_COLLATERAL')return NextResponse.json({error:'Your REAL Aurevia Wallet does not have enough available USD after fees and reservations.'},{status:409});
 		if(error instanceof Error&&error.message==='INSUFFICIENT_POSITION')return NextResponse.json({error:'Your REAL Aurevia Wallet does not have enough available BTC to sell.'},{status:409});
-		console.error('REAL simulated Bitcoin conversion failed.',error instanceof Error?error.name:'UnknownError');
-		return NextResponse.json({error:'Unable to submit the internal simulated Bitcoin order. Please try again later.'},{status:503});
+		console.error('REAL S2 Bitcoin conversion failed.',error instanceof Error?error.name:'UnknownError');
+		return NextResponse.json({error:'Unable to submit the internal S2 Bitcoin order. Please try again later.'},{status:503});
 	}
 }

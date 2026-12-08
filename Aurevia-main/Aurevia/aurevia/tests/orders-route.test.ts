@@ -1,5 +1,6 @@
 import {AccountMode} from '@prisma/client';
 import {beforeEach,describe,expect,it,vi} from 'vitest';
+import {MarketDataError} from '@/lib/live-market';
 
 const mocks=vi.hoisted(()=>({
 	requireUser:vi.fn(),
@@ -70,6 +71,15 @@ describe('order route mode separation',()=>{
 
 		expect(response.status).toBe(400);
 		expect(await response.json()).toMatchObject({error:'Buy and partial-sell orders must be at least $50 USD at the current market price.'});
+	});
+
+	it('reports unavailable external quotes without implying an order was executed',async()=>{
+		mocks.placeOrder.mockRejectedValueOnce(new MarketDataError('External market data is disabled.',503));
+
+		const response=await POST(request());
+
+		expect(response.status).toBe(503);
+		expect(await response.json()).toMatchObject({error:'A fresh market quote is unavailable. No order was executed.'});
 	});
 
 	it('keeps provider account and execution identifiers out of customer order responses',async()=>{

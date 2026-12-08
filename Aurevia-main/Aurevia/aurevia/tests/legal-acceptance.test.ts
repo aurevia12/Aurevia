@@ -32,14 +32,16 @@ beforeEach(()=>{
 });
 
 describe('persistent legal acceptance',()=>{
-	it('uses published mandatory versions and includes newly required policy documents',async()=>{
+	it('uses the central policy version and preserves other currently required disclosures',async()=>{
 		mocks.managedNoticeFindMany.mockResolvedValue([
 			managed(),
 			managed({type:'COOKIE_POLICY',title:'Cookie policy',version:'cookie-v3'}),
 			managed({type:'RISK_DISCLOSURE',title:'Risk disclosure',version:'risk-v2',requiresReacceptance:false}),
 		]);
 		const documents=await getCurrentLegalDocuments(new Date('2026-11-15T00:00:00.000Z'));
-		expect(documents.find(document=>document.documentKey==='TERMS_AND_CONDITIONS')?.version).toBe('terms-v2');
+		expect(documents.find(document=>document.documentKey==='TERMS_AND_CONDITIONS')).toMatchObject({
+			title:'Aurevia Policies & Conditions',href:'/policies',version:'terms-v2',
+		});
 		expect(documents.find(document=>document.documentKey==='COOKIE_POLICY')).toMatchObject({
 			title:'Cookie policy',version:'cookie-v3',requiresReacceptance:true,
 		});

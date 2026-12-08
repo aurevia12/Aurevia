@@ -15,6 +15,7 @@ import {availableWalletAmount,getRealWalletReservations,lockRealWalletCurrencies
 import {isAllowedMutationOrigin} from '@/lib/request-security';
 import {distributedRateLimit} from '@/lib/distributed-rate-limit';
 import {writeSecurityEvent} from '@/lib/structured-security';
+import {assertBankAccountActive} from '@/lib/platform-bank';
 
 const schema=z.object({
 	type:z.nativeEnum(FundingType),
@@ -123,7 +124,7 @@ export async function GET(){
 		});
 		const safeTradingTransactions=tradingTransactions.flatMap(transaction=>{
 			const entry=transaction.entries[0];
-			return entry?[{id:transaction.id,description:transaction.description.replace(/^simulated\s+/i,'Trade '),type:entry.type,amount:entry.amount,currency:entry.account.currency,createdAt:transaction.createdAt}]:[];
+			return entry?[{id:transaction.id,description:transaction.description.replace(/^simulated\s+/i,'S2 trade '),type:entry.type,amount:entry.amount,currency:entry.account.currency,createdAt:transaction.createdAt}]:[];
 		});
 		const approvalByRequest=new Map();
 		for(const approval of approvals)if(approval.entityId&&!approvalByRequest.has(approval.entityId)){
@@ -197,6 +198,7 @@ export async function POST(req:Request){
 				if(freshAuthentication.count!==1)throw new Error('FRESH_AUTH_REQUIRED');
 			}
 			const fundingUser=await tx.user.findUniqueOrThrow({where:{id:user.id},select:{kycStatus:true,depositEnabled:true,withdrawalEnabled:true,accountRestricted:true,bankAccount:{select:{status:true}}}});
+			if(currentUser.accountMode===AccountMode.REAL)await assertBankAccountActive(tx,user.id);
 			if(parsed.type==='DEPOSIT'&&!fundingUser.depositEnabled)throw new Error('DEPOSITS_DISABLED');
 			if(parsed.type==='WITHDRAWAL'&&!fundingUser.withdrawalEnabled)throw new Error('WITHDRAWAL_DISABLED');
 			if(parsed.type==='WITHDRAWAL'&&fundingUser.accountRestricted)throw new Error('ACCOUNT_RESTRICTED');

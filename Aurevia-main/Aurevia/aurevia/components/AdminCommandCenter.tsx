@@ -55,7 +55,7 @@ export default function AdminCommandCenter(){
 			const response=await fetch('/api/admin/command-center/credentials',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider,apiKey})});
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to submit provider credential.');
-			setApiKey('');setNotice('Credential encrypted and submitted for a second administrator’s approval.');
+			setApiKey('');setNotice('Credential encrypted and submitted for the authorized administrator’s review.');
 			await load();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to submit provider credential.')}
 		finally{setBusy('')}
@@ -133,7 +133,7 @@ export default function AdminCommandCenter(){
 				<div className="admin-ai-event-list">{data?.usage?.recent?.slice(0,8).map(event=><article key={event.id}><b>{String(event.metadata.service||'AI request').replaceAll('_',' ')}</b><span>{String(event.metadata.provider||'provider')} · {String(event.metadata.model||'model')}</span><small>{event.action==='AI_REQUEST_COMPLETED'?'Completed':`Failed · ${String(event.metadata.errorCode||'provider error')}`} · {new Date(event.createdAt).toLocaleString()}</small></article>)}{!data?.usage?.recent?.length&&<p className="muted">No AI requests have been logged.</p>}</div>
 			</section>
 			<section className="admin-command-center-section" aria-labelledby="approval-heading">
-				<header><div><h2 id="approval-heading">Administrator approval queue</h2><p>Credential proposals require a different administrator’s explicit approval.</p></div><ShieldCheck size={18}/></header>
+				<header><div><h2 id="approval-heading">Administrator approval queue</h2><p>Credential proposals require the authorized administrator’s explicit approval.</p></div><ShieldCheck size={18}/></header>
 				{data?.approvalQueue.length?<div className="admin-ai-event-list">{data.approvalQueue.map(proposal=><article key={proposal.id}><b>{proposal.provider} credential</b><span>Submitted by {proposal.submittedBy}</span><small>{proposal.submittedAt?new Date(proposal.submittedAt).toLocaleString():'Submission time unavailable'}</small><div className="admin-ai-approval-actions"><button type="button" onClick={()=>void reviewCredential(proposal.id,'APPROVE')} disabled={busy===proposal.id}><Check size={14}/>Approve</button><button type="button" onClick={()=>void reviewCredential(proposal.id,'REJECT')} disabled={busy===proposal.id}><X size={14}/>Reject</button></div></article>)}</div>:<p className="muted">No credential proposals are awaiting review.</p>}
 				<form className="admin-ai-credential-form" onSubmit={submitCredential}><h3><KeyRound size={15}/> Submit AI provider credential</h3><p>Stored encrypted and inactive until another administrator approves it. Environment variables take precedence.</p><div><label>Provider<select value={provider} onChange={event=>setProvider(event.target.value as typeof provider)}><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="groq">Groq</option></select></label><label>API key<input value={apiKey} onChange={event=>setApiKey(event.target.value)} type="password" autoComplete="new-password" maxLength={500} required/></label></div><button className="btn bg-gold text-black" type="submit" disabled={busy==='credential'||!apiKey.trim()}>{busy==='credential'?'Encrypting…':'Submit for approval'}</button></form>
 			</section>

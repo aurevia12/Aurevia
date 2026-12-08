@@ -10,6 +10,8 @@ async function main(){
  const hash=await bcrypt.hash(password,12);
  const existingUser=await db.user.findUnique({where:{email},select:{id:true,role:true}});
  const existingAdmin=await db.user.findFirst({where:{role:Role.ADMIN},select:{id:true}});
+ const adminCount=await db.user.count({where:{role:Role.ADMIN}});
+ if(adminCount>1)throw new Error('More than one administrator exists; preserve the configured primary and demote duplicates before reseeding.');
  if(existingUser&&existingUser.role!==Role.ADMIN)throw new Error('ADMIN_EMAIL belongs to a customer account; use a dedicated administrator account.');
  if(existingUser&&existingAdmin&&existingUser.id!==existingAdmin.id)throw new Error('ADMIN_EMAIL belongs to a different account while an administrator already exists; refusing to create a duplicate administrator.');
  const admin=existingUser

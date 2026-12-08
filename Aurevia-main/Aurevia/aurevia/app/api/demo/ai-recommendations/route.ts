@@ -63,8 +63,8 @@ export async function POST(){
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
 		if(error instanceof Error&&error.message==='RATE_LIMITED')return NextResponse.json({error:'Automatic AI trading is temporarily limited.'},{status:429});
 		if(error instanceof Error&&error.message==='DEMO_MODE_REQUIRED')return NextResponse.json({error:'Automatic AI trading is available in DEMO mode only.'},{status:403});
-		if(error instanceof Error&&error.message==='INSUFFICIENT_SIMULATED_BALANCE')return NextResponse.json({error:'No sufficient simulated wallet funds are available.',executed:false},{status:409});
-		if(error instanceof Error&&error.message==='INSUFFICIENT_POSITION')return NextResponse.json({error:'No sufficient simulated position is available.',executed:false},{status:409});
+		if(error instanceof Error&&error.message==='INSUFFICIENT_SIMULATED_BALANCE')return NextResponse.json({error:'Insufficient S2 wallet funds are available.',executed:false},{status:409});
+		if(error instanceof Error&&error.message==='INSUFFICIENT_POSITION')return NextResponse.json({error:'Insufficient S2 position is available.',executed:false},{status:409});
 		if(error instanceof Error&&error.message==='STALE_MARKET_QUOTE')return NextResponse.json({error:'The DEMO market quote changed or became stale. Refresh and try again.',executed:false},{status:409});
 		if(error instanceof Error&&error.message==='DEMO_POSITION_LIMIT')return NextResponse.json({error:'The trade would exceed the configured DEMO position limit.',executed:false},{status:409});
 		if(error instanceof Error&&error.message==='MINIMUM_ORDER_NOTIONAL')return NextResponse.json({error:'The recommended order is below the $50 minimum. No trade was placed.',executed:false},{status:409});

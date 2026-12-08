@@ -128,6 +128,7 @@ async function completeRegistrationToReview(page:Page,options:{email:string;firs
 	await page.getByLabel(/^Confirm password/).fill('SecureTestPassword1');
 	await page.getByRole('button',{name:'Continue'}).click();
 	const legalCheckboxes=page.locator('.registration-legal-item input[type="checkbox"]');
+	await expect(legalCheckboxes).toHaveCount(2);
 	for(let index=0;index<await legalCheckboxes.count();index++)await legalCheckboxes.nth(index).check();
 	await page.getByRole('button',{name:'Continue'}).click();
 }
@@ -175,12 +176,13 @@ test('current terms acceptance is explicit and persists across refresh, login, a
 	expect((await page.request.get('/api/dashboard/overview')).status()).toBe(403);
 	for(const path of ['/api/support','/api/tax-services/access'])expect((await page.request.get(path)).status()).toBe(403);
 	expect((await page.request.get('/api/theme-preference')).status()).toBe(403);
-	const dialog=page.getByRole('dialog',{name:'Review required legal documents'});
+	const dialog=page.getByRole('dialog',{name:'Review current policies'});
 	const currentVersion=await page.request.get('/api/policy-consent').then(response=>response.json()).then(result=>result.version as string);
 	await expect(dialog).toBeVisible();
-	await expect(dialog).toContainText('Accept the outstanding current policy versions to continue.');
-	await expect(dialog.getByRole('link',{name:/Terms & Conditions/})).toHaveAttribute('href','/terms');
+	await expect(dialog).toContainText('Accept the current Aurevia Policies & Conditions, separate Privacy Policy, and any required disclosures listed below to continue.');
+	await expect(dialog.getByRole('link',{name:/Aurevia Policies & Conditions/})).toHaveAttribute('href','/policies');
 	await expect(dialog.getByRole('link',{name:/Privacy Policy/})).toHaveAttribute('href','/privacy');
+	await expect(dialog.getByRole('checkbox')).toHaveCount(1);
 	await expect(dialog.getByRole('checkbox')).not.toBeChecked();
 	const acceptButton=dialog.getByRole('button',{name:'Accept & Continue'});
 	await expect(acceptButton).toBeDisabled();
@@ -269,12 +271,12 @@ test('current terms acceptance is explicit and persists across refresh, login, a
 test('homepage remains visible while signed-in users review required terms',async({page})=>{
 	const user=await createIsolatedDemoUser('terms-homepage-visible',{acceptTerms:false});
 	await loginAs(page,user.email,user.password,{acceptTerms:false});
-	await expect(page.getByRole('dialog',{name:'Review required legal documents'})).toBeVisible();
+	await expect(page.getByRole('dialog',{name:'Review current policies'})).toBeVisible();
 
 	await page.goto('/');
 	await expect(page.locator('.home-hero h1').first()).toBeVisible();
 	await expect(page.locator('.policy-consent-checking')).toHaveCount(0);
-	await expect(page.getByRole('dialog',{name:'Review required legal documents'})).toBeVisible();
+	await expect(page.getByRole('dialog',{name:'Review current policies'})).toBeVisible();
 });
 
 test('updated terms require a separate acceptance and preserve the previous version',async({page})=>{
@@ -297,7 +299,7 @@ test('updated terms require a separate acceptance and preserve the previous vers
 	}});
 	try{
 		await loginAs(page,user.email,user.password,{acceptTerms:false});
-		const dialog=page.getByRole('dialog',{name:'Review required legal documents'});
+		const dialog=page.getByRole('dialog',{name:'Review current policies'});
 		await expect(dialog).toBeVisible();
 		await dialog.getByRole('checkbox').check();
 		await dialog.getByRole('button',{name:'Accept & Continue'}).click();
@@ -327,11 +329,11 @@ async function typeInto(page:import('@playwright/test').Page,field:import('@play
 async function selectAccountMode(page:import('@playwright/test').Page,accountMode:'DEMO'|'REAL',options:{waitForCompletion?:boolean}={}){
 	const mode=page.locator('.user-mode-control');
 	await expect(mode).toBeVisible();
-	const selected=mode.getByRole('button',{name:accountMode==='DEMO'?'Demo':'Real',exact:true});
+	const selected=mode.getByRole('button',{name:accountMode==='DEMO'?'S2 · DEMO':'Real',exact:true});
 	if(await selected.getAttribute('aria-pressed')!=='true')await selected.click();
 	if(options.waitForCompletion!==false){
 		await expect(selected).toHaveAttribute('aria-pressed','true');
-		await expect(mode.getByRole('button',{name:accountMode==='DEMO'?'Real':'Demo',exact:true})).toBeEnabled();
+		await expect(mode.getByRole('button',{name:accountMode==='DEMO'?'Real':'S2 · DEMO',exact:true})).toBeEnabled();
 	}
 }
 
@@ -862,14 +864,13 @@ test('login and registration fields receive real pointer and keyboard input',asy
 	await typeInto(page,page.getByLabel('Confirm password'),'ValidPassword123!');
 	await page.getByRole('button',{name:'Continue'}).click();
 	const legalCheckboxes=page.locator('.registration-legal-list .registration-legal-item input[type="checkbox"]');
-	const acceptAllPolicies=page.getByRole('checkbox',{name:/accept all required policies/i});
-	await expect(acceptAllPolicies).toBeVisible();
-	await acceptAllPolicies.check();
-	for(let index=0;index<await legalCheckboxes.count();index++)await expect(legalCheckboxes.nth(index)).toBeChecked();
-	await legalCheckboxes.first().uncheck();
-	await expect(acceptAllPolicies).not.toBeChecked();
+	await expect(legalCheckboxes).toHaveCount(2);
 	await legalCheckboxes.first().check();
-	await expect(acceptAllPolicies).toBeChecked();
+	await expect(page.getByRole('button',{name:'Continue'})).toBeEnabled();
+	await legalCheckboxes.first().uncheck();
+	await expect(page.getByRole('button',{name:'Continue'})).toBeDisabled();
+	await legalCheckboxes.first().check();
+	await legalCheckboxes.nth(1).check();
 	await page.getByRole('button',{name:'Continue'}).click();
 	await expect(page.getByRole('heading',{name:'Final review'})).toBeVisible();
 	await page.setViewportSize({width:320,height:844});
@@ -2547,11 +2548,21 @@ test('DEMO trading supports cash-backed buy and owned-unit sell execution',async
 		const instrument=tradePage.getByRole('button',{name:new RegExp(symbol.replace('/','\\/'))});
 		await expect(instrument).toBeVisible();
 		await instrument.click();
-		await expect(tradePage.locator('.live-chart-data-status')).toContainText('SIMULATED · Aurevia DEMO');
+		await expect(tradePage.locator('.live-chart-data-status')).toContainText('S2 · Aurevia DEMO');
 		await expect(tradePage.getByText('Demo price',{exact:true}).first()).toBeVisible();
 		const startingWalletResponse=await tradePage.request.get('/api/wallet');
 		expect(startingWalletResponse.ok()).toBe(true);
 		const startingBalance=Number((await startingWalletResponse.json()).balance);
+		if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK!=='1'){
+			const unavailableOrderResponsePromise=tradePage.waitForResponse(response=>response.url().endsWith('/api/orders')&&response.request().method()==='POST');
+			await tradePage.getByRole('button',{name:'Place BUY order'}).click();
+			const unavailableOrderResponse=await unavailableOrderResponsePromise;
+			expect(unavailableOrderResponse.status()).toBe(503);
+			expect((await unavailableOrderResponse.json()).error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
+			expect(Number((await tradePage.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(startingBalance);
+			expect(await tradePage.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
+			return;
+		}
 		const orderResponsePromise=tradePage.waitForResponse(response=>response.url().endsWith('/api/orders')&&response.request().method()==='POST');
 		await tradePage.getByRole('button',{name:'Place BUY order'}).click();
 		await expect(tradePage.locator('.trade-message')).toContainText('Order filled.');
@@ -2633,7 +2644,7 @@ test('DEMO trading supports cash-backed buy and owned-unit sell execution',async
 		expect(ledger.transactions.some((entry:{transaction:{reference:string}})=>entry.transaction.reference===`TRADE:BUY:${buyOrder.id}`)).toBe(true);
 		expect(ledger.transactions.some((entry:{transaction:{reference:string}})=>entry.transaction.reference===`TRADE:SELL:${sellOrder.id}`)).toBe(true);
 		const privateActivity=await activityResponse.json();
-		expect(privateActivity.source).toBe('DEMO practice activity records');
+		expect(privateActivity.source).toBe('S2 · DEMO practice activity records');
 		expect(privateActivity.activity.filter((event:{instrument:string;accountMode:string})=>event.instrument===symbol&&event.accountMode==='DEMO')).toHaveLength(2);
 		const unrelatedUser=await createIsolatedDemoUser('unrelated-activity');
 		const unrelatedContext=await browser.newContext();
@@ -2822,7 +2833,7 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 			const availableOptions=await page.request.get('/api/funding/options').then(response=>response.json());
 				expect(availableOptions).toMatchObject({accountMode:'REAL',fundingStatus:'AVAILABLE',simulationAvailable:true,realFundingAvailable:true,realWithdrawalAvailable:true,manualDepositReviewAvailable:true,internalLedgerOnly:true});
 			const existingFunding=await page.request.get('/api/wallet').then(response=>response.json());
-			const blockedFunding=await page.request.post('/api/wallet',depositPostOptions(randomUUID(),{type:'DEPOSIT',paymentMethodId:'not-configured',amount:10,currency:'USD',transactionReference:`E2E-${randomUUID()}`}));
+			const blockedFunding=await page.request.post('/api/wallet',{headers:{'Idempotency-Key':randomUUID()},data:{type:'DEPOSIT',paymentMethodId:'not-configured',amount:10,currency:'USD',transactionReference:`E2E-${randomUUID()}`}});
 			expect(blockedFunding.status()).toBe(400);
 			expect((await blockedFunding.json()).error).toContain('provide only the internal wallet request fields');
 			expect(await page.request.get('/api/wallet').then(async response=>(await response.json()).transactions.length)).toBe(existingFunding.transactions.length);
@@ -2832,8 +2843,9 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 			await page.goto('/wallet');
 			await page.getByRole('link',{name:'Deposit'}).click();
 			await expect(page.getByRole('button',{name:'Submit internal credit request'})).toBeVisible();
-			await expect(page.getByLabel('Amount',{exact:true})).toBeVisible();
-			await expect(page.getByLabel('Note (optional)')).toBeVisible();
+			const fundingRequestPanel=page.locator('.account-content-grid section').filter({has:page.getByRole('heading',{name:'Funding request'})});
+			await expect(fundingRequestPanel.getByLabel('Amount',{exact:true})).toBeVisible();
+			await expect(fundingRequestPanel.getByLabel('Note (optional)')).toBeVisible();
 			await expect(page.getByLabel('BTC address')).toHaveCount(0);
 			await expect(page.locator('input[type="file"]')).toHaveCount(0);
 		await page.goto('/investments');
@@ -2857,7 +2869,13 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 		const settledRealRequest=userInvestments.requests.find((item:{id:string})=>item.id===realRequest.id);
 		expect(settledRealRequest).toMatchObject({status:'SETTLED',settlementReference:`REAL-AUTO-PAYOUT:${realRequest.id}`,simulatedPayout:'540'});
 		expect(await db.ledgerTransaction.count({where:{reference:`INVESTMENT:${realRequest.id}:PAYOUT`}})).toBe(1);
-		expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBeCloseTo(initialRealBalance+1040,2);
+		expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBeCloseTo(initialRealBalance+1000,2);
+		const realEarnings=await db.ledgerEntry.findMany({where:{transaction:{reference:`INVESTMENT:${realRequest.id}:EARNINGS`}},select:{type:true,amount:true,account:{select:{code:true}}}});
+		expect(realEarnings).toHaveLength(2);
+		expect(realEarnings.map(entry=>({type:entry.type,amount:entry.amount.toString(),accountCode:entry.account.code}))).toEqual(expect.arrayContaining([
+			{type:'DEBIT',amount:'40',accountCode:'SYSTEM:REAL:TREASURY:USD'},
+			{type:'CREDIT',amount:'40',accountCode:'SYSTEM:REAL:SIMULATED_INVESTMENT_EARNINGS:USD'},
+		]));
 		const tradeableInstrument=await db.instrument.findUniqueOrThrow({where:{symbol:'AAPL'}});
 		const liveMarketResponse=await page.request.get('/api/live-markets?symbols=AAPL');
 		const liveMarket=await liveMarketResponse.json();

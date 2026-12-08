@@ -5,6 +5,8 @@ const mocks=vi.hoisted(()=>({getServerSession:vi.fn(),getLegalAcceptanceStatus:v
 vi.mock('next-auth',()=>({getServerSession:mocks.getServerSession}));
 vi.mock('@/lib/auth-options',()=>({authOptions:{}}));
 vi.mock('@/lib/legal-acceptance',()=>({getLegalAcceptanceStatus:mocks.getLegalAcceptanceStatus}));
+vi.mock('@/lib/db',()=>({db:{user:{findUnique:vi.fn(),count:vi.fn().mockResolvedValue(1)}}}));
+vi.mock('@/lib/single-admin',()=>({assertPrimaryAdminAccount:vi.fn().mockResolvedValue({id:'admin-1',role:'ADMIN',status:'ACTIVE',email:'admin@example.test'})}));
 
 import {requireAdmin,requireUser} from '../lib/auth';
 
