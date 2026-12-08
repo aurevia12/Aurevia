@@ -9,6 +9,7 @@ import {
 	NotificationType,
 	Prisma,
 	PrismaClient,
+	Role,
 	UserStatus,
 } from '@prisma/client';
 import {balance,ensureSystemAccount,ensureUserLedger} from '@/lib/ledger';
@@ -35,6 +36,14 @@ export async function ensureBankAccount(tx:TransactionClient,userId:string){
 
 export async function assertActiveBankAdmin(tx:TransactionClient,adminId:string){
 	await assertPrimaryAdminAccount(tx,adminId);
+}
+
+export async function assertActiveBankReviewer(tx:TransactionClient,reviewerId:string){
+	const reviewer=await tx.user.findUnique({where:{id:reviewerId},select:{role:true,status:true}});
+	if(!reviewer||reviewer.status!==UserStatus.ACTIVE||(reviewer.role!==Role.ADMIN&&reviewer.role!==Role.REVIEWER)){
+		throw new Error('ADMIN_ACCOUNT_REQUIRED');
+	}
+	if(reviewer.role===Role.ADMIN)await assertPrimaryAdminAccount(tx,reviewerId);
 }
 
 export async function assertBankAccountActive(tx:TransactionClient,userId:string){
@@ -146,18 +155,19 @@ export async function createBankOperationRequest(tx:TransactionClient,input:Crea
 	return {operation,replayed:false};
 }
 
-export async function reviewBankOperation(tx:TransactionClient,operationId:string,adminId:string,decision:'APPROVE'|'REJECT'){
-	await assertActiveBankAdmin(tx,adminId);
+export async function reviewBankOperation(tx:TransactionClient,operationId:string,reviewerId:string,decision:'APPROVE'|'REJECT'){
+	await assertActiveBankReviewer(tx,reviewerId);
 
 	const operation=await tx.bankOperation.findUnique({where:{id:operationId}});
 	if(!operation)throw new Error('BANK_OPERATION_NOT_FOUND');
+	if(operation.initiatedById===reviewerId)throw new Error('BANK_OPERATION_SELF_REVIEW_FORBIDDEN');
 	if(operation.status===BankOperationStatus.POSTED||operation.status===BankOperationStatus.REJECTED)return {operation,replayed:true};
 	if(operation.status!==BankOperationStatus.PENDING)throw new Error('BANK_OPERATION_NOT_PENDING');
 
 	const now=new Date();
 	if(decision==='REJECT'){
-		const rejected=await tx.bankOperation.update({where:{id:operation.id},data:{status:BankOperationStatus.REJECTED,reviewedById:adminId,reviewedAt:now}});
-		await tx.auditLog.create({data:{actorId:adminId,action:'BANK_OPERATION_REJECTED',entity:'BANK_OPERATION',entityId:operation.id,metadata:{reference:operation.reference,type:operation.type,amount:operation.amount.toString(),currency:operation.currency,initiatedById:operation.initiatedById,internalLedgerEntry:true}}});
+		const rejected=await tx.bankOperation.update({where:{id:operation.id},data:{status:BankOperationStatus.REJECTED,reviewedById:reviewerId,reviewedAt:now}});
+		await tx.auditLog.create({data:{actorId:reviewerId,action:'BANK_OPERATION_REJECTED',entity:'BANK_OPERATION',entityId:operation.id,metadata:{reference:operation.reference,type:operation.type,amount:operation.amount.toString(),currency:operation.currency,initiatedById:operation.initiatedById,internalLedgerEntry:true}}});
 		if(operation.userId)await createNotification(tx,{userId:operation.userId,type:NotificationType.ACCOUNT,title:'Internal bank request declined',message:`Your internal bank request ${operation.reference} was declined. No ledger funds were moved.`,dedupeKey:`bank-operation:${operation.id}:rejected`,relatedEntity:'BANK_OPERATION',relatedId:operation.id,actionUrl:'/bank'});
 		return {operation:rejected,replayed:false};
 	}
@@ -229,8 +239,8 @@ export async function reviewBankOperation(tx:TransactionClient,operationId:strin
 			{accountId:creditAccountId,accountMode:AccountMode.REAL,type:EntryType.CREDIT,amount:operation.amount},
 		]},
 	}});
-	const posted=await tx.bankOperation.update({where:{id:operation.id},data:{status:BankOperationStatus.POSTED,reviewedById:adminId,reviewedAt:now,ledgerTransactionId:transaction.id}});
-	await tx.auditLog.create({data:{actorId:adminId,action:'BANK_OPERATION_POSTED',entity:'BANK_OPERATION',entityId:operation.id,metadata:{reference:operation.reference,type:operation.type,direction:operation.direction,userId:operation.userId,amount:operation.amount.toString(),currency,sourceClassification:operation.sourceClassification,initiatedById:operation.initiatedById,ledgerTransactionId:transaction.id,internalLedgerEntry:true,externalFundsVerified:false}}});
+	const posted=await tx.bankOperation.update({where:{id:operation.id},data:{status:BankOperationStatus.POSTED,reviewedById:reviewerId,reviewedAt:now,ledgerTransactionId:transaction.id}});
+	await tx.auditLog.create({data:{actorId:reviewerId,action:'BANK_OPERATION_POSTED',entity:'BANK_OPERATION',entityId:operation.id,metadata:{reference:operation.reference,type:operation.type,direction:operation.direction,userId:operation.userId,amount:operation.amount.toString(),currency,sourceClassification:operation.sourceClassification,initiatedById:operation.initiatedById,ledgerTransactionId:transaction.id,internalLedgerEntry:true,externalFundsVerified:false}}});
 	if(operation.userId){
 		const userAccount=await ensureUserLedger(tx,operation.userId,AccountMode.REAL,currency);
 		const newBalance=await balance(tx,userAccount.id);
@@ -244,7 +254,7 @@ export async function reviewBankOperation(tx:TransactionClient,operationId:strin
 			relatedId:operation.id,
 			actionUrl:'/bank',
 		});
-		await tx.auditLog.create({data:{actorId:adminId,action:'BANK_CUSTOMER_BALANCE_AFTER_POSTING',entity:'BANK_OPERATION',entityId:operation.id,metadata:{userId:operation.userId,currency,balance:newBalance.toString()}}});
+		await tx.auditLog.create({data:{actorId:reviewerId,action:'BANK_CUSTOMER_BALANCE_AFTER_POSTING',entity:'BANK_OPERATION',entityId:operation.id,metadata:{userId:operation.userId,currency,balance:newBalance.toString()}}});
 	}
 	return {operation:posted,replayed:false};
 }

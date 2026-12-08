@@ -2,13 +2,13 @@ import {AccountMode,FundingStatus,FundingType,Prisma} from '@prisma/client';
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 
 const mocks=vi.hoisted(()=>({
-	requireAdmin:vi.fn(),transaction:vi.fn(),ensureUserLedger:vi.fn(),ensureSystemAccount:vi.fn(),
+	requireFinancialReviewer:vi.fn(),transaction:vi.fn(),ensureUserLedger:vi.fn(),ensureSystemAccount:vi.fn(),
 	postDoubleEntry:vi.fn(),postWithdrawalDebitWithFee:vi.fn(),postWithdrawalRefund:vi.fn(),balance:vi.fn(),createNotification:vi.fn(),rateLimit:vi.fn(),
 	getRealWithdrawableBalance:vi.fn(),
 	enqueueWithdrawalApprovalSms:vi.fn(),cancelWithdrawalApprovalSms:vi.fn(),
 }));
 
-vi.mock('@/lib/auth',()=>({requireAdmin:mocks.requireAdmin}));
+vi.mock('@/lib/auth',()=>({requireFinancialReviewer:mocks.requireFinancialReviewer}));
 vi.mock('@/lib/db',()=>({db:{$transaction:mocks.transaction}}));
 vi.mock('@/lib/ledger',()=>({ensureUserLedger:mocks.ensureUserLedger,ensureSystemAccount:mocks.ensureSystemAccount,postDoubleEntry:mocks.postDoubleEntry,postWithdrawalDebitWithFee:mocks.postWithdrawalDebitWithFee,postWithdrawalRefund:mocks.postWithdrawalRefund,balance:mocks.balance}));
 vi.mock('@/lib/notifications',()=>({createNotification:mocks.createNotification}));
@@ -17,6 +17,7 @@ vi.mock('@/lib/serializers',()=>({jsonSafe:(value:unknown)=>value}));
 vi.mock('@/lib/real-withdrawals',()=>({getRealWithdrawableBalance:mocks.getRealWithdrawableBalance}));
 vi.mock('@/lib/platform-bank',()=>({
 	assertActiveBankAdmin:vi.fn().mockResolvedValue(undefined),
+	assertActiveBankReviewer:vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@/lib/withdrawal-approval-sms-outbox',()=>({
 	enqueueWithdrawalApprovalSms:mocks.enqueueWithdrawalApprovalSms,
@@ -43,7 +44,7 @@ function request(action:string,extra:Record<string,unknown>={},key=newKey()){
 }
 
 async function initiateApproval(){
-	mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 	const response=await POST(request('APPROVE'));
 	expect(response.status).toBe(202);
 	expect(await response.json()).toMatchObject({status:FundingStatus.PENDING_REVIEW,approvalRequired:true});
@@ -53,17 +54,17 @@ async function initiateApproval(){
 }
 
 async function confirmApproval(){
-	mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
 	return POST(request('APPROVE'));
 }
 
 async function startInternalPosting(){
-	mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 	return POST(request('COMPLETE',{confirmInternalPosting:true}));
 }
 
 async function confirmInternalPosting(){
-	mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
 	return POST(request('COMPLETE',{confirmInternalPosting:true}));
 }
 
@@ -104,7 +105,7 @@ beforeEach(()=>{
 		ledgerTransaction:{findUnique:vi.fn().mockResolvedValue(null)},
 		user:{findUnique:vi.fn(async({where}:{where:{id:string}})=>where.id.startsWith('admin-')?{role:'ADMIN',status:'ACTIVE'}:where.id.startsWith('reviewer-')?{role:'REVIEWER',status:'ACTIVE'}:{withdrawalEnabled:true,accountRestricted:false,status:'ACTIVE'})},
 	};
-	mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 	mocks.transaction.mockImplementation(async(callback:(value:unknown)=>Promise<unknown>)=>callback(tx));
 	mocks.ensureUserLedger.mockResolvedValue({id:'user-ledger',currency:'USD'});
 	mocks.ensureSystemAccount.mockImplementation(async(_tx:unknown,code:string)=>({id:code.includes('FEE')?'withdrawal-fee':'withdrawal-clearing',currency:'USD'}));
@@ -125,9 +126,11 @@ describe('administrator withdrawal lifecycle',()=>{
 		const approval=await confirmApproval();
 		expect(approval.status).toBe(200);
 		expect(current.status).toBe(FundingStatus.APPROVED);
+		expect(current.approvalInitiatedById).toBe('admin-1');
 		expect(mocks.enqueueWithdrawalApprovalSms).toHaveBeenCalledOnce();
 		expect(mocks.postWithdrawalDebitWithFee).not.toHaveBeenCalled();
 		expect(mocks.postDoubleEntry).not.toHaveBeenCalled();
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 		const processing=await POST(request('PROCESS'));
 		expect(processing.status).toBe(200);
 		expect(current.status).toBe(FundingStatus.PROCESSING);
@@ -137,6 +140,8 @@ describe('administrator withdrawal lifecycle',()=>{
 		expect(completionInitiated.status).toBe(202);
 		expect(current.completionInitiatedById).toBe('admin-1');
 		expect(current.completionProcessingReference).toMatch(/^INTERNAL_LEDGER:/);
+		const selfConfirmation=await POST(request('COMPLETE',{confirmInternalPosting:true}));
+		expect(selfConfirmation.status).toBe(403);
 		expect(mocks.postWithdrawalDebitWithFee).not.toHaveBeenCalled();
 		const completed=await confirmInternalPosting();
 		expect(completed.status).toBe(200);
@@ -149,13 +154,24 @@ describe('administrator withdrawal lifecycle',()=>{
 		}));
 	});
 
+	it('rejects approval confirmation by the administrator who staged the withdrawal',async()=>{
+		await initiateApproval();
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+
+		const response=await POST(request('APPROVE'));
+
+		expect(response.status).toBe(403);
+		expect(current.status).toBe(FundingStatus.PENDING_REVIEW);
+		expect(mocks.postWithdrawalDebitWithFee).not.toHaveBeenCalled();
+	});
+
 	it('queues one SMS only for the committed approval confirmation',async()=>{
 		const approvalKey=newKey();
-		mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 		const approved=await POST(request('APPROVE',{},approvalKey));
 		expect(approved.status).toBe(202);
 		expect(mocks.enqueueWithdrawalApprovalSms).not.toHaveBeenCalled();
-		mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
 		const confirmed=await POST(request('APPROVE'));
 		expect(confirmed.status).toBe(200);
 		expect(mocks.enqueueWithdrawalApprovalSms).toHaveBeenCalledOnce();
@@ -169,11 +185,11 @@ describe('administrator withdrawal lifecycle',()=>{
 			netCurrency:'USD',
 		}));
 
-		mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 		const replay=await POST(request('APPROVE',{},approvalKey));
 		expect(replay.status).toBe(202);
 		expect((await replay.json()).replayed).toBe(true);
-		mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 		const duplicate=await POST(request('APPROVE'));
 		expect(duplicate.status).toBe(409);
 		expect(mocks.enqueueWithdrawalApprovalSms).toHaveBeenCalledOnce();
@@ -183,7 +199,7 @@ describe('administrator withdrawal lifecycle',()=>{
 		await initiateApproval();
 		await confirmApproval();
 		current.status=FundingStatus.PROCESSING;
-		mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 		const invalid=await POST(request('COMPLETE'));
 		expect(invalid.status).toBe(400);
 		expect(mocks.postDoubleEntry).not.toHaveBeenCalled();

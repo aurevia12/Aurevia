@@ -2,7 +2,7 @@ import {AccountMode,FundingStatus,FundingType,Prisma} from '@prisma/client';
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 
 const mocks=vi.hoisted(()=>({
-	requireAdmin:vi.fn(),
+	requireAdmin:vi.fn(),requireFinancialReviewer:vi.fn(),assertActiveBankReviewer:vi.fn(),
 	assertActiveBankAdmin:vi.fn(),
 	transaction:vi.fn(),
 	userFindUnique:vi.fn(),
@@ -15,7 +15,7 @@ const mocks=vi.hoisted(()=>({
 	sendSupportEmail:vi.fn(),
 }));
 
-vi.mock('@/lib/auth',()=>({requireAdmin:mocks.requireAdmin}));
+vi.mock('@/lib/auth',()=>({requireAdmin:mocks.requireAdmin,requireFinancialReviewer:mocks.requireFinancialReviewer}));
 vi.mock('@/lib/db',()=>({db:{$transaction:mocks.transaction,user:{findUnique:mocks.userFindUnique}}}));
 vi.mock('@/lib/ledger',()=>({
 	ensureUserLedger:mocks.ensureUserLedger,
@@ -30,7 +30,7 @@ vi.mock('@/lib/email',()=>({
 	sendSupportEmail:mocks.sendSupportEmail,
 }));
 vi.mock('@/lib/production-policy',()=>({validateDepositApproval:vi.fn()}));
-vi.mock('@/lib/platform-bank',()=>({assertActiveBankAdmin:mocks.assertActiveBankAdmin}));
+vi.mock('@/lib/platform-bank',()=>({assertActiveBankAdmin:mocks.assertActiveBankAdmin,assertActiveBankReviewer:mocks.assertActiveBankReviewer}));
 
 import {PATCH} from '@/app/api/admin/funding/route';
 
@@ -57,7 +57,9 @@ beforeEach(()=>{
 	vi.clearAllMocks();
 	currentFunding=makeRequest();
 	mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 	mocks.assertActiveBankAdmin.mockResolvedValue(undefined);
+	mocks.assertActiveBankReviewer.mockResolvedValue(undefined);
 	tx={
 		fundingRequest:{
 			findUnique:vi.fn(async()=>({...currentFunding})),
@@ -73,6 +75,7 @@ beforeEach(()=>{
 		user:{findUnique:vi.fn().mockResolvedValue({role:'ADMIN',status:'ACTIVE'})},
 	};
 	mocks.requireAdmin.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+	mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 	mocks.transaction.mockImplementation(async(callback:(transaction:unknown)=>Promise<unknown>)=>{
 		const before={...currentFunding};
 		try{return await callback(tx)}catch(error){currentFunding=before;throw error}
@@ -87,8 +90,8 @@ beforeEach(()=>{
 	mocks.sendSupportEmail.mockResolvedValue({sent:false,reason:'not-configured'});
 });
 
-describe('administrator-controlled REAL funding route',()=>{
-	it('allows the primary administrator to confirm and credit a REAL deposit net of the fee',async()=>{
+describe('maker-checker REAL funding route',()=>{
+	it('requires the primary ADMIN to stage a deposit and a separate REVIEWER to credit it',async()=>{
 		const submittedBalance=new Prisma.Decimal(0);
 		expect(submittedBalance.toFixed(2)).toBe('0.00');
 
@@ -96,6 +99,7 @@ describe('administrator-controlled REAL funding route',()=>{
 		expect(initiated.status).toBe(202);
 		expect(currentFunding).toMatchObject({status:FundingStatus.PENDING_REVIEW,approvalInitiatedById:'admin-1'});
 		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
 		const response=await PATCH(reviewRequest('APPROVED'));
 		const body=await response.json();
 		expect(response.status).toBe(200);
@@ -109,9 +113,9 @@ describe('administrator-controlled REAL funding route',()=>{
 			feeAmount:new Prisma.Decimal('4.25'),
 		}));
 		expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({
-			actorId:'admin-1',
+			actorId:'reviewer-1',
 			action:'FUNDING_APPROVED',
-			metadata:expect.objectContaining({userId:'user-1',accountMode:AccountMode.REAL,status:FundingStatus.APPROVED,approvalInitiatedById:'admin-1',approvedById:'admin-1',ledgerTransactionReference:`FUNDING:${transactionId}:APPROVED`}),
+			metadata:expect.objectContaining({userId:'user-1',accountMode:AccountMode.REAL,status:FundingStatus.APPROVED,approvalInitiatedById:'admin-1',approvedById:'reviewer-1',ledgerTransactionReference:`FUNDING:${transactionId}:APPROVED`}),
 		})}));
 		expect(body).toMatchObject({creditedCurrency:'USD',accountMode:AccountMode.REAL});
 		const repeatedApproval=await PATCH(reviewRequest('APPROVED'));
@@ -119,11 +123,19 @@ describe('administrator-controlled REAL funding route',()=>{
 		expect(mocks.postGrossCreditWithFee).toHaveBeenCalledOnce();
 	});
 
-	it('does not allow a reviewer role to access the funding approval route',async()=>{
-		mocks.requireAdmin.mockRejectedValueOnce(new Error('FORBIDDEN'));
+	it('does not allow a reviewer to initiate a funding approval',async()=>{
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
 		const response=await PATCH(reviewRequest('APPROVED'));
 		expect(response.status).toBe(403);
 		expect(currentFunding.approvalInitiatedById).toBeNull();
+		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();
+	});
+
+	it('rejects approval when the reviewer initiated the staged request',async()=>{
+		currentFunding=makeRequest({approvalInitiatedById:'reviewer-1'});
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
+		const response=await PATCH(reviewRequest('APPROVED'));
+		expect(response.status).toBe(403);
 		expect(mocks.postGrossCreditWithFee).not.toHaveBeenCalled();
 	});
 
@@ -146,6 +158,7 @@ describe('administrator-controlled REAL funding route',()=>{
 
 	it('does not permit a client-supplied amount to alter the approved request credit',async()=>{
 		expect((await PATCH(reviewRequest('APPROVED',{creditedAmount:1}))).status).toBe(202);
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
 		const response=await PATCH(reviewRequest('APPROVED',{creditedAmount:1}));
 		expect(response.status).toBe(200);
 		expect(mocks.postGrossCreditWithFee).toHaveBeenCalledWith(tx,expect.objectContaining({grossAmount:new Prisma.Decimal('42.50'),creditedAmount:new Prisma.Decimal('38.25')}));

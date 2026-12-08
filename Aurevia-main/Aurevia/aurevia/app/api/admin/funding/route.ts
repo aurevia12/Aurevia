@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {AccountMode,FundingStatus,FundingType,NotificationType,Prisma} from '@prisma/client';
 import {z,ZodError} from 'zod';
-import {requireAdmin} from '@/lib/auth';
+import {requireAdmin,requireFinancialReviewer} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {ensureSystemAccount,ensureUserLedger,postGrossCreditWithFee,balance,roundUsdAmount} from '@/lib/ledger';
 import {jsonSafe} from '@/lib/serializers';
@@ -9,7 +9,7 @@ import {createNotification} from '@/lib/notifications';
 import {emailDeliveryStatus,sendSupportEmail} from '@/lib/email';
 import {validateDepositApproval} from '@/lib/production-policy';
 import {COMMUNITY_FINANCE_POLICY} from '@/lib/community-finance-policy';
-import {assertActiveBankAdmin} from '@/lib/platform-bank';
+import {assertActiveBankAdmin,assertActiveBankReviewer} from '@/lib/platform-bank';
 
 const schema=z.object({id:z.string().min(1),decision:z.enum(['APPROVED','REJECTED','REQUEST_INFO']),note:z.string().trim().max(500).optional()}).superRefine((value,context)=>{
 	if(value.decision==='REQUEST_INFO'&&(!value.note||value.note.trim().length<3))context.addIssue({code:z.ZodIssueCode.custom,path:['note'],message:'An administrator review note of at least 3 characters is required.'});
@@ -54,10 +54,11 @@ export async function GET(req:Request){
 
 export async function PATCH(req:Request){
 	try{
-		const admin=await requireAdmin();
+		const admin=await requireFinancialReviewer();
 		const input=schema.parse(await req.json());
 		const result=await db.$transaction(async tx=>{
-			await assertActiveBankAdmin(tx,admin.id);
+			if(admin.role==='ADMIN')await assertActiveBankAdmin(tx,admin.id);
+			else await assertActiveBankReviewer(tx,admin.id);
 			const current=await tx.fundingRequest.findUnique({where:{id:input.id}});
 			if(!current||!pendingStatuses.includes(current.status))throw new Error('FUNDING_NOT_PENDING');
 			if(admin.id===current.userId)throw new Error('FUNDING_SELF_REVIEW_FORBIDDEN');
@@ -76,6 +77,7 @@ export async function PATCH(req:Request){
 			const approvedCredit=input.decision==='APPROVED'?roundUsdAmount(current.amount.minus(approvedFee!)):null;
 			if(input.decision==='APPROVED')validateDepositApproval(current.amount.toString(),approvedCredit!.toString(),approvedFee!.toString());
 			if(input.decision==='APPROVED'&&!current.approvalInitiatedById){
+				if(admin.role!=='ADMIN')throw new Error('FUNDING_ADMIN_APPROVAL_REQUIRED');
 				const changed=await tx.fundingRequest.updateMany({
 					where:{id:current.id,status:{in:pendingStatuses},approvalInitiatedById:null},
 					data:{approvalInitiatedById:admin.id,adminNote:input.note||null},
@@ -88,6 +90,9 @@ export async function PATCH(req:Request){
 					externalEvidenceUserSubmitted:!!updated.receiptKey||!!updated.transactionReference,
 				}}});
 				return {request:updated,approvalRequired:true};
+			}
+			if(input.decision==='APPROVED'&&(admin.role!=='REVIEWER'||current.approvalInitiatedById===admin.id)){
+				throw new Error('FUNDING_INDEPENDENT_REVIEW_REQUIRED');
 			}
 			const creditCurrency='USD';
 			const reviewedAt=new Date();
@@ -132,6 +137,8 @@ export async function PATCH(req:Request){
 		if(error instanceof Error&&error.message==='FORBIDDEN')return NextResponse.json({error:'Forbidden'},{status:403});
 		if(error instanceof Error&&error.message==='ADMIN_ACCOUNT_REQUIRED')return NextResponse.json({error:'An active administrator account is required.'},{status:403});
 		if(error instanceof Error&&error.message==='FUNDING_SELF_REVIEW_FORBIDDEN')return NextResponse.json({error:'Administrators cannot review their own funding requests.'},{status:403});
+		if(error instanceof Error&&error.message==='FUNDING_ADMIN_APPROVAL_REQUIRED')return NextResponse.json({error:'Only the primary ADMIN can initiate a funding approval.'},{status:403});
+		if(error instanceof Error&&error.message==='FUNDING_INDEPENDENT_REVIEW_REQUIRED')return NextResponse.json({error:'A different active financial reviewer must confirm the staged funding approval.'},{status:403});
 		if(error instanceof Error&&error.message==='WITHDRAWAL_LIFECYCLE_REQUIRED')return NextResponse.json({error:'Withdrawals must use the audited approval, processing, and internal ledger confirmation workflow.'},{status:409});
 		if(error instanceof Error&&error.message==='DEMO_FUNDING_DISABLED')return NextResponse.json({error:'Deposits and withdrawals are available in REAL Mode only. Existing DEMO requests may only be rejected.'},{status:409});
 		if(error instanceof Error&&error.message==='INTERNAL_USD_FUNDING_REQUIRED')return NextResponse.json({error:'Only internal USD funding requests can be approved. Legacy external-currency requests may be rejected but cannot be credited.'},{status:409});

@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {Prisma} from '@prisma/client';
 import {z,ZodError} from 'zod';
-import {authFailureStatus,requireAdmin} from '@/lib/auth';
+import {authFailureStatus,requireFinancialReviewer} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {reviewBankOperation} from '@/lib/platform-bank';
 import {jsonSafe} from '@/lib/serializers';
@@ -11,7 +11,7 @@ const schema=z.object({decision:z.enum(['APPROVE','REJECT'])});
 
 export async function PATCH(request:Request,{params}:Params){
 	try{
-		const admin=await requireAdmin();
+		const admin=await requireFinancialReviewer();
 		const {id}=await params;
 		const input=schema.parse(await request.json());
 		const result=await db.$transaction(tx=>reviewBankOperation(tx,id,admin.id,input.decision),{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,maxWait:5_000,timeout:15_000});
@@ -22,6 +22,7 @@ export async function PATCH(request:Request,{params}:Params){
 		if(error instanceof ZodError)return NextResponse.json({error:'Choose an approval decision.'},{status:400});
 		if(error instanceof Error&&error.message==='BANK_OPERATION_NOT_FOUND')return NextResponse.json({error:'Operation not found.'},{status:404});
 		if(error instanceof Error&&error.message==='ADMIN_ACCOUNT_REQUIRED')return NextResponse.json({error:'An active administrator account is required.'},{status:403});
+		if(error instanceof Error&&error.message==='BANK_OPERATION_SELF_REVIEW_FORBIDDEN')return NextResponse.json({error:'The initiating administrator cannot review this operation.'},{status:403});
 		if(error instanceof Error&&error.message==='BANK_OPERATION_NOT_PENDING')return NextResponse.json({error:'This operation is no longer awaiting review.'},{status:409});
 		if(error instanceof Error&&error.message==='INSUFFICIENT_TREASURY_BALANCE')return NextResponse.json({error:'Treasury available funds are insufficient for this operation.'},{status:409});
 		if(error instanceof Error&&error.message==='INSUFFICIENT_WALLET_BALANCE')return NextResponse.json({error:'The customer has insufficient available REAL funds.'},{status:409});
