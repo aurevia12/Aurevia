@@ -83,6 +83,23 @@ describe('Twelve Data price stream',()=>{
 		expect(socket.send).toHaveBeenCalledTimes(2);
 	});
 
+	it('reconnects after a transient socket close with backoff',()=>{
+		const first=new FakeSocket();
+		const second=new FakeSocket();
+		const createSocket=vi.fn<(url:string)=>FakeSocket>()
+			.mockReturnValueOnce(first)
+			.mockReturnValueOnce(second);
+		cleanups.push(startTwelveDataPriceStream({
+			apiKey:'server-only-test-key',webSocketUrl:'wss://ws.twelvedata.com',onPrice:vi.fn(),createSocket,
+		}));
+
+		first.close();
+		vi.advanceTimersByTime(4_999);
+		expect(createSocket).toHaveBeenCalledOnce();
+		vi.advanceTimersByTime(1);
+		expect(createSocket).toHaveBeenCalledTimes(2);
+	});
+
 	it('serves a fresh streamed quote first and falls back to REST when it expires',async()=>{
 		const socket=new FakeSocket();
 		const fetcher=vi.fn(async()=>new Response(JSON.stringify({

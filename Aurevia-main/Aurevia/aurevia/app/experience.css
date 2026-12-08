@@ -2463,6 +2463,7 @@ section.floating-support-panel{
   width:max-content;
   animation:tickerMarquee var(--home-ticker-duration,32s) linear infinite;
 }
+.ticker-scroll.is-live .ticker-track.is-page-hidden{animation-play-state:paused}
 .ticker-scroll.is-live .ticker-items{
   display:flex;
   flex-shrink:0;
@@ -2489,6 +2490,9 @@ section.floating-support-panel{
 }
 .ticker-scroll.is-live .ticker-item.is-stale{opacity:.68}
 .ticker-scroll.is-live .ticker-item small{color:#d4af54;font-size:8px;font-weight:800;letter-spacing:.06em}
+.ticker-scroll.is-live .ticker-item time{color:#89968d;font-size:8px;font-variant-numeric:tabular-nums}
+.ticker-scroll.is-live .ticker-item b,
+.ticker-scroll.is-live .ticker-item i{transition:color .25s ease}
 .ticker-scroll.is-live:not(.is-vertical) .ticker-market-state{
   position:absolute;
   top:50%;
@@ -6903,10 +6907,15 @@ body:has(.dashboard-sidebar) .user-dashboard-footnote{font-size:9px}
 .global-market-ticker[data-market-status=unavailable] .global-market-ticker-label i{background:var(--theme-negative,#d79a91);box-shadow:0 0 0 3px color-mix(in srgb,var(--theme-negative,#d79a91) 16%,transparent)}
 .global-market-ticker-window{position:relative;min-width:0;overflow:hidden}
 .global-market-ticker-track{display:flex;width:max-content;height:100%;animation:global-market-scroll var(--ticker-duration,38s) linear infinite;will-change:transform}
+.global-market-ticker-track.is-page-hidden{animation-play-state:paused}
 .global-market-ticker-set{display:flex;height:100%;flex-shrink:0;align-items:center}
 .global-market-ticker-group{display:flex;height:100%;flex:none;align-items:center}
 .global-market-update{display:flex;height:100%;align-items:center;gap:7px;padding:0 16px;border-right:1px solid var(--theme-border,rgba(197,164,107,.12));color:var(--theme-text-secondary,#aab5aa);font-size:9px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .global-market-update.is-stale{opacity:.68}
+.global-market-update.is-delayed{opacity:.86}
+.global-market-update time{color:var(--theme-text-muted,#89968d);font-size:7px;font-variant-numeric:tabular-nums}
+.global-market-update>span,
+.global-market-update i{transition:color .25s ease}
 .global-market-update small{color:var(--theme-accent,#d4af54);font-size:7px;font-weight:800;letter-spacing:.06em}
 .global-market-update strong{color:var(--theme-text,#eef2ef);font-size:9px;font-weight:800;letter-spacing:.04em}
 .global-market-update i{font-size:8px;font-style:normal;font-weight:700}

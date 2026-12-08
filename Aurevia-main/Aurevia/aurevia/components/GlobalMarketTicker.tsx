@@ -7,7 +7,7 @@ import {fetchWithTimeout} from '@/lib/client-fetch';
 const symbols=['DJI','SPX','NASDAQ','BTC','AAPL','MSFT','NVDA','AMZN','GOOGL','TSLA','EURGBP'].join(',');
 
 type MarketResult={quotes?:Array<MarketQuote|{error?:string}>;marketDataStatus?:string};
-type TickerStatus='loading'|'ready'|'partial'|'stale'|'connection-error'|'unavailable';
+type TickerStatus='loading'|'ready'|'partial'|'delayed'|'stale'|'connection-error'|'unavailable';
 
 function isQuote(value:MarketQuote|{error?:string}|undefined):value is MarketQuote{
 	return !!value&&'price'in value&&Number.isFinite(value.price)&&isExternalMarketDataSource(value.source);
@@ -24,14 +24,30 @@ function sameQuotes(left:MarketQuote[],right:MarketQuote[]){
 
 function quoteIsStale(quote:MarketQuote,now:number){
 	const age=now-Date.parse(quote.updatedAt);
-	return quote.isStale===true||!Number.isFinite(age)||age < -5_000||age>60_000;
+	return quote.isStale===true||!Number.isFinite(age)||age < -5_000||age>5*60_000;
+}
+
+function quoteIsDelayed(quote:MarketQuote,now:number){
+	const age=now-Date.parse(quote.updatedAt);
+	return !quoteIsStale(quote,now)&&age>60_000;
+}
+
+function getQuoteFreshness(quote:MarketQuote,now:number):'live'|'delayed'|'stale'{
+	return quoteIsStale(quote,now)?'stale':quoteIsDelayed(quote,now)?'delayed':'live';
+}
+
+function formatUpdateTime(value:string){
+	const timestamp=Date.parse(value);
+	return Number.isFinite(timestamp)?new Date(timestamp).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Unknown';
 }
 
 export default function GlobalMarketTicker(){
 	const tickerWindow=useRef<HTMLDivElement>(null);
 	const tickerSet=useRef<HTMLDivElement>(null);
 	const [quotes,setQuotes]=useState<MarketQuote[]>([]);
+	const [quoteFreshness,setQuoteFreshness]=useState<Record<string,'live'|'delayed'|'stale'>>({});
 	const [status,setStatus]=useState<TickerStatus>('loading');
+	const [pageHidden,setPageHidden]=useState(false);
 	const quotesRef=useRef<MarketQuote[]>([]);
 	const [loopLayout,setLoopLayout]=useState({copies:1,duration:38});
 
@@ -39,6 +55,15 @@ export default function GlobalMarketTicker(){
 		let active=true;
 		let refreshing=false;
 		const controller=new AbortController();
+		const updateVisibility=()=>setPageHidden(document.visibilityState==='hidden');
+		const updateFreshness=(currentQuotes:MarketQuote[])=>{
+			const now=Date.now();
+			const freshness:Record<string,'live'|'delayed'|'stale'>=Object.fromEntries(currentQuotes.map(quote=>[
+				quote.asset.id,getQuoteFreshness(quote,now),
+			]));
+			setQuoteFreshness(freshness);
+		};
+		updateVisibility();
 		async function refresh(){
 			if(refreshing||document.visibilityState==='hidden')return;
 			refreshing=true;
@@ -48,14 +73,29 @@ export default function GlobalMarketTicker(){
 				const payload=await response.json() as MarketResult;
 				const next=(payload.quotes??[]).filter(isQuote);
 				if(active){
-					quotesRef.current=next;
-					setQuotes(current=>sameQuotes(current,next)?current:next);
-					setStatus(!next.length?'unavailable'
-						:next.some(quote=>quoteIsStale(quote,Date.now()))?'stale'
-							:payload.marketDataStatus==='PARTIAL'?'partial':'ready');
+					const refreshedIds=new Set(next.map(quote=>quote.asset.id));
+					const merged=[
+						...next,
+						...quotesRef.current.filter(quote=>!refreshedIds.has(quote.asset.id)),
+					];
+					const now=Date.now();
+					const freshness:Record<string,'live'|'delayed'|'stale'>=Object.fromEntries(
+						merged.map(quote=>[quote.asset.id,getQuoteFreshness(quote,now)]),
+					);
+					quotesRef.current=merged;
+					setQuotes(current=>sameQuotes(current,merged)?current:merged);
+					setQuoteFreshness(freshness);
+					setStatus(!merged.length?'unavailable'
+						:payload.marketDataStatus==='UNAVAILABLE'?'connection-error'
+							:merged.some(quote=>freshness[quote.asset.id]==='stale')?'stale'
+								:merged.some(quote=>freshness[quote.asset.id]==='delayed')?'delayed'
+									:payload.marketDataStatus==='PARTIAL'||next.length<merged.length?'partial':'ready');
 				}
 			}catch{
-				if(active)setStatus(quotesRef.current.length?'connection-error':'unavailable');
+				if(active){
+					updateFreshness(quotesRef.current);
+					setStatus(quotesRef.current.length?'connection-error':'unavailable');
+				}
 			}finally{
 				refreshing=false;
 			}
@@ -63,15 +103,19 @@ export default function GlobalMarketTicker(){
 		void refresh();
 		const timer=window.setInterval(()=>void refresh(),MARKET_UI_REFRESH_INTERVAL_MS);
 		const onReconnect=()=>void refresh();
-		const onOffline=()=>setStatus(quotesRef.current.length?'connection-error':'unavailable');
-		document.addEventListener('visibilitychange',onReconnect);
+		const onOffline=()=>{
+			updateFreshness(quotesRef.current);
+			setStatus(quotesRef.current.length?'connection-error':'unavailable');
+		};
+		const visibilityListener=()=>{updateVisibility();onReconnect()};
+		document.addEventListener('visibilitychange',visibilityListener);
 		window.addEventListener('online',onReconnect);
 		window.addEventListener('offline',onOffline);
 		return()=>{
 			active=false;
 			controller.abort();
 			window.clearInterval(timer);
-			document.removeEventListener('visibilitychange',onReconnect);
+			document.removeEventListener('visibilitychange',visibilityListener);
 			window.removeEventListener('online',onReconnect);
 			window.removeEventListener('offline',onOffline);
 		};
@@ -99,13 +143,19 @@ export default function GlobalMarketTicker(){
 
 	const items=quotes.map(quote=>{
 		const change=Number.isFinite(quote.changePercent)?quote.changePercent:0;
-		const stale=quote.isStale===true||status==='stale'||status==='connection-error';
+		const stale=quote.isStale===true||quoteFreshness[quote.asset.id]==='stale';
+		const delayed=!stale&&(quoteFreshness[quote.asset.id]==='delayed'||status==='connection-error');
+		const freshness=stale?'stale':delayed?'delayed':'live';
 		return (
-			<span className={`global-market-update${stale?' is-stale':''}`} key={quote.asset.id} title={`${quote.source}${stale?' · stale quote':''}`}>
+			<span className={`global-market-update${stale?' is-stale':delayed?' is-delayed':''}`} key={quote.asset.id}
+				data-freshness={freshness}
+				title={`${quote.source} · ${freshness.toUpperCase()} · Last successful update ${quote.updatedAt}`}
+				aria-label={`${quote.asset.id} ${quote.price.toLocaleString()} ${quote.changeKnown===false?'movement unavailable':`${change>=0?'+':''}${change.toFixed(2)} percent`} · ${freshness} · last successful update ${quote.updatedAt}`}>
 				<strong>{quote.asset.id}</strong>
 				<span>{quote.price.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:quote.asset.currency==='JPY'?0:4})}</span>
 				<i className={quote.changeKnown===false?'':change>=0?'is-positive':'is-negative'}>{quote.changeKnown===false?'—':`${change>=0?'+':''}${change.toFixed(2)}%`}</i>
-				{stale&&<small>STALE</small>}
+				<time dateTime={quote.updatedAt} title={`Last successful update: ${quote.updatedAt}`}>{formatUpdateTime(quote.updatedAt)}</time>
+				{(stale||delayed)&&<small>{stale?'STALE':'DELAYED'}</small>}
 			</span>
 		);
 	});
@@ -113,6 +163,7 @@ export default function GlobalMarketTicker(){
 		loading:'Loading',
 		ready:'Live data',
 		partial:'Partial data',
+		delayed:'Delayed data',
 		stale:'Stale data',
 		'connection-error':'Connection issue',
 		unavailable:'Unavailable',
@@ -126,7 +177,7 @@ export default function GlobalMarketTicker(){
 			<div className="global-market-ticker-label"><i aria-hidden="true"/><span>MARKET UPDATES</span></div>
 			<div className="global-market-ticker-window" ref={tickerWindow} tabIndex={0} aria-label="Scrollable market quotes">
 				{items.length>0?
-					<div className={`global-market-ticker-track${status==='connection-error'?' is-connection-error':''}`} style={{'--ticker-duration':`${loopLayout.duration}s`} as CSSProperties}>
+					<div className={`global-market-ticker-track${status==='connection-error'?' is-connection-error':''}${pageHidden?' is-page-hidden':''}`} style={{'--ticker-duration':`${loopLayout.duration}s`} as CSSProperties}>
 						<div className="global-market-ticker-set" ref={tickerSet}>{tickerSetContent}</div>
 						<div className="global-market-ticker-set" aria-hidden="true">{tickerSetContent}</div>
 					</div>

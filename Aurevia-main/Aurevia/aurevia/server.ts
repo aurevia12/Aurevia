@@ -91,13 +91,22 @@ async function startServer(){
   const io=new IOServer(http,{cors:{origin:publicUrl,credentials:true}});
   io.on('connection',socket=>{socket.emit('connected',{ok:true});});
   const intervalMs=Math.max(1000,Number(process.env.MARKET_TICK_MS||1000));
-  const liveMarketRefreshMs=3_000;
+  const liveMarketRefreshMs=30_000;
   let running=false;
   let liveMarketRunning=false;
+  let liveMarketFailures=0;
+  let liveMarketTimer:ReturnType<typeof setTimeout>|undefined;
   let consecutiveFailures=0;
 
   function scheduleNextTick(delay:number){setTimeout(()=>{void runMarketTick()},delay)}
-  function scheduleNextLiveMarketTick(delay=liveMarketRefreshMs){setTimeout(()=>{void runLiveMarketTick()},delay)}
+  function scheduleNextLiveMarketTick(delay=liveMarketRefreshMs){
+    if(liveMarketTimer)clearTimeout(liveMarketTimer);
+    liveMarketTimer=setTimeout(()=>{
+      liveMarketTimer=undefined;
+      void runLiveMarketTick();
+    },delay);
+    liveMarketTimer.unref?.();
+  }
   const runMarketTick=async()=>{
     if(running)return scheduleNextTick(intervalMs);
     running=true;
@@ -124,6 +133,7 @@ async function startServer(){
   const runLiveMarketTick=async()=>{
     if(liveMarketRunning)return scheduleNextLiveMarketTick();
     liveMarketRunning=true;
+    let hasQuotes=false;
     try{
       const configuration=getServerConfiguration();
       const providers=getAdditionalMarketProviderKeys(configuration.marketData);
@@ -148,14 +158,23 @@ async function startServer(){
         }
       }));
       const available=updates.filter((update):update is NonNullable<typeof update>=>update!==null);
-      if(available.length)io.emit('market:update',available);
+      hasQuotes=available.length>0;
+      if(hasQuotes){
+        liveMarketFailures=0;
+        io.emit('market:update',available);
+      }else{
+        liveMarketFailures++;
+      }
       if(available.length)await processOpenOrders();
       if(unavailableCount)console.warn(`Live market update unavailable for ${unavailableCount} asset(s).`);
     }catch(error){
+      liveMarketFailures++;
       console.error(`Live market update failed (${safeErrorCode(error)}).`);
     }finally{
       liveMarketRunning=false;
-      scheduleNextLiveMarketTick();
+      const retryDelay=hasQuotes?liveMarketRefreshMs
+        :Math.min(liveMarketRefreshMs*2**Math.min(liveMarketFailures,4),5*60_000);
+      scheduleNextLiveMarketTick(retryDelay);
     }
   };
   async function prepareApplication(){
@@ -186,7 +205,10 @@ async function startServer(){
     console.error(error.code==='EADDRINUSE'?'Configured HTTP port is already in use':'HTTP server failed to start');
     process.exit(1);
   });
-  http.once('close',()=>stopTwelveDataStream?.());
+  http.once('close',()=>{
+    if(liveMarketTimer)clearTimeout(liveMarketTimer);
+    stopTwelveDataStream?.();
+  });
 
   http.listen(port,'0.0.0.0',()=>{
     console.log(`Aurevia Exchange HTTP server listening on 0.0.0.0:${port}`);
