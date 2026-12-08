@@ -1469,6 +1469,15 @@ test('market refresh runs in place without reloading the page',async({page})=>{
 	let documentRequests=0;
 	let quoteRequests=0;
 	let historyRequests=0;
+	let latestClose=42_000;
+	await page.addInitScript(()=>{
+		const target=window as Window&{__aureviaLcpMs?:number};
+		if(typeof PerformanceObserver==='undefined')return;
+		new PerformanceObserver(entries=>{
+			const last=entries.getEntries().at(-1);
+			if(last)target.__aureviaLcpMs=last.startTime;
+		}).observe({type:'largest-contentful-paint',buffered:true});
+	});
 	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
 	page.on('request',request=>{if(request.resourceType()==='document')documentRequests++});
 	await page.route(/\/api\/live-markets\?symbols=/,route=>{
@@ -1478,18 +1487,54 @@ test('market refresh runs in place without reloading the page',async({page})=>{
 	await page.route(/\/api\/live-markets\/[^?]+\?timeframe=/,async route=>{
 		const timeframe=new URL(route.request().url()).searchParams.get('timeframe');
 		historyRequests++;
-		await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({quote:null,candles:[],timeframe,interval:'1m'})});
+		const intervalSeconds=timeframe==='5m'?300:60;
+		const latestTime=Math.floor(Date.now()/(intervalSeconds*1000))*intervalSeconds;
+		await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+			source:'Twelve Data',quote:null,candles:Array.from({length:120},(_,index)=>{
+				const close=index===119?latestClose:41_000+index*8;
+				return {
+					time:latestTime-(119-index)*intervalSeconds,
+					open:close-1,high:close+100,low:close-100,close,volume:125+index,
+				};
+			}),timeframe,interval:timeframe==='5m'?'5m':'1m',
+		})});
 	});
 	await page.goto('/markets');
 	await waitForStartup(page);
+	const paintMetrics=await page.evaluate(()=>{
+		const navigation=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming|undefined;
+		const firstContentfulPaint=performance.getEntriesByName('first-contentful-paint')[0];
+		const target=window as Window&{__aureviaLcpMs?:number};
+		return {
+			responseStartMs:navigation?.responseStart??null,
+			firstContentfulPaintMs:firstContentfulPaint?.startTime??null,
+			largestContentfulPaintMs:target.__aureviaLcpMs??null,
+		};
+	});
+	console.log(`PERFORMANCE /markets ${JSON.stringify(paintMetrics)}`);
 	const beforeRetry=documentRequests;
 	await expect.poll(()=>historyRequests).toBeGreaterThan(0);
+	const timeframeControls=page.getByRole('group',{name:'Chart timeframe'});
+	await timeframeControls.getByRole('button',{name:'5m',exact:true}).click();
+	await expect(timeframeControls.getByRole('button',{name:'5m',exact:true})).toHaveAttribute('aria-pressed','true');
+	await expect(page.locator('.live-chart-readout')).toContainText('C 42,000.00');
+	const chartHost=await page.locator('.live-chart-canvas').elementHandle();
+	await page.getByRole('button',{name:'Zoom in'}).click();
 	const priorQuotes=quoteRequests;
 	const priorHistory=historyRequests;
+	latestClose=42_050;
+	const chartUpdateStarted=await page.evaluate(()=>performance.now());
 	await page.getByRole('button',{name:/Refresh quotes|Actualizar cotizaciones/i}).click();
 	await expect.poll(()=>quoteRequests).toBeGreaterThan(priorQuotes);
 	await expect.poll(()=>historyRequests).toBeGreaterThan(priorHistory);
+	await expect(page.locator('.live-chart-readout')).toContainText('C 42,050.00');
+	const chartUpdateMs=await page.evaluate(started=>performance.now()-started,chartUpdateStarted);
+	console.log(`PERFORMANCE /markets chart-update-ms ${chartUpdateMs.toFixed(1)}`);
+	await expect(timeframeControls.getByRole('button',{name:'5m',exact:true})).toHaveAttribute('aria-pressed','true');
+	expect(await chartHost?.evaluate(node=>node.isConnected)).toBe(true);
 	expect(documentRequests).toBe(beforeRetry);
+	await page.setViewportSize({width:390,height:844});
+	expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'market chart should not cause horizontal overflow on mobile').toBe(true);
 });
 
 test('quote-feed failures do not show chart errors and failed history refresh preserves loaded candles',async({page})=>{

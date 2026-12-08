@@ -7,7 +7,7 @@ import {
 	type IChartApi,type IPriceLine,type ISeriesApi,type UTCTimestamp,
 } from 'lightweight-charts';
 import {CHART_TIMEFRAMES,TIMEFRAMES,isExternalMarketDataSource,type MarketCandle,type MarketQuote,type TimeframeId} from '@/lib/live-market';
-import {chartIntervalSeconds,chartPricePrecision,initialChartLogicalRange,normalizeChartCandles,updateChartCandle,type ChartCandle} from '@/lib/chart-candles';
+import {chartCandleSyncPlan,chartIntervalSeconds,chartPricePrecision,initialChartLogicalRange,normalizeChartCandles,updateChartCandle,type ChartCandle} from '@/lib/chart-candles';
 import {readChartTheme} from '@/lib/chart-theme';
 import {getOrCreateDeviceId,readWorkspaceState,workspaceStorageKey,writeWorkspaceState} from '@/lib/workspace-persistence';
 import './live-price-chart.css';
@@ -614,20 +614,14 @@ function candleSeriesThemeOptions(palette:ReturnType<typeof readChartTheme>){
 }
 
 function syncCandleSeries(series:CandleSeries,volume:ISeriesApi<'Histogram'>,previous:ChartCandle[],next:ChartCandle[],palette:ReturnType<typeof readChartTheme>){
-	if(!previous.length||next.length<previous.length){
+	const plan=chartCandleSyncPlan(previous,next);
+	if(plan.kind==='replace'){
 		series.setData(candleSeriesData(next));
 		volume.setData(volumeData(next,palette));
 		return;
 	}
-	let commonPrefix=0;
-	while(commonPrefix<previous.length&&commonPrefix<next.length&&sameCandle(previous[commonPrefix],next[commonPrefix]))commonPrefix++;
-	if(commonPrefix===next.length&&next.length===previous.length)return;
-	if(commonPrefix<previous.length-1){
-		series.setData(candleSeriesData(next));
-		volume.setData(volumeData(next,palette));
-		return;
-	}
-	for(let index=Math.max(0,commonPrefix-1);index<next.length;index++){
+	if(plan.kind==='unchanged')return;
+	for(let index=plan.startIndex;index<next.length;index++){
 		const candle=next[index];
 		series.update({time:candle.time as UTCTimestamp,open:candle.open,high:candle.high,low:candle.low,close:candle.close});
 		if(candle.volume===null){
@@ -639,10 +633,6 @@ function syncCandleSeries(series:CandleSeries,volume:ISeriesApi<'Histogram'>,pre
 			});
 		}
 	}
-}
-
-function sameCandle(left:ChartCandle,right:ChartCandle){
-	return left.time===right.time&&left.open===right.open&&left.high===right.high&&left.low===right.low&&left.close===right.close&&left.volume===right.volume;
 }
 
 function candleSeriesData(candles:ChartCandle[]){
