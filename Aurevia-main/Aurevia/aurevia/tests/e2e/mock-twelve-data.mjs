@@ -20,6 +20,9 @@ globalThis.fetch=async(input,init)=>{
 	if(!symbol){
 		return Response.json({code:404,status:'error',message:'No fixture exists for this Twelve Data request.'},{status:200});
 	}
+	if(symbol==='AAPL'){
+		return Response.json({code:404,status:'error',message:'No Twelve Data fixture exists for this symbol.'},{status:200});
+	}
 
 	const timestamp=Math.floor(Date.now()/1000);
 	if(requestUrl.pathname==='/quote'){

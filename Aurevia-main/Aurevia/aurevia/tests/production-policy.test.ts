@@ -50,8 +50,9 @@ describe('production account policy',()=>{
   it('rejects stale tier reviews and requires approved identity evidence for Tier 3 without phone OTP',()=>{
     expect(()=>validateTierUpgradeApproval({requestCurrentTier:2,requestedTier:3,currentTier:2})).not.toThrow();
     expect(()=>validateTierUpgradeApproval({requestCurrentTier:2,requestedTier:3,currentTier:3})).toThrow('TIER_REQUEST_STALE');
-    const completeTierThree={profileComplete:true,kycStatus:KycStatus.APPROVED,approvedProofOfAddress:1,addressProvided:true};
+    const completeTierThree={profileComplete:true,kycStatus:KycStatus.APPROVED,approvedIdentityDocument:1,approvedProofOfAddress:1,addressProvided:true};
     expect(()=>validateTierThreeApproval(completeTierThree)).not.toThrow();
+    expect(()=>validateTierThreeApproval({...completeTierThree,approvedIdentityDocument:0})).toThrow('TIER_3_REQUIREMENTS_NOT_MET');
     expect(()=>validateTierThreeApproval({...completeTierThree,approvedProofOfAddress:0})).toThrow('TIER_3_REQUIREMENTS_NOT_MET');
     expect(()=>validateTierThreeApproval({ ...completeTierThree,profileComplete:false,kycStatus:KycStatus.PENDING})).toThrow('TIER_3_REQUIREMENTS_NOT_MET');
   });

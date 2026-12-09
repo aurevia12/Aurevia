@@ -56,8 +56,8 @@ export function validateTierUpgradeApproval(input:{requestCurrentTier:number;req
 	if(input.requestCurrentTier!==input.currentTier||input.requestedTier!==input.currentTier+1)throw new Error('TIER_REQUEST_STALE');
 }
 
-export function validateTierThreeApproval(input:{profileComplete:boolean;kycStatus:KycStatus;approvedProofOfAddress:number;addressProvided:boolean}){
-	if(!input.profileComplete||input.kycStatus!==KycStatus.APPROVED||input.approvedProofOfAddress<1||!input.addressProvided)throw new Error('TIER_3_REQUIREMENTS_NOT_MET');
+export function validateTierThreeApproval(input:{profileComplete:boolean;kycStatus:KycStatus;approvedIdentityDocument:number;approvedProofOfAddress:number;addressProvided:boolean}){
+	if(!input.profileComplete||input.kycStatus!==KycStatus.APPROVED||input.approvedIdentityDocument<1||input.approvedProofOfAddress<1||!input.addressProvided)throw new Error('TIER_3_REQUIREMENTS_NOT_MET');
 }
 
 export function validateWithdrawal(input:WithdrawalValidation){

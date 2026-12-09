@@ -26,7 +26,7 @@ test('testimonial feed failures can be retried without reloading the homepage',a
 	await page.goto('/');
 	await expect(page.locator('.client-stories-rotator [role="alert"]')).toContainText('Stories temporarily unavailable.');
 	await page.getByRole('button',{name:'Retry stories'}).click();
-	await expect(page.locator('.client-story-home-gallery blockquote')).toContainText('The first customer experience.');
+	await expect(page.locator('.client-story-home-gallery blockquote').first()).toContainText('The first customer experience.');
 });
 
 test('Aurevia TV rotates published client testimonies when no video programmes are available',async({page})=>{

@@ -130,6 +130,9 @@ export default function FloatingSupportChat(){
 		return()=>window.removeEventListener(SUPPORT_CHAT_SHOW_EVENT,showChat);
 	},[]);
 	useEffect(()=>{
+		if(pathname==='/kyc')setOpen(false);
+	},[pathname]);
+	useEffect(()=>{
 		if(!position)return;
 		const next=clamp(position);
 		if(next.left!==position.left||next.top!==position.top){setPosition(next);return}
@@ -143,16 +146,27 @@ export default function FloatingSupportChat(){
 		window.addEventListener('resize',resize);
 		window.visualViewport?.addEventListener('resize',resize);
 		window.visualViewport?.addEventListener('scroll',resize);
-		const navigation=document.querySelector<HTMLElement>('.user-bottom-navigation');
-		const navigationObserver=navigation&&typeof ResizeObserver!=='undefined'
-			?new ResizeObserver(resize)
+		let navigationObserver:ResizeObserver|null=null;
+		const observeNavigation=()=>{
+			navigationObserver?.disconnect();
+			const navigation=document.querySelector<HTMLElement>('.user-bottom-navigation');
+			navigationObserver=navigation&&typeof ResizeObserver!=='undefined'
+				?new ResizeObserver(resize)
+				:null;
+			if(navigation)navigationObserver?.observe(navigation);
+			resize();
+		};
+		observeNavigation();
+		const mutationObserver=typeof MutationObserver!=='undefined'
+			?new MutationObserver(observeNavigation)
 			:null;
-		if(navigation)navigationObserver?.observe(navigation);
+		mutationObserver?.observe(document.body,{childList:true,subtree:true});
 		return()=>{
 			window.removeEventListener('resize',resize);
 			window.visualViewport?.removeEventListener('resize',resize);
 			window.visualViewport?.removeEventListener('scroll',resize);
 			navigationObserver?.disconnect();
+			mutationObserver?.disconnect();
 		};
 	},[open,dockSide]);
 	useEffect(()=>{
@@ -251,7 +265,7 @@ export default function FloatingSupportChat(){
 		left:dockedRight?'auto':0,
 		right:dockedRight?12:'auto',
 		top:0,
-		transform:`translate3d(${dockedRight?0:position.left}px,${position.top}px,0)`,
+		transform:`translate3d(${dockedRight?0:position.left}px,${pathname==='/kyc'&&!open?72:position.top}px,0)`,
 	}} aria-label="Chat support">
 		{!open?<div className={`floating-support-launcher-actions${dockedRight?' is-right':''}`}>
 			<button className="floating-support-launcher" type="button" aria-label={hasUnread?'Open chat support, new messages':'Open chat support'} title="Drag to move, click to open" onPointerDown={beginDrag} onClick={toggleOpen}><Headset size={20} aria-hidden="true"/>{hasUnread&&<span className="floating-support-unread-dot" aria-label="Unread support message"/>}</button>

@@ -35,7 +35,7 @@ export default function Providers({children,initialLocale,initialTheme,initialUs
             <LocaleProvider initialLocale={normalizeLocale(initialLocale)}>
               {children}
               <WorkspacePreferenceSync/>
-              {!isAuthenticationPage&&<PwaInstallPrompt/>}
+              <PwaInstallPrompt showInstallPrompt={!isAuthenticationPage}/>
               {!pathname.startsWith('/admin')&&<FloatingSupportChat/>}
             </LocaleProvider>
           </ThemeProvider>

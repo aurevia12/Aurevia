@@ -11,7 +11,8 @@ type Deposit={id:string;asset:string;network:string;receivingAddress:string;amou
 const assets=['BTC','ETH','USDT','USDC'] as const;
 
 export default function WalletCryptoDepositExperience(){
-	const {status}=useSession();
+	const {data:session,status}=useSession();
+	const accountMode=session?.user?.accountMode;
 	const [asset,setAsset]=useState('BTC');
 	const [network,setNetwork]=useState('Bitcoin');
 	const [addresses,setAddresses]=useState<Address[]>([]);
@@ -30,7 +31,7 @@ export default function WalletCryptoDepositExperience(){
 	const compatibleNetworks=useMemo(()=>asset==='BTC'?['Bitcoin']:asset==='ETH'?['Ethereum','BNB Smart Chain','Polygon']:['Ethereum','TRON','BNB Smart Chain','Polygon'],[asset]);
 
 	const load=useCallback(async()=>{
-		if(status!=='authenticated')return;
+		if(status!=='authenticated'||accountMode!=='REAL')return;
 		try{
 			const [addressResponse,depositResponse]=await Promise.all([
 				fetch(`/api/wallet/crypto/deposit-addresses?asset=${encodeURIComponent(asset)}&network=${encodeURIComponent(network)}`,{cache:'no-store'}),
@@ -42,7 +43,7 @@ export default function WalletCryptoDepositExperience(){
 			else setAddresses([]);
 			if(depositResponse.ok)setDeposits(depositData.deposits||[]);
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to load crypto deposit information.')}
-	},[asset,network,status]);
+	},[accountMode,asset,network,status]);
 
 	useEffect(()=>{void load()},[load]);
 	useEffect(()=>{if(!compatibleNetworks.includes(network))setNetwork(compatibleNetworks[0])},[compatibleNetworks,network]);
@@ -68,6 +69,8 @@ export default function WalletCryptoDepositExperience(){
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to submit the deposit.')}
 		finally{setBusy(false)}
 	}
+
+	if(status!=='authenticated'||accountMode!=='REAL')return null;
 
 	return <section className="account-panel card p-5 mt-5" data-section="crypto-deposit">
 		<div className="account-panel-title"><div><span className="account-kicker">REAL ACCOUNT · MANUAL REVIEW</span><h2><WalletCards size={17} className="gold"/> Crypto deposit</h2></div></div>

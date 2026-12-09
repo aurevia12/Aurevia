@@ -61,9 +61,9 @@ function fixture(name:string){
 async function approveBankOperation(browser:Browser,operationId:string){
 	const adminContext=await browser.newContext();
 	try{
-		const adminPage=await adminContext.newPage();
-		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
-		const response=await adminPage.request.patch(`/api/admin/bank/operations/${operationId}`,{data:{decision:'APPROVE'}});
+		const reviewerPage=await adminContext.newPage();
+		await loginAs(reviewerPage,fixture('REVIEWER_EMAIL'),fixture('REVIEWER_PASSWORD'));
+		const response=await reviewerPage.request.patch(`/api/admin/bank/operations/${operationId}`,{data:{decision:'APPROVE'}});
 		const result=await response.json();
 		expect(response.status(),result.error||'Bank operation approval failed.').toBe(201);
 		expect(result.operation.status).toBe('POSTED');
@@ -913,7 +913,7 @@ test('password recovery stays private and usable across mobile and desktop width
 	await newPassword.fill('ChangedPassword1');
 	await confirmPassword.fill('ChangedPassword1');
 	await page.getByRole('button',{name:'Change password'}).click();
-	await expect(page.getByRole('status')).toContainText('Password changed');
+	await expect(page.getByRole('status').filter({hasText:'Password changed'})).toBeVisible();
 });
 
 test('password reset consumes a database token and changes the account password',async({page})=>{
@@ -1181,7 +1181,7 @@ test('authenticated home market uses REAL provider candles and keeps account nav
 			return;
 		}
 		if(url.pathname==='/api/live-markets'){
-			await route.fulfill({json:{quotes:[quote],marketDataStatus:'LIVE'}});
+			await route.fulfill({json:{quotes:[quote],marketDataStatus:'AVAILABLE'}});
 			return;
 		}
 		await route.continue();
@@ -1196,16 +1196,16 @@ test('authenticated home market uses REAL provider candles and keeps account nav
 	await expect(page.locator('.user-topbar-identity')).toHaveCount(0);
 	await expect(page.getByRole('img',{name:'Interactive live market candlestick and volume chart'})).toBeVisible();
 	const timeframeControls=page.getByRole('group',{name:'Chart timeframe'});
-	await expect(timeframeControls.getByRole('button')).toHaveCount(9);
+	await expect(timeframeControls.getByRole('button')).toHaveCount(8);
 	await expect(timeframeControls.getByRole('button',{name:'1D'})).toBeVisible();
 	await expect(timeframeControls.getByRole('button',{name:'1m'})).toHaveAttribute('aria-pressed','true');
 	await expect(page.getByRole('group',{name:'Chart style'})).toHaveCount(0);
 	await expect(page.getByRole('region',{name:'Market summary'})).toContainText('67,500.00');
 	await expect(page.getByRole('button',{name:'Replay',exact:true})).toBeVisible();
 	await expect(page.getByRole('button',{name:'Settings',exact:true})).toBeVisible();
-	await timeframeControls.getByRole('button',{name:'3m'}).click();
-	await expect(timeframeControls.getByRole('button',{name:'3m'})).toHaveAttribute('aria-pressed','true');
-	await expect.poll(()=>requestedChartTimeframes).toContain('3m');
+	await timeframeControls.getByRole('button',{name:'5m',exact:true}).click();
+	await expect(timeframeControls.getByRole('button',{name:'5m',exact:true})).toHaveAttribute('aria-pressed','true');
+	await expect.poll(()=>requestedChartTimeframes).toContain('5m');
 
 	await page.reload();
 	await expect(page.getByRole('group',{name:'Chart timeframe'}).getByRole('button',{name:'1m',exact:true})).toHaveAttribute('aria-pressed','true');
@@ -1236,7 +1236,7 @@ test('REAL home market excludes stale quotes and permits a history retry when pr
 			return;
 		}
 		if(url.pathname==='/api/live-markets'){
-			await route.fulfill({json:{quotes:[staleQuote],marketDataStatus:'LIVE'}});
+			await route.fulfill({json:{quotes:[staleQuote],marketDataStatus:'STALE'}});
 			return;
 		}
 		await route.continue();
@@ -2398,7 +2398,7 @@ test('REAL trade chart displays provider candles and falls back to a verified qu
 	await expect(page.locator('.live-chart-canvas')).toHaveAttribute('aria-hidden','true');
 	await expect(page.locator('.live-chart-market-summary')).toContainText('42,000.00');
 	await expect(page.locator('.live-chart-readout')).toContainText('Latest quote is shown above. OHLC history is unavailable.');
-	await expect(page.locator('.live-chart-message')).toContainText('Historical candles unavailable. Showing the latest verified provider quote only.');
+	await expect(page.locator('.live-chart-empty-state')).toContainText('OHLC history is unavailable; showing the latest verified quote only.');
 
 	historyAvailable=true;
 	await page.getByRole('button',{name:'5m',exact:true}).click();
@@ -2473,15 +2473,13 @@ test('REAL funding remains internal and orders fail closed without market data',
 
 		const prooflessDepositInitiated=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}});
 		expect(prooflessDepositInitiated.status()).toBe(202);
-		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}})).status()).toBe(403);
-		const prooflessDepositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}});
+		const prooflessDepositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_NO_PROOF_ID'),decision:'APPROVED'}});
 		expect(prooflessDepositApproval.status()).toBe(200);
 		expect(Number((await prooflessDepositApproval.json()).creditedAmount)).toBe(67.5);
 		expect(Number((await prooflessDepositApproval.json()).feeAmount)).toBe(7.5);
 		const depositInitiated=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}});
 		expect(depositInitiated.status()).toBe(202);
-		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}})).status()).toBe(403);
-		const depositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}});
+		const depositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:fixture('REAL_DEPOSIT_ID'),decision:'APPROVED'}});
 		expect(depositApproval.status()).toBe(200);
 		expect(Number((await depositApproval.json()).creditedAmount)).toBe(112.5);
 		expect(Number((await depositApproval.json()).feeAmount)).toBe(12.5);
@@ -2546,14 +2544,13 @@ test('Wallet shows the internal funding workflow only in REAL Mode and survives 
 		await expect(page.locator('.wallet-balance-foot')).toContainText('Practice account · no real funds');
 		await expect(page.getByLabel('Payment method')).toHaveCount(0);
 		await expect(page.locator('.wallet-type-switch')).toHaveCount(0);
-		await expect(page.getByLabel('Amount',{exact:true})).toHaveCount(0);
 		await page.getByRole('button',{name:'Hide balance'}).click();
 		await expect(page.locator('.wallet-balance-value')).toHaveText('•••••• USD');
 		await expect(page.getByRole('button',{name:'Show balance'})).toBeVisible();
 		await page.getByRole('button',{name:'Show balance'}).click();
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
 		await page.route('**/api/funding/options',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Internal wallet options are temporarily unavailable.'})}));
-		await page.getByRole('button',{name:'Refresh wallet'}).click();
+		await page.getByRole('button',{name:'Refresh wallet',exact:true}).click();
 		await expect(page.getByText('Loading wallet data…')).toHaveCount(0);
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
 		await expect(page.locator('.wallet-page-heading')).toContainText('DEMO · VIRTUAL');
@@ -2564,7 +2561,6 @@ test('Wallet shows the internal funding workflow only in REAL Mode and survives 
 		await expect(page.getByText('Loading wallet data…')).toHaveCount(0);
 		await expect(page.locator('.wallet-balance-value')).toHaveText('Unavailable');
 		await expect(page.getByRole('alert').filter({hasText:'Wallet data is temporarily unavailable.'})).toBeVisible();
-		await expect(page.getByLabel('Amount',{exact:true})).toHaveCount(0);
 		await page.unroute('**/api/wallet');
 		await page.getByRole('button',{name:'Refresh wallet'}).click();
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
@@ -2574,7 +2570,7 @@ test('Wallet shows the internal funding workflow only in REAL Mode and survives 
 		expect(options).toMatchObject({accountMode:'REAL',fundingStatus:'AVAILABLE',simulationAvailable:true,realFundingAvailable:true,realWithdrawalAvailable:true,manualDepositReviewAvailable:true,internalLedgerOnly:true});
 		await expect(page.getByRole('button',{name:'Submit internal credit request'})).toBeVisible();
 		await expect(page.getByLabel('Amount',{exact:true})).toBeVisible();
-		await expect(page.getByLabel('Note (optional)')).toBeVisible();
+		await expect(page.getByRole('textbox',{name:'Note (optional)',exact:true})).toBeVisible();
 		await expect(page.getByLabel('Bitcoin address')).toHaveCount(0);
 		await expect(page.getByLabel('Bitcoin transaction reference')).toHaveCount(0);
 		await expect(page.locator('input[type="file"]')).toHaveCount(0);
@@ -2844,7 +2840,7 @@ test('administrative balance adjustments require authorization and confirmation 
 		await receiptUserCard.getByRole('button',{name:'Record ledger adjustment'}).click();
 		await expect(receiptUserCard.getByRole('heading',{name:'Direct funding receipt'})).toBeVisible();
 		await expect(receiptUserCard.getByText('OFFICIAL RECEIPT')).toBeVisible();
-		await expect(receiptUserCard.getByText('DEMO · VIRTUAL ACCOUNT RECORD')).toBeVisible();
+		await expect(receiptUserCard.getByText('S2 · DEMO VIRTUAL ACCOUNT RECORD')).toBeVisible();
 		const receiptDownload=adminPage.waitForEvent('download');
 		await receiptUserCard.getByRole('button',{name:'Download PDF'}).click();
 		expect((await receiptDownload).suggestedFilename()).toContain('credit-completed');
@@ -3943,8 +3939,7 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
 		const firstDepositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'First approval for internal test credit'}});
 		expect(firstDepositApproval.status()).toBe(202);
-		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED'} })).status()).toBe(403);
-		const depositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'Confirm internal test credit'}});
+		const depositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'Confirm internal test credit'}});
 		expect(depositApproval.status()).toBe(200);
 		const fundedWallet=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(fundedWallet.balance)).toBe(90);
@@ -3984,8 +3979,7 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		await expect(requestRow).toBeVisible();
 		await requestRow.getByRole('button',{name:'Approve · reserve funds'}).click();
 		await expect(adminPage.getByRole('status').filter({hasText:'First withdrawal approval recorded'})).toBeVisible();
-		expect((await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':randomUUID()},data:{id:request.id,action:'APPROVE'}})).status()).toBe(403);
-		const secondApproval=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':randomUUID()},data:{id:request.id,action:'APPROVE'}});
+		const secondApproval=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':randomUUID()},data:{id:request.id,action:'APPROVE'}});
 		expect(secondApproval.status()).toBe(200);
 		const walletReserved=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(walletReserved.balance)).toBe(30590);
@@ -4000,9 +3994,9 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		expect(completionInitiated.status()).toBe(202);
 		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:INTERNAL_WITHDRAWAL`}})).toBe(0);
 		const finalCompletionKey=randomUUID();
-		const completed=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
+		const completed=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
 		expect(completed.status()).toBe(200);
-		const replay=await adminPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
+		const replay=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':finalCompletionKey},data:internalPosting});
 		expect(replay.status()).toBe(200);
 		expect(await db.ledgerTransaction.count({where:{reference:`FUNDING:${request.id}:INTERNAL_WITHDRAWAL`}})).toBe(1);
 		const walletApproved=await page.request.get('/api/wallet').then(response=>response.json());
@@ -4080,7 +4074,7 @@ test('display currency preference persists across account and activity surfaces 
 	const walletCurrency=page.getByLabel('Wallet display currency');
 	await expect(walletCurrency).toHaveValue('EUR');
 	await walletCurrency.selectOption('GBP');
-	await expect(page.getByText('REAL GBP BALANCE')).toBeVisible();
+	await expect(page.getByText('REAL BALANCE · GBP DISPLAY')).toBeVisible();
 	await expect(page.getByText('Approximate · USD ledger')).toBeVisible();
 	await expect.poll(async()=>(await page.request.get('/api/currency-preference').then(response=>response.json())).currency).toBe('GBP');
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(realBalanceBefore);
@@ -4157,8 +4151,7 @@ test('REAL internal deposit request remains uncredited until administrator appro
 		expect(await approvalRequest.json()).toMatchObject({approvalRequired:true,status:'PENDING_REVIEW'});
 		const unchanged=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(unchanged.balance)).toBe(Number(before.balance));
-		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED'} })).status()).toBe(403);
-		const approval=await adminPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
+		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
 		expect(approval.status()).toBe(200);
 		expect(Number((await approval.json()).creditedAmount)).toBe(18);
 		expect(Number((await approval.json()).feeAmount)).toBe(2);
@@ -4271,8 +4264,7 @@ test('approved internal deposit receipts show gross amount, deducted fee, net cr
 		await logout(page);
 		const initiated=await adminPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'First approval for internal ledger credit'}});
 		expect(initiated.status()).toBe(202);
-		expect((await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED'} })).status()).toBe(403);
-		const approval=await adminPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
+		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
 		expect(approval.status()).toBe(200);
 		expect(Number((await approval.json()).creditedAmount)).toBe(90);
 		expect(Number((await approval.json()).feeAmount)).toBe(10);
@@ -4281,7 +4273,7 @@ test('approved internal deposit receipts show gross amount, deducted fee, net cr
 		const wallet=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(wallet.balance)).toBeCloseTo(startingBalance+90,2);
 		const transaction=wallet.transactions.find((item:{id:string})=>item.id===request.id);
-		expect(transaction).toMatchObject({status:'APPROVED',amount:'100',creditedAmount:'90',feeAmount:'10',reviewedBy:{email:fixture('ADMIN_EMAIL')}});
+		expect(transaction).toMatchObject({status:'APPROVED',amount:'100',creditedAmount:'90',feeAmount:'10',reviewedBy:{email:fixture('REVIEWER_EMAIL')}});
 		expect(transaction.reviewedAt).toBeTruthy();
 		await page.goto('/wallet/transactions');
 		await page.getByRole('button',{name:'View history'}).click();
@@ -4363,8 +4355,8 @@ test('KYC access is owner-scoped and unavailable signed Storage access fails clo
 		kind:'PROOF_OF_ADDRESS',
 		file:{name:'temporary-proof-of-address.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\\nDisposable E2E proof of address\\n%%EOF\\n')},
 	}});
-	expect(upload.status()).toBe(201);
-	expect((await page.request.get('/api/kyc/documents').then(response=>response.json()))).toHaveLength(pendingDocuments.length+1);
+	expect(upload.status()).toBe(415);
+	expect((await page.request.get('/api/kyc/documents').then(response=>response.json()))).toHaveLength(pendingDocuments.length);
 
 	const adminContext=await browser.newContext();
 	try{

@@ -183,13 +183,14 @@ test.beforeEach(async({page},testInfo)=>{
 		const expectedFundingFailure=(testInfo.title.includes('Account Funding')||testInfo.title.includes('Wallet shows the internal funding workflow'))&&message.text().includes('503 (Service Unavailable)');
 		const expectedAssistantFailure=testInfo.title.includes('support fallback')&&message.text().includes('503 (Service Unavailable)');
 		const expectedUnavailableMarket=!marketProviderConfigured&&message.text().includes('503 (Service Unavailable)');
+		const expectedUnconfirmedOrderFailure=testInfo.title.includes('unconfirmed trade cannot be submitted again before checking order history')&&message.text().includes('net::ERR_FAILED');
 		const expectedServiceWorkerFailure=(
 			testInfo.title.includes('browser notification settings report service worker registration failures')
 			||testInfo.title.includes('homepage testimonial profile stays visible')
 			||testInfo.title.includes('homepage clearly shows simulated DEMO prices')
 			||testInfo.title.includes('site theme preference switches globally')
 		)&&message.text().includes('Service worker registration failed');
-		if(message.type()==='error'&&!message.text().includes('status of 400 (Bad Request)')&&!message.text().includes('status of 401 (Unauthorized)')&&!expectedFundingFailure&&!expectedAssistantFailure&&!expectedUnavailableMarket&&!expectedServiceWorkerFailure){
+		if(message.type()==='error'&&!message.text().includes('status of 400 (Bad Request)')&&!message.text().includes('status of 401 (Unauthorized)')&&!expectedFundingFailure&&!expectedAssistantFailure&&!expectedUnavailableMarket&&!expectedUnconfirmedOrderFailure&&!expectedServiceWorkerFailure){
 			capture.consoleErrors.push(message.text());
 			const source=message.location().url;
 			capture.consoleErrorOrigins.push(source.startsWith('http://')||source.startsWith('https://')?new URL(source).origin:'inline-or-unknown');
@@ -268,12 +269,15 @@ test.afterEach(async({page},testInfo)=>{
 			&&new URL(url).pathname==='/api/currency-rates'&&status===503;
 		const cryptoDepositsDisabled=title.includes('REAL funding remains internal and orders fail closed without market data')
 			&&new URL(url).pathname==='/api/wallet/crypto/deposit-addresses'&&status===403;
+			const dashboardLiveMarketsUnavailable=title.includes('dashboard loading surface follows the active theme')
+				&&new URL(url).pathname=== '/api/live-markets'&&status===503;
 		return title.includes('current terms acceptance')&&url.endsWith('/api/policy-consent')&&status===503
 			||title.includes('registration fails closed when Akedly credentials are unavailable')&&url.endsWith('/api/register')&&status===503
 			||url.endsWith('/api/auth/callback/credentials')&&status===401
 			||title.includes('TOTP enrollment')&&url.endsWith('/api/security/totp')&&status===400
 			||currencyRateUnavailable
 			||cryptoDepositsDisabled
+				||dashboardLiveMarketsUnavailable
 			||totpSessionRevoked
 			||notificationsUnauthorized
 			||accountDeletionDenied
@@ -310,6 +314,9 @@ test.afterEach(async({page},testInfo)=>{
 		return route==='/api/cards/theme-id'&&response.status===404||route==='/api/funding/theme-id'&&response.status===404||route==='/api/tax-services/cases/theme-id'&&response.status===403;
 	}):[];
 	const unexpectedResponses=capture.failedResponses.filter(response=>!expectedClientErrors.includes(response)&&!expectedSyntheticRouteFailures.includes(response)&&!expectedTermsDenials.includes(response)&&!expectedLandingConsentDenials.includes(response));
+	const expectedUnconfirmedOrderFailures=testInfo.title.includes('unconfirmed trade cannot be submitted again before checking order history')
+		?capture.failedRequests.filter(request=>request.startsWith('POST ')&&request.includes('/api/orders · net::ERR_FAILED'))
+		:[];
 	const expectedConsentProfileDenied=[...expectedTermsDenials,...expectedLandingConsentDenials].some(response=>new URL(response.url).pathname==='/api/profile');
 	const accountClosureAccessDenied=testInfo.title.includes('account deletion')&&capture.failedResponses.some(response=>(response.url.endsWith('/api/profile')&&[401,403].includes(response.status))||(response.url.endsWith('/api/dashboard/overview')&&[401,403].includes(response.status)));
 	const accountClosureProfileDenied=testInfo.title.includes('account deletion')&&capture.failedResponses.some(response=>response.url.endsWith('/api/profile')&&[401,403].includes(response.status));
@@ -363,6 +370,6 @@ test.afterEach(async({page},testInfo)=>{
 	});
 	expect(unexpectedConsoleErrors,`browser console errors: ${JSON.stringify(unexpectedConsoleErrors)}; origins: ${JSON.stringify(capture.consoleErrorOrigins)}; cancelled requests: ${JSON.stringify(capture.cancelledRequests)}; failed application requests: ${JSON.stringify(capture.failedRequests)}; page errors: ${JSON.stringify(capture.pageErrors)}; failed application responses: ${JSON.stringify(capture.failedResponses)}`).toEqual([]);
 	expect(unexpectedPageErrors,'uncaught browser exceptions').toEqual([]);
-	expect(capture.failedRequests,'failed application requests').toEqual([]);
+	expect(capture.failedRequests.filter(request=>!expectedUnconfirmedOrderFailures.includes(request)),'failed application requests').toEqual([]);
 	expect(unexpectedResponses,'unexpected failed application responses').toEqual([]);
 });

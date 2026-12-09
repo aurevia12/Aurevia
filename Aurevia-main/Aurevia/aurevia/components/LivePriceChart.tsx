@@ -577,7 +577,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 				:<div className="live-chart-readout-values"><span>{loading?'Loading chart…':unavailableMessage||'OHLC values unavailable'}</span></div>}
 		</div>
 		<div className="live-chart-plot">
-			<div className={`live-chart-canvas ${drawingEnabled?'is-drawing':''}`} style={isFullscreen?{minHeight:0,flex:1}:undefined} ref={host} aria-hidden={!chartHistoryAvailable||!displayCandles.length}/>
+			<div className={`live-chart-canvas ${drawingEnabled?'is-drawing':''}`} style={isFullscreen?{minHeight:0,flex:1}:undefined} ref={host} role={chartHistoryAvailable&&displayCandles.length?'img':undefined} aria-label={chartHistoryAvailable&&displayCandles.length?'Interactive live market candlestick and volume chart':undefined} aria-hidden={!chartHistoryAvailable||!displayCandles.length}/>
 			{!displayCandles.length&&<div className="live-chart-empty-state" role={error?'alert':'status'}>
 				<span>{loading?'Loading provider chart history…':quoteOnly&&quoteIsUsable?'OHLC history is unavailable; showing the latest verified quote only.':error||unavailableMessage||'No historical candles are available for this instrument and timeframe.'}</span>
 				{!loading&&onRetry&&<button type="button" onClick={onRetry}>Retry chart data</button>}
