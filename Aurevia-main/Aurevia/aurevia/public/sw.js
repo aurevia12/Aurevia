@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME='aurevia-static-v5';
+const CACHE_NAME='aurevia-static-v6';
 const CACHE_PREFIX='aurevia-static-';
 const APP_SHELL=['/offline.html','/manifest.webmanifest','/aurevia-logo.png','/icons/icon-192.png','/icons/icon-512.png','/icons/icon-maskable-512.png','/icons/apple-touch-icon.png'];
 const PUBLIC_PAGES=new Set(['/about','/education']);

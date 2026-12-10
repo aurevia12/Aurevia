@@ -335,6 +335,30 @@ a.btn,
 	min-height: 100dvh;
 }
 
+@supports (-webkit-touch-callout: none) {
+	.exchange-intro,
+	.full-viewport,
+	.app-shell,
+	.startup-screen,
+	.live-chart-wrap.is-fullscreen,
+	.appearance-review-overlay {
+		height: -webkit-fill-available;
+		min-height: -webkit-fill-available;
+	}
+	.exchange-intro-skip,
+	.user-mode-control,
+	.live-chart-toolbar,
+	.live-chart-tools {
+		-webkit-transform: translateZ(0);
+		transform: translateZ(0);
+	}
+	.site-nav-user-shell .nav-inner,
+	.site-nav-user-shell .user-mode-control {
+		-webkit-flex-shrink: 0;
+		flex-shrink: 0;
+	}
+}
+
 /* Sticky footers clear home indicator */
 .mobile-tab-bar,
 .bottom-nav,

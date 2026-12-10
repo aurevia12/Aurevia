@@ -2,6 +2,10 @@
 	position:fixed;
 	z-index:10000;
 	inset:0;
+	width:100%;
+	height:100vh;
+	height:100dvh;
+	-webkit-overflow-scrolling:touch;
 	display:grid;
 	place-items:center;
 	overflow:hidden;
@@ -69,6 +73,11 @@
 	top:max(18px,calc(env(safe-area-inset-top) + 10px));
 	right:max(18px,calc(env(safe-area-inset-right) + 10px));
 	z-index:2;
+	display:inline-flex;
+	align-items:center;
+	justify-content:center;
+	-webkit-appearance:none;
+	appearance:none;
 	min-height:44px;
 	padding:0 16px;
 	border:1px solid rgba(214,191,137,.38);

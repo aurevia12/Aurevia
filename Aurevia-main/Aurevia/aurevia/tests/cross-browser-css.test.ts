@@ -21,4 +21,14 @@ describe('cross-browser CSS fallbacks',()=>{
     expect(read('app/experience.css')).toContain('-webkit-transform:translateX(100%)');
     expect(read('app/markets/market-polish.css')).toContain('-webkit-transform:translateX(-105%)');
   });
+
+  it('includes Safari full-height and intro skip fallbacks',()=>{
+    expect(read('styles/device-fit.css')).toContain('-webkit-fill-available');
+    expect(read('app/cinematic-intro.css')).toContain('100dvh');
+    expect(read('app/cinematic-intro.css')).toContain('exchange-intro-skip');
+  });
+
+  it('bumps the static service worker cache for Safari updates',()=>{
+    expect(read('public/sw.js')).toContain("CACHE_NAME='aurevia-static-v6'");
+  });
 });
