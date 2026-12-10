@@ -128,9 +128,9 @@
 	.live-market-page{padding:22px 18px 48px}
 	.live-market-topline{margin-bottom:18px}
 	.live-market-grid{display:block}
-	.live-sidebar{top:0;z-index:91;max-height:none;padding:20px 16px 18px;border-radius:0 12px 12px 0;visibility:hidden;transition:transform .24s ease,visibility 0s linear .24s}
-	.sidebar-mobile-open .live-sidebar{visibility:visible;transition-delay:0s}
-	.live-sidebar-backdrop{position:fixed;inset:0;z-index:90;display:block;border:0;background:rgba(2,8,4,.68);backdrop-filter:blur(3px)}
+	.live-sidebar{top:0;z-index:91;max-height:none;padding:20px 16px 18px;border-radius:0 12px 12px 0;visibility:hidden;-webkit-transform:translateX(-105%);transform:translateX(-105%);transition:-webkit-transform .24s ease,transform .24s ease,visibility 0s linear .24s}
+	.sidebar-mobile-open .live-sidebar{-webkit-transform:translateX(0);transform:translateX(0);visibility:visible;transition-delay:0s}
+	.live-sidebar-backdrop{position:fixed;inset:0;z-index:90;display:block;border:0;background:rgba(2,8,4,.68);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
 	.live-sidebar::after{display:none}
 	.live-main-column{gap:15px}
 	.live-chart-card{padding:19px 17px 16px}

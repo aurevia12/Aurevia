@@ -339,6 +339,7 @@
 	background: color-mix(in srgb, #0b1220 92%, transparent);
 	color: #f8fafc;
 	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+	-webkit-backdrop-filter: blur(10px);
 	backdrop-filter: blur(10px);
 }
 

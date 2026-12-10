@@ -311,6 +311,7 @@ button.bg-gold {
 
 .admin-login-card {
 	border-radius: calc(var(--upgrade-radius) + 0.15rem);
+	-webkit-backdrop-filter: blur(12px);
 	backdrop-filter: blur(12px);
 }
 

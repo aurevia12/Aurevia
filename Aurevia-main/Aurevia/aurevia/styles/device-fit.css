@@ -20,6 +20,18 @@ body {
 	/* dvh with vh fallback for older browsers */
 	min-height: 100vh;
 	min-height: 100dvh;
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+* {
+	-webkit-tap-highlight-color: transparent;
+}
+
+button,
+[role='button'] {
+	-webkit-appearance: none;
+	appearance: none;
 }
 
 img,

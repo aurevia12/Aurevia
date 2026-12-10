@@ -2230,6 +2230,8 @@ section.floating-support-panel{
 .mode-toggle{
   position:relative;
   display:grid;
+  -webkit-backface-visibility:hidden;
+  backface-visibility:hidden;
   grid-template-columns:1fr 1fr;
   gap:0;
   padding:4px;
@@ -2261,6 +2263,7 @@ section.floating-support-panel{
   z-index:0;
 }
 .mode-toggle.is-real .mode-toggle-slider{
+  -webkit-transform:translateX(100%);
   transform:translateX(100%);
   background:linear-gradient(165deg,#f0dfbd 0%,#d7ad3d 40%,#a67c1a 100%);
   box-shadow:
