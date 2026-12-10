@@ -20,7 +20,7 @@ vi.mock('@/lib/free-market-quotes',()=>({
 	getFreeMarketHistory:mocks.getFreeHistory,
 	getFreeMarketCryptoHistory:mocks.getFreeCryptoHistory,
 }));
-import {DEFAULT_WATCHLIST,MarketDataError,getMarketAssetForTradingSymbol,isExternalMarketDataSource,isMarketExecutionQuoteSource,isRealOrderQuoteSource} from '@/lib/live-market';
+import {AVAILABLE_MARKET_ASSETS,DEFAULT_WATCHLIST,MarketDataError,getMarketAssetForTradingSymbol,isExternalMarketDataSource,isMarketExecutionQuoteSource,isRealOrderQuoteSource} from '@/lib/live-market';
 import {getMarketHistoryWithFallback,getMarketIndicator,getMarketQuoteWithFallback,searchMarketSymbols} from '@/lib/market-data-service';
 
 const asset={id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK' as const,currency:'USD'};
@@ -139,11 +139,12 @@ describe('market-data service provider boundaries',()=>{
 		expect(freeQuotes.getFreeMarketQuote).toHaveBeenCalledWith('AAPL',expect.any(Object));
 	});
 
-	it('maps enabled ETH and EUR/USD trading instruments into the shared market catalogue',()=>{
+	it('exposes only confirmed provider-backed instruments in public market assets',()=>{
+		expect(AVAILABLE_MARKET_ASSETS.map(asset=>asset.id)).toEqual(['BTC','AAPL','MSFT','NVDA','AMZN','GOOGL','TSLA']);
 		expect(getMarketAssetForTradingSymbol('ETH/USD')).toMatchObject({id:'ETH',type:'CRYPTO'});
 		expect(getMarketAssetForTradingSymbol('EUR/USD')).toMatchObject({id:'EURUSD',type:'FOREX'});
-		expect(DEFAULT_WATCHLIST).toContain('ETH');
-		expect(DEFAULT_WATCHLIST).toContain('EURUSD');
+		expect(DEFAULT_WATCHLIST).toContain('BTC');
+		expect(DEFAULT_WATCHLIST).toContain('AAPL');
 	});
 
 	it('accepts only external market-data sources for execution and display quotes',()=>{

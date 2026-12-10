@@ -17,7 +17,7 @@ import DemoAiTradingPanel from '@/components/DemoAiTradingPanel';
 import DemoAccountControls from '@/components/DemoAccountControls';
 import AccountTierBadge from '@/components/AccountTierBadge';
 import {useAccountTier} from '@/components/useAccountTier';
-import {DEFAULT_WATCHLIST,MARKET_ASSETS,isExternalMarketDataSource,type MarketCandle,type MarketQuote,type TimeframeId} from '@/lib/live-market';
+import {AVAILABLE_MARKET_ASSETS,DEFAULT_WATCHLIST,MARKET_ASSETS,isExternalMarketDataSource,type MarketCandle,type MarketQuote,type TimeframeId} from '@/lib/live-market';
 import {formatUsd} from '@/lib/currency-format';
 import {useDisplayCurrency} from '@/lib/display-currency-context';
 import AureviaExchangeId from '@/components/AureviaExchangeId';
@@ -242,7 +242,7 @@ export default function UserDashboardExperience(){
 		let active=true;
 		let inFlight=false;
 		const controller=new AbortController();
-		const symbols=MARKET_ASSETS.map(asset=>asset.id).join(',');
+		const symbols=AVAILABLE_MARKET_ASSETS.map(asset=>asset.id).join(',');
 		const refresh=async()=>{
 			if(inFlight||document.visibilityState==='hidden')return;
 			inFlight=true;
@@ -265,7 +265,7 @@ export default function UserDashboardExperience(){
 
 	const visibleAssets=useMemo(()=>{
 		const query=marketSearch.trim().toLowerCase();
-		const assets=MARKET_ASSETS.filter(asset=>(marketCategory==='Favorites'?favorites.includes(asset.id):categoryFor(asset.type)===marketCategory)&&(!query||`${asset.id} ${asset.ticker} ${asset.name}`.toLowerCase().includes(query)));
+		const assets=AVAILABLE_MARKET_ASSETS.filter(asset=>(marketCategory==='Favorites'?favorites.includes(asset.id):categoryFor(asset.type)===marketCategory)&&(!query||`${asset.id} ${asset.ticker} ${asset.name}`.toLowerCase().includes(query)));
 		if(marketSort!=='DEFAULT')assets.sort((a,b)=>{
 			const first=quotes.get(a.id),second=quotes.get(b.id);
 			const firstQuote=isQuote(first)?first:null,secondQuote=isQuote(second)?second:null;
@@ -275,7 +275,7 @@ export default function UserDashboardExperience(){
 		});
 		return assets.slice(0,8);
 	},[favorites,marketCategory,marketSearch,marketSort,quotes]);
-	const favoriteAssets=useMemo(()=>MARKET_ASSETS.filter(asset=>favorites.includes(asset.id)).slice(0,4),[favorites]);
+	const favoriteAssets=useMemo(()=>AVAILABLE_MARKET_ASSETS.filter(asset=>favorites.includes(asset.id)).slice(0,4),[favorites]);
 	const toggleFavorite=useCallback((symbol:string)=>{
 		setFavorites(current=>current.includes(symbol)?current.filter(item=>item!==symbol):[...current,symbol]);
 	},[]);

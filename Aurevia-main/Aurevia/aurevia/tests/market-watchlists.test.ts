@@ -27,17 +27,17 @@ describe('per-account market watchlists',()=>{
 		vi.stubGlobal('localStorage',storage);
 		await setMarketWatchlistUserScope('user-a');
 		useMarketWatchlists.getState().createWatchlist('User A private list');
-		useMarketWatchlists.getState().addSymbol('AAPL');
+		useMarketWatchlists.getState().addSymbol('NFLX');
 
 		await setMarketWatchlistUserScope('user-b');
 		expect(useMarketWatchlists.getState().watchlists.map(list=>list.name)).toEqual(['My Watchlist']);
-		expect(useMarketWatchlists.getState().watchlists.flatMap(list=>list.symbols)).not.toContain('AAPL');
+		expect(useMarketWatchlists.getState().watchlists.flatMap(list=>list.symbols)).not.toContain('NFLX');
 
 		useMarketWatchlists.getState().createWatchlist('User B private list');
 		useMarketWatchlists.getState().addSymbol('MSFT');
 		await setMarketWatchlistUserScope('user-a');
 		expect(useMarketWatchlists.getState().watchlists.map(list=>list.name)).toContain('User A private list');
-		expect(useMarketWatchlists.getState().watchlists.flatMap(list=>list.symbols)).toContain('AAPL');
+		expect(useMarketWatchlists.getState().watchlists.flatMap(list=>list.symbols)).toContain('NFLX');
 		expect(useMarketWatchlists.getState().watchlists.map(list=>list.name)).not.toContain('User B private list');
 	});
 

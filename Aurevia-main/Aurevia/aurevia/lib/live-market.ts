@@ -63,8 +63,9 @@ export const MARKET_ASSETS:LiveMarketAsset[]=[
 	{id:'TSLA',ticker:'TSLA',name:'Tesla, Inc.',type:'STOCK',currency:'USD'},
 ];
 
-export const DEFAULT_WATCHLIST=['DJI','SPX','NASDAQ','DAX','NIKKEI','BTC','ETH','EURGBP','EURUSD','IBEX','MERV'];
-export const COMPARISON_SYMBOLS=['SPX','NASDAQ','SP100','NDX'];
+export const DEFAULT_WATCHLIST=['BTC','AAPL','MSFT','NVDA','AMZN','GOOGL','TSLA'];
+export const COMPARISON_SYMBOLS=['BTC','AAPL','MSFT','NVDA'];
+export const AVAILABLE_MARKET_ASSETS=MARKET_ASSETS.filter(asset=>DEFAULT_WATCHLIST.includes(asset.id));
 
 export const TIMEFRAMES=[
 	{id:'1m',label:'1m',range:'1d',interval:'1m'},

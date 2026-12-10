@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import Nav from "@/components/Nav";
 import { useLocale } from "@/lib/i18n-context";
-import {MARKET_ASSETS,TIMEFRAMES,getMarketAssetForTradingSymbol,isExternalMarketDataSource,isMarketExecutionQuoteSource,type MarketQuote,type TimeframeId} from "@/lib/live-market";
+import {AVAILABLE_MARKET_ASSETS,TIMEFRAMES,getMarketAssetForTradingSymbol,isExternalMarketDataSource,isMarketExecutionQuoteSource,type MarketQuote,type TimeframeId} from "@/lib/live-market";
 import {marketHistoryCacheKey,readMarketHistoryCache,writeMarketHistoryCache,type MarketHistoryResponse} from "@/lib/market-history-cache";
 import {getOrCreateDeviceId,readWorkspaceState,workspaceStorageKey,writeWorkspaceState} from "@/lib/workspace-persistence";
 import {MINIMUM_ORDER_NOTIONAL_USD} from "@/lib/trade-constants";
@@ -64,7 +64,7 @@ function formatBookUpdate(value?:string){
 async function loadTradingMarkets(initialInstrumentResponse?:Response,signal?:AbortSignal):Promise<I[]>{
   const [instrumentResponse,quoteResponse]=await Promise.all([
     initialInstrumentResponse?Promise.resolve(initialInstrumentResponse):fetchWithTimeout("/api/market",{cache:"no-store",signal},8_000),
-    fetchWithTimeout(`/api/live-markets?symbols=${MARKET_ASSETS.map(asset=>asset.id).join(",")}`,{cache:"no-store",signal},6_000).catch(()=>null),
+    fetchWithTimeout(`/api/live-markets?symbols=${AVAILABLE_MARKET_ASSETS.map(asset=>asset.id).join(",")}`,{cache:"no-store",signal},6_000).catch(()=>null),
   ]);
   if(!instrumentResponse.ok)throw new Error("Unable to load trading instruments.");
   const instruments=await instrumentResponse.json() as I[];

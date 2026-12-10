@@ -26,12 +26,12 @@ beforeEach(()=>{
 
 describe('live-market quotes route',()=>{
 	it('resolves and deduplicates catalogue ids, tickers, and instrument symbols',async()=>{
-		const response=await GET(new Request('https://aurevia.test/api/live-markets?symbols=BTC,BTC%2FUSD,EURUSD%3DX'));
+		const response=await GET(new Request('https://aurevia.test/api/live-markets?symbols=BTC,BTC%2FUSD,AAPL'));
 		const result=await response.json();
 
 		expect(response.status).toBe(200);
 		expect(result).toMatchObject({source:'Twelve Data',marketDataStatus:'AVAILABLE'});
-		expect(result.quotes.map((quote:{asset:{id:string}})=>quote.asset.id)).toEqual(['BTC','EURUSD']);
+		expect(result.quotes.map((quote:{asset:{id:string}})=>quote.asset.id)).toEqual(['BTC','AAPL']);
 		expect(mocks.getQuote).toHaveBeenCalledTimes(2);
 	});
 

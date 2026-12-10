@@ -3531,7 +3531,11 @@ test('administrator user and KYC actions persist and report protected actions',a
 	await page.route('**/api/admin/users**',async route=>{
 		if(route.request().method()!=='GET')return route.continue();
 		const response=await route.fetch();
-		const accounts=await response.json() as Array<{id:string;hasAvatar:boolean}>;
+		if(!response.ok()){
+			await route.fulfill({status:response.status(),headers:response.headers(),body:await response.body()});
+			return;
+		}
+		const accounts=JSON.parse(await response.text()) as Array<{id:string;hasAvatar:boolean}>;
 		await route.fulfill({status:response.status(),json:accounts.map(account=>account.id===user.id?{...account,hasAvatar:true}:account)});
 	});
 	await page.route(/\/api\/profile\/avatar\?userId=/,route=>{

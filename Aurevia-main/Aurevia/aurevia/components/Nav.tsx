@@ -14,7 +14,7 @@ import AccountTierBadge from '@/components/AccountTierBadge';
 import GlobalMarketTicker from '@/components/GlobalMarketTicker';
 import {useAccountTier} from '@/components/useAccountTier';
 import {useLocale} from '@/lib/i18n-context';
-import {MARKET_ASSETS} from '@/lib/live-market';
+import {AVAILABLE_MARKET_ASSETS} from '@/lib/live-market';
 import {removeCurrentBrowserPushSubscription} from '@/lib/push-browser';
 
 const moreMenuGroups=[
@@ -117,7 +117,7 @@ export default function Nav(){
  );
  const visibleMoreMenuGroups=moreMenuGroups.map(group=>({...group,links:group.links.filter(item=>currentMode!=='DEMO'||!realOnlyNavigationPaths.has(item.href))})).filter(group=>group.links.length>0);
  const matchingPages=marketSearch.trim()?visibleDestinations.filter(item=>`${item.label} ${item.group}`.toLowerCase().includes(marketSearch.trim().toLowerCase())).slice(0,5):[];
- const matchingMarkets=marketSearch.trim()?MARKET_ASSETS.filter(asset=>`${asset.id} ${asset.name} ${asset.ticker}`.toLowerCase().includes(marketSearch.trim().toLowerCase())).slice(0,6):[];
+ const matchingMarkets=marketSearch.trim()?AVAILABLE_MARKET_ASSETS.filter(asset=>`${asset.id} ${asset.name} ${asset.ticker}`.toLowerCase().includes(marketSearch.trim().toLowerCase())).slice(0,6):[];
  async function changeMode(accountMode:'DEMO'|'REAL'){
   if(modeBusy)return;
   setModeBusy(true);setModeError('');

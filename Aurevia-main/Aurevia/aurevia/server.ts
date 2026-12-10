@@ -4,7 +4,7 @@ import {Server as IOServer} from 'socket.io';
 import {loadEnvConfig} from '@next/env';
 import {randomBytes} from 'node:crypto';
 import {tickMarkets} from './lib/market';
-import {MARKET_ASSETS,isExternalMarketDataSource} from './lib/live-market';
+import {AVAILABLE_MARKET_ASSETS,isExternalMarketDataSource} from './lib/live-market';
 import {getMarketQuoteWithFallback,getAdditionalMarketProviderKeys} from './lib/market-data-service';
 import {startTwelveDataPriceStream} from './lib/market-data/twelve-data-stream';
 import {configurationSummary,getServerConfiguration} from './lib/config/env';
@@ -128,7 +128,7 @@ async function startServer(){
       const configuration=getServerConfiguration();
       const providers=getAdditionalMarketProviderKeys(configuration.marketData);
       let unavailableCount=0;
-      const updates=await Promise.all(MARKET_ASSETS.map(async asset=>{
+      const updates=await Promise.all(AVAILABLE_MARKET_ASSETS.map(async asset=>{
         try{
           const quote=await getMarketQuoteWithFallback(asset,providers);
           if(!isExternalMarketDataSource(quote.source)||quote.isStale)return null;
