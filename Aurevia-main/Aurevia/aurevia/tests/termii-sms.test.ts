@@ -10,6 +10,7 @@ describe('Termii SMS delivery',()=>{
   });
   it('does not send outbound SMS until the Termii fallback is explicitly enabled',async()=>{
     process.env.TERMII_API_KEY='test-key';process.env.TERMII_SENDER_ID='AUREVIA';process.env.TERMII_BASE_URL='https://api.ng.termii.com';
+    delete process.env.TERMII_SMS_ENABLED;
     const fetchMock=vi.fn();
     vi.stubGlobal('fetch',fetchMock);
     await expect(sendTermiiSms('+2348012345678','Test OTP')).rejects.toMatchObject({failureStage:'configuration'});
