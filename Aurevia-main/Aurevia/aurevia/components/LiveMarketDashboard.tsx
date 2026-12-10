@@ -3,7 +3,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {fetchWithTimeout} from '@/lib/client-fetch';
 import {useSearchParams} from 'next/navigation';
-import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
+import {useQuery} from '@tanstack/react-query';
 import {useSession} from 'next-auth/react';
 import {io,type Socket} from 'socket.io-client';
 import {Activity,ArrowLeftRight,Building2,ChartNoAxesCombined,Check,ChevronDown,Coins,GripVertical,ListPlus,Plus,RefreshCw,Search,Sparkles,Star,Trash2,X,type LucideIcon} from 'lucide-react';
@@ -27,8 +27,7 @@ const MARKET_CATEGORIES:MarketCategory[]=['Favorites','Forex','Crypto','Stocks',
 const marketTypeIcons:Record<string,LucideIcon>={INDEX:ChartNoAxesCombined,STOCK:Building2,FOREX:ArrowLeftRight,CRYPTO:Coins};
 
 export default function LiveMarketDashboard(){
-  const [queryClient]=useState(()=>new QueryClient({defaultOptions:{queries:{staleTime:1_000,gcTime:5*60_000,refetchOnWindowFocus:true,refetchIntervalInBackground:true,retry:0}}}));
-  return <QueryClientProvider client={queryClient}><LiveMarketDashboardContent/></QueryClientProvider>;
+  return <LiveMarketDashboardContent/>;
 }
 
 function LiveMarketDashboardContent(){
@@ -84,7 +83,7 @@ function LiveMarketDashboardContent(){
     queryFn:({signal})=>fetchQuotes(quoteIds,signal),
     placeholderData:cachedQuotes?{...cachedQuotes,quotes:cachedQuotes.quotes.map(item=>'price'in item?{...item,isStale:true}:item)}:undefined,
     refetchInterval:MARKET_UI_REFRESH_INTERVAL_MS,
-    refetchIntervalInBackground:true,
+    refetchIntervalInBackground:false,
   });
   useEffect(()=>{
     if(!batchQuery.data)return;

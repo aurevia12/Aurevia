@@ -11,18 +11,20 @@ type BankSummary={
 	currency:string;ledgerBalance:string;available:string;reserved:string;totalCredited:string;totalDebited:string;
 	accountRestricted:boolean;cards:CardRow[];
 };
-type TransactionRow={id:string;reference:string;description:string;createdAt:string;entries:Array<{type:'DEBIT'|'CREDIT';amount:string}>};
-type TransactionResult={transactions:TransactionRow[];page:number;pageSize:number;pageCount:number;totalCount:number};
+type TransactionRow={id:string;reference:string;description:string;createdAt:string;category:string;status:'COMPLETED'|'REVERSED';runningBalance:string|null;entries:Array<{type:'DEBIT'|'CREDIT';amount:string;currency:string}>};
+type TransactionFilters={search:string;type:string;status:string;from:string;to:string};
+type TransactionResult={transactions:TransactionRow[];page:number;pageSize:number;pageCount:number;totalCount:number;currency:string;runningBalanceAvailable:boolean};
 
-const money=(value:string|number|undefined)=>value===undefined?'—':new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(Number(value));
+const money=(value:string|number|undefined,currency='USD')=>value===undefined?'—':new Intl.NumberFormat(undefined,{style:'currency',currency,maximumFractionDigits:2}).format(Number(value));
 const readable=(value:string)=>value.replaceAll('_',' ').toLowerCase().replace(/(^|\s)\S/g,letter=>letter.toUpperCase());
+const transactionDate=(value:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
 
 export default function AureviaBankPage(){
 	const [summary,setSummary]=useState<BankSummary|null>(null);
 	const [history,setHistory]=useState<TransactionResult|null>(null);
 	const [page,setPage]=useState(1);
-	const [searchInput,setSearchInput]=useState('');
-	const [search,setSearch]=useState('');
+	const [filterInputs,setFilterInputs]=useState<TransactionFilters>({search:'',type:'ALL',status:'ALL',from:'',to:''});
+	const [filters,setFilters]=useState<TransactionFilters>({search:'',type:'ALL',status:'ALL',from:'',to:''});
 	const [cardId,setCardId]=useState('');
 	const [amount,setAmount]=useState('');
 	const [requestKey,setRequestKey]=useState('');
@@ -34,8 +36,10 @@ export default function AureviaBankPage(){
 	const load=useCallback(async()=>{
 		setLoading(true);
 		try{
-			const query=new URLSearchParams({page:String(page)});
-			if(search)query.set('search',search);
+			const query=new URLSearchParams({page:String(page),type:filters.type,status:filters.status});
+			if(filters.search)query.set('search',filters.search);
+			if(filters.from)query.set('from',filters.from);
+			if(filters.to)query.set('to',filters.to);
 			const [bankResponse,historyResponse]=await Promise.all([
 				fetch('/api/bank',{cache:'no-store'}),
 				fetch(`/api/bank/transactions?${query}`,{cache:'no-store'}),
@@ -50,7 +54,7 @@ export default function AureviaBankPage(){
 		}catch(exception){
 			setError(exception instanceof Error?exception.message:'Unable to load Aurevia Bank.');
 		}finally{setLoading(false)}
-	},[page,search]);
+	},[page,filters]);
 
 	useEffect(()=>{void load()},[load]);
 
@@ -84,7 +88,16 @@ export default function AureviaBankPage(){
 	function applySearch(event:FormEvent<HTMLFormElement>){
 		event.preventDefault();
 		setPage(1);
-		setSearch(searchInput.trim());
+		setFilters({...filterInputs,search:filterInputs.search.trim()});
+	}
+
+	function clearFilters(){
+		const cleared:TransactionFilters={search:'',type:'ALL',status:'ALL',from:'',to:''};
+		setFilterInputs(cleared);setFilters(cleared);setPage(1);
+	}
+
+	function updateFilter(field:keyof TransactionFilters,value:string){
+		setFilterInputs(current=>({...current,[field]:value}));
 	}
 
 	const activeCards=useMemo(()=>summary?.cards.filter(card=>card.status==='ACTIVE')||[],[summary]);
@@ -145,12 +158,21 @@ export default function AureviaBankPage(){
 				</div>
 			</section>
 
-			<section className="card mt-5 p-5" aria-labelledby="bank-transactions-title">
-				<div className="flex flex-wrap items-center justify-between gap-3"><div><span className="account-kicker">ACCOUNT ACTIVITY</span><h2 id="bank-transactions-title" className="mt-1 text-lg font-semibold">Completed internal ledger activity</h2><p className="mt-1 text-xs muted">Pending, rejected, and failed funding requests are listed in Wallet.</p></div>
-					<form className="flex flex-wrap gap-2" onSubmit={applySearch}><input className="input min-w-48" aria-label="Search transaction history" placeholder="Search reference or description" value={searchInput} onChange={event=>setSearchInput(event.target.value)}/><button className="btn bg-white/10" type="submit">Search</button></form>
-				</div>
-				{loading&&!history?<p className="mt-5 muted" role="status">Loading transaction history…</p>:history?.transactions.length?<div className="mt-4 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead><tr className="border-b border-white/10 text-xs muted"><th className="py-3 pr-4">Transaction</th><th className="py-3 pr-4">Reference</th><th className="py-3 pr-4">Date</th><th className="py-3 text-right">Amount</th></tr></thead><tbody>{history.transactions.map(transaction=>{const entry=transaction.entries[0];return <tr key={transaction.id} className="border-b border-white/5"><td className="py-3 pr-4"><b>{transaction.description}</b><span className="mt-1 block text-xs muted">{entry?readable(entry.type):'Ledger'}</span></td><td className="py-3 pr-4 font-mono text-xs">{transaction.reference}</td><td className="py-3 pr-4 muted">{new Date(transaction.createdAt).toLocaleString()}</td><td className={`py-3 text-right font-medium ${entry?.type==='CREDIT'?'text-profit':'text-loss'}`}>{entry?.type==='CREDIT'?'+':'−'}{money(entry?.amount)}</td></tr>})}</tbody></table></div>:<p className="mt-5 rounded-xl border border-white/10 p-4 text-sm muted">{search?'No transactions match this search.':'No REAL wallet transactions have been recorded yet.'}</p>}
-				<div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm"><span className="muted">{history?`${history.totalCount} matching transactions · page ${history.page} of ${history.pageCount}`:' '}</span><div className="flex gap-2"><button className="btn bg-white/5" type="button" disabled={!history||page<=1||loading} onClick={()=>setPage(value=>Math.max(1,value-1))}>Previous</button><button className="btn bg-white/5" type="button" disabled={!history||page>=history.pageCount||loading} onClick={()=>setPage(value=>value+1)}>Next</button></div></div>
+			<section className="card mt-5 p-4 sm:p-5" aria-labelledby="bank-transactions-title">
+				<div className="flex flex-wrap items-start justify-between gap-3"><div><span className="account-kicker">ACCOUNT ACTIVITY</span><h2 id="bank-transactions-title" className="mt-1 text-lg font-semibold">Transactions</h2><p className="mt-1 text-xs muted">Posted REAL ledger entries. Running balances appear with all history; requests awaiting review remain in Wallet.</p></div></div>
+				<form className="bank-history-filters mt-4" onSubmit={applySearch}>
+					<label className="account-label bank-history-search">Search<input className="input mt-1" aria-label="Search transaction history" placeholder="Reference or description" value={filterInputs.search} onChange={event=>updateFilter('search',event.target.value)} maxLength={100}/></label>
+					<label className="account-label">Type<select className="input mt-1" value={filterInputs.type} onChange={event=>updateFilter('type',event.target.value)}><option value="ALL">All types</option><option value="CREDIT">Credit</option><option value="DEBIT">Debit</option></select></label>
+					<label className="account-label">Status<select className="input mt-1" value={filterInputs.status} onChange={event=>updateFilter('status',event.target.value)}><option value="ALL">All statuses</option><option value="COMPLETED">Completed</option><option value="REVERSED">Reversed</option></select></label>
+					<label className="account-label">From<input className="input mt-1" type="date" value={filterInputs.from} onChange={event=>updateFilter('from',event.target.value)}/></label>
+					<label className="account-label">To<input className="input mt-1" type="date" value={filterInputs.to} onChange={event=>updateFilter('to',event.target.value)}/></label>
+					<div className="bank-history-filter-actions"><button className="btn bg-gold text-black" type="submit">Apply</button><button className="btn bg-white/5" type="button" onClick={clearFilters}>Clear</button></div>
+				</form>
+				{loading&&!history?<p className="mt-5 muted" role="status">Loading transactions…</p>:error&&!history?<p className="bank-history-empty mt-5" role="status">Transaction history is unavailable. Try again to reload it.</p>:history?.transactions.length?<>
+					<div className="bank-history-desktop mt-4 overflow-x-auto"><table className="w-full min-w-[940px] text-left text-sm"><thead><tr className="border-b border-white/10 text-xs muted"><th className="py-3 pr-4">Date & time</th><th className="py-3 pr-4">Type / category</th><th className="py-3 pr-4">Description / reference</th><th className="py-3 pr-4 text-right">Debit</th><th className="py-3 pr-4 text-right">Credit</th><th className="py-3 pr-4">Status</th><th className="py-3 text-right">Balance</th></tr></thead><tbody>{history.transactions.map(transaction=>{const entry=transaction.entries[0];return <tr key={transaction.id} className="border-b border-white/5 align-top"><td className="py-3 pr-4 whitespace-nowrap muted">{transactionDate(transaction.createdAt)}</td><td className="py-3 pr-4"><span className={`bank-direction ${entry?.type==='CREDIT'?'is-credit':'is-debit'}`}>{entry?readable(entry.type):'Ledger'}</span><span className="mt-1 block text-xs muted">{readable(transaction.category)}</span></td><td className="py-3 pr-4"><b className="block max-w-[25rem] break-words">{transaction.description}</b><span className="mt-1 block max-w-[25rem] break-all font-mono text-xs muted">{transaction.reference}</span></td><td className="py-3 pr-4 text-right tabular-nums">{entry?.type==='DEBIT'?money(entry.amount,entry.currency):'—'}</td><td className="py-3 pr-4 text-right tabular-nums text-profit">{entry?.type==='CREDIT'?money(entry.amount,entry.currency):'—'}</td><td className="py-3 pr-4"><span className={`bank-status bank-status--${transaction.status.toLowerCase()}`}>{readable(transaction.status)}</span></td><td className="py-3 text-right font-medium tabular-nums">{transaction.runningBalance===null?'—':money(transaction.runningBalance,history.currency)}</td></tr>})}</tbody></table></div>
+					<div className="bank-history-mobile mt-3">{history.transactions.map(transaction=>{const entry=transaction.entries[0];return <article className="bank-history-mobile-row" key={transaction.id}><div className="bank-history-mobile-top"><span className={`bank-direction ${entry?.type==='CREDIT'?'is-credit':'is-debit'}`}>{entry?readable(entry.type):'Ledger'}</span><span className={`bank-status bank-status--${transaction.status.toLowerCase()}`}>{readable(transaction.status)}</span></div><b className="bank-history-description">{transaction.description}</b><span className="bank-history-category">{readable(transaction.category)}</span><code>{transaction.reference}</code><time dateTime={transaction.createdAt}>{transactionDate(transaction.createdAt)}</time><dl><div><dt>Debit</dt><dd>{entry?.type==='DEBIT'?money(entry.amount,entry.currency):'—'}</dd></div><div><dt>Credit</dt><dd>{entry?.type==='CREDIT'?money(entry.amount,entry.currency):'—'}</dd></div><div><dt>Balance</dt><dd>{transaction.runningBalance===null?'—':money(transaction.runningBalance,history.currency)}</dd></div></dl></article>})}</div>
+				</>:<div className="bank-history-empty mt-5" role="status"><b>{filters.search||filters.type!=='ALL'||filters.status!=='ALL'||filters.from||filters.to?'No matching transactions':'No transactions yet'}</b><p>{filters.search||filters.type!=='ALL'||filters.status!=='ALL'||filters.from||filters.to?'Try changing the search or filters.':'Posted REAL ledger activity will appear here.'}</p>{(filters.search||filters.type!=='ALL'||filters.status!=='ALL'||filters.from||filters.to)&&<button className="btn bg-white/5" type="button" onClick={clearFilters}>Clear filters</button>}</div>}
+				<div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm"><span className="muted">{history?`${history.totalCount} transactions · page ${history.page} of ${history.pageCount}`:' '}</span><div className="flex gap-2"><button className="btn bg-white/5" type="button" disabled={!history||page<=1||loading} onClick={()=>setPage(value=>Math.max(1,value-1))}>Previous</button><button className="btn bg-white/5" type="button" disabled={!history||page>=history.pageCount||loading} onClick={()=>setPage(value=>value+1)}>Next</button></div></div>
 			</section>
 		</main>
 	</div>;

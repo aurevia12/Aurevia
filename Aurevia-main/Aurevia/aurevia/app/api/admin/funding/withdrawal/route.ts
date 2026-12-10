@@ -46,6 +46,7 @@ export async function POST(request:Request){
 			if(!current||current.type!==FundingType.WITHDRAWAL)throw new Error('WITHDRAWAL_NOT_FOUND');
 			if(current.accountMode!==AccountMode.REAL)throw new Error('DEMO_WITHDRAWAL_DISABLED');
 			if(admin.id===current.userId)throw new Error('WITHDRAWAL_SELF_REVIEW_FORBIDDEN');
+			if(['PROCESS','FAIL'].includes(input.action)&&admin.role!=='ADMIN')throw new Error('ADMIN_WITHDRAWAL_ACTION_REQUIRED');
 			const user=await tx.user.findUnique({where:{id:current.userId},select:{withdrawalEnabled:true,accountRestricted:true,status:true,bankAccount:{select:{status:true}}}});
 			if(!user||user.status!=='ACTIVE'||!user.withdrawalEnabled||user.accountRestricted)throw new Error('WITHDRAWAL_RESTRICTED');
 			if(['APPROVE','PROCESS','COMPLETE'].includes(input.action)&&user.bankAccount&&(user.bankAccount.status===BankAccountStatus.FROZEN||user.bankAccount.status===BankAccountStatus.CLOSED))throw new Error('WITHDRAWAL_RESTRICTED');
@@ -68,8 +69,7 @@ export async function POST(request:Request){
 						update={approvalInitiatedById:admin.id,adminNote:input.note||null};
 						nextStatus=current.status;
 					}else{
-						if(current.approvalInitiatedById===admin.id)throw new Error('WITHDRAWAL_APPROVAL_SELF_REVIEW_FORBIDDEN');
-						if(admin.role!=='REVIEWER')throw new Error('WITHDRAWAL_REVIEWER_REQUIRED');
+						if(admin.role!=='REVIEWER'||current.approvalInitiatedById===admin.id)throw new Error('WITHDRAWAL_INDEPENDENT_REVIEW_REQUIRED');
 						update={status:FundingStatus.APPROVED,reviewedAt:stamp,adminNote:input.note||current.adminNote};
 						nextStatus=FundingStatus.APPROVED;
 					}
@@ -120,8 +120,7 @@ export async function POST(request:Request){
 						nextStatus=current.status;
 						break;
 					}
-					if(current.completionInitiatedById===admin.id)throw new Error('WITHDRAWAL_COMPLETION_SELF_REVIEW_FORBIDDEN');
-					if(admin.role!=='REVIEWER')throw new Error('WITHDRAWAL_REVIEWER_REQUIRED');
+					if(admin.role!=='REVIEWER'||current.completionInitiatedById===admin.id)throw new Error('WITHDRAWAL_INDEPENDENT_REVIEW_REQUIRED');
 					await lockRealWalletCurrencies(tx,current.userId,[current.currency]);
 					const account=await ensureUserLedger(tx,current.userId,AccountMode.REAL,current.currency);
 					const ledgerBalance=await balance(tx,account.id);
@@ -146,6 +145,10 @@ export async function POST(request:Request){
 				idempotencyKey,accountMode:current.accountMode,oldStatus:current.status,newStatus:nextStatus,
 				note:input.note||null,internalPostingConfirmed:input.action==='COMPLETE'&&!approvalRequired,
 				internalLedgerOnly:true,
+				approvalInitiatedById:input.action==='APPROVE'&&approvalRequired?admin.id:current.approvalInitiatedById,
+				approvedById:input.action==='APPROVE'&&!approvalRequired?admin.id:null,
+				completionInitiatedById:input.action==='COMPLETE'&&approvalRequired?admin.id:current.completionInitiatedById,
+				completionConfirmedById:input.action==='COMPLETE'&&!approvalRequired?admin.id:null,
 				ledgerDebitReference:input.action==='COMPLETE'&&!approvalRequired?`FUNDING:${current.id}:INTERNAL_WITHDRAWAL`:null,
 				grossAmount:input.action==='COMPLETE'?current.amount.toString():null,
 				feeAmount:input.action==='COMPLETE'?(current.feeAmount?.toString()??'0'):null,
@@ -188,21 +191,11 @@ export async function POST(request:Request){
 		if(error instanceof ZodError)return NextResponse.json({error:'Enter a valid withdrawal action. Completion requires explicit confirmation of the internal ledger posting.'},{status:400});
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
 		if(error instanceof Error&&error.message==='FORBIDDEN')return NextResponse.json({error:'Forbidden'},{status:403});
-		const known=['ADMIN_ACCOUNT_REQUIRED','WITHDRAWAL_NOT_FOUND','DEMO_WITHDRAWAL_DISABLED','WITHDRAWAL_SELF_REVIEW_FORBIDDEN','WITHDRAWAL_RESTRICTED','WITHDRAWAL_INVALID_TRANSITION','IDEMPOTENCY_KEY_REUSED','INSUFFICIENT_WITHDRAWABLE_FUNDS','WITHDRAWAL_BELOW_MINIMUM','WITHDRAWAL_ABOVE_MAXIMUM'];
+		const known=['ADMIN_ACCOUNT_REQUIRED','WITHDRAWAL_NOT_FOUND','DEMO_WITHDRAWAL_DISABLED','WITHDRAWAL_SELF_REVIEW_FORBIDDEN','WITHDRAWAL_RESTRICTED','WITHDRAWAL_INVALID_TRANSITION','IDEMPOTENCY_KEY_REUSED','INSUFFICIENT_WITHDRAWABLE_FUNDS','WITHDRAWAL_BELOW_MINIMUM','WITHDRAWAL_ABOVE_MAXIMUM','WITHDRAWAL_ADMIN_INITIATION_REQUIRED','WITHDRAWAL_INDEPENDENT_REVIEW_REQUIRED','ADMIN_WITHDRAWAL_ACTION_REQUIRED'];
 		if(error instanceof Error&&known.includes(error.message)){
-			const status=error.message==='ADMIN_ACCOUNT_REQUIRED'||error.message==='WITHDRAWAL_SELF_REVIEW_FORBIDDEN'?403:error.message==='WITHDRAWAL_NOT_FOUND'?404:409;
-			const message=error.message==='ADMIN_ACCOUNT_REQUIRED'?'An active administrator account is required.':error.message==='INSUFFICIENT_WITHDRAWABLE_FUNDS'?`Approval cannot proceed while keeping at least $${REQUIRED_REAL_WITHDRAWAL_RESERVE_USD.toLocaleString('en-US')} available after reservations.`:error.message==='WITHDRAWAL_BELOW_MINIMUM'?`Completion is not available because the request is below the $${MIN_REAL_WITHDRAWAL_USD.toLocaleString('en-US')} minimum.`:error.message==='WITHDRAWAL_ABOVE_MAXIMUM'?`Completion is not available because the request exceeds the $${MAX_REAL_WITHDRAWAL_USD.toLocaleString('en-US')} maximum.`:error.message.replaceAll('_',' ').toLowerCase();
+			const status=error.message==='ADMIN_ACCOUNT_REQUIRED'||error.message==='WITHDRAWAL_SELF_REVIEW_FORBIDDEN'||error.message==='WITHDRAWAL_ADMIN_INITIATION_REQUIRED'||error.message==='WITHDRAWAL_INDEPENDENT_REVIEW_REQUIRED'||error.message==='ADMIN_WITHDRAWAL_ACTION_REQUIRED'?403:error.message==='WITHDRAWAL_NOT_FOUND'?404:409;
+			const message=error.message==='ADMIN_ACCOUNT_REQUIRED'?'An active administrator or financial reviewer account is required.':error.message==='WITHDRAWAL_ADMIN_INITIATION_REQUIRED'?'Only the primary ADMIN can initiate this withdrawal action.':error.message==='WITHDRAWAL_INDEPENDENT_REVIEW_REQUIRED'?'A different active financial reviewer must confirm this staged withdrawal action.':error.message==='ADMIN_WITHDRAWAL_ACTION_REQUIRED'?'Only the primary ADMIN can perform this withdrawal lifecycle action.':error.message==='INSUFFICIENT_WITHDRAWABLE_FUNDS'?`Approval cannot proceed while keeping at least $${REQUIRED_REAL_WITHDRAWAL_RESERVE_USD.toLocaleString('en-US')} available after reservations.`:error.message==='WITHDRAWAL_BELOW_MINIMUM'?`Completion is not available because the request is below the $${MIN_REAL_WITHDRAWAL_USD.toLocaleString('en-US')} minimum.`:error.message==='WITHDRAWAL_ABOVE_MAXIMUM'?`Completion is not available because the request exceeds the $${MAX_REAL_WITHDRAWAL_USD.toLocaleString('en-US')} maximum.`:error.message.replaceAll('_',' ').toLowerCase();
 			return NextResponse.json({error:message},{status});
-		}
-		const reviewErrors=['WITHDRAWAL_ADMIN_INITIATION_REQUIRED','WITHDRAWAL_REVIEWER_REQUIRED','WITHDRAWAL_APPROVAL_SELF_REVIEW_FORBIDDEN','WITHDRAWAL_COMPLETION_SELF_REVIEW_FORBIDDEN'];
-		if(error instanceof Error&&reviewErrors.includes(error.message)){
-			const messages:Record<string,string>={
-				WITHDRAWAL_ADMIN_INITIATION_REQUIRED:'An active administrator must initiate this withdrawal approval.',
-				WITHDRAWAL_REVIEWER_REQUIRED:'A different active financial reviewer must confirm this withdrawal action.',
-				WITHDRAWAL_APPROVAL_SELF_REVIEW_FORBIDDEN:'The administrator who initiated approval cannot confirm it.',
-				WITHDRAWAL_COMPLETION_SELF_REVIEW_FORBIDDEN:'The administrator who initiated ledger posting cannot confirm it.',
-			};
-			return NextResponse.json({error:messages[error.message]},{status:403});
 		}
 		if(error&&typeof error==='object'&&'code'in error&&String(error.code)==='P2034')return NextResponse.json({error:'The request changed during processing. Retry with the same idempotency key.'},{status:409});
 		console.error('Withdrawal lifecycle update failed.',error instanceof Error?error.name:'UnknownError');

@@ -81,6 +81,7 @@ export const adminRoutes=[
 	'/admin/positions',
 	'/admin/providers',
 	'/admin/receipts',
+	'/admin/reviews',
 	'/admin/sessions',
 	'/admin/settings',
 	'/admin/settlements',

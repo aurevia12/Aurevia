@@ -10,7 +10,7 @@
     "build": "NODE_OPTIONS=--max-old-space-size=2048 prisma generate && NODE_OPTIONS=--max-old-space-size=2048 next build",
     "start": "NODE_ENV=production tsx server.ts",
     "lint": "NODE_OPTIONS=--max-old-space-size=768 eslint .",
-    "typecheck": "NODE_OPTIONS=--max-old-space-size=2048 tsc --noEmit",
+    "typecheck": "NODE_OPTIONS=--max-old-space-size=2048 next typegen && NODE_OPTIONS=--max-old-space-size=2048 tsc --noEmit",
     "test:e2e": "node scripts/playwright.mjs test",
     "test:e2e:isolated": "node tests/e2e/run-isolated.mjs",
     "test:e2e:ui": "node scripts/playwright.mjs test --ui",

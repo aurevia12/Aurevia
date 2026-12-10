@@ -19,6 +19,9 @@ const requestSchema=z.object({
 	idempotencyKey:z.string().uuid(),
 });
 const operationTypeSchema=z.nativeEnum(BankOperationType);
+const operationStatusSchema=z.enum(['ALL',...Object.values(BankOperationStatus)]);
+const historyPageSchema=z.coerce.number().int().min(1).max(1_000_000);
+const historyPageSize=20;
 
 export async function GET(request:Request){
 	try{
@@ -30,6 +33,9 @@ export async function GET(request:Request){
 		if(params.has('type')&&!parsedType.success)return NextResponse.json({error:'Invalid operation type filter.'},{status:400});
 		const parsedDirection=z.nativeEnum(BankOperationDirection).safeParse(params.get('direction'));
 		if(params.has('direction')&&!parsedDirection.success)return NextResponse.json({error:'Invalid operation direction filter.'},{status:400});
+		const parsedStatus=operationStatusSchema.safeParse(params.get('status')||'ALL');
+		const parsedPage=historyPageSchema.safeParse(params.get('page')||'1');
+		if(!parsedStatus.success||!parsedPage.success)return NextResponse.json({error:'Invalid operation status or page filter.'},{status:400});
 		const fromValue=params.get('from');
 		const toValue=params.get('to');
 		const from=fromValue?new Date(fromValue):null;
@@ -38,7 +44,7 @@ export async function GET(request:Request){
 		if((from&&!Number.isFinite(from.getTime()))||(to&&!Number.isFinite(to.getTime()))||(from&&to&&from>to))return NextResponse.json({error:'Invalid operation date range.'},{status:400});
 		const administratorId=params.get('administratorId')?.trim().slice(0,120)||'';
 		const activityWhere:Prisma.BankOperationWhereInput={
-			status:{in:[BankOperationStatus.POSTED,BankOperationStatus.REJECTED]},
+			...(parsedStatus.data==='ALL'?{}:{status:parsedStatus.data}),
 			...(parsedType.success&&parsedType.data?{type:parsedType.data}:{}),
 			...(parsedType.success&&parsedType.data===BankOperationType.TREASURY_ADJUSTMENT&&parsedDirection.success?{direction:parsedDirection.data}:{}),
 			...(administratorId?{OR:[{initiatedById:administratorId},{reviewedById:administratorId}]}:{}),
@@ -58,10 +64,16 @@ export async function GET(request:Request){
 				{user:{is:{name:{contains:search,mode:'insensitive' as const}}}},
 			],
 		}:{};
-		const [accounts,pendingOperations,recentOperations,treasuryAvailable,postedOperationGroups]=await Promise.all([
+		const [accounts,pendingOperations,historyCount,recentOperations,treasuryAvailable,postedOperationGroups]=await Promise.all([
 			db.bankAccount.findMany({where,orderBy:{createdAt:'desc'},take:30,include:{user:{select:{id:true,name:true,email:true,status:true}}}}),
 			db.bankOperation.findMany({where:{status:BankOperationStatus.PENDING,...(parsedType.success&&parsedType.data?{type:parsedType.data}:{})},orderBy:{createdAt:'asc'},take:50,include:{user:{select:{id:true,name:true,email:true}},initiatedBy:{select:{id:true,name:true,email:true}}}}),
-			db.bankOperation.findMany({where:activityWhere,orderBy:{reviewedAt:'desc'},take:100,include:{user:{select:{id:true,name:true,email:true}},initiatedBy:{select:{name:true,email:true}},reviewedBy:{select:{name:true,email:true}}}}),
+			db.bankOperation.count({where:activityWhere}),
+			db.bankOperation.findMany({where:activityWhere,orderBy:[{createdAt:'desc'},{id:'desc'}],skip:(parsedPage.data-1)*historyPageSize,take:historyPageSize,include:{
+				user:{select:{id:true,name:true,email:true}},
+				initiatedBy:{select:{name:true,email:true}},
+				reviewedBy:{select:{name:true,email:true}},
+				ledgerTransaction:{select:{id:true,entries:{select:{type:true,amount:true,account:{select:{currency:true}}}}}},
+			}}),
 			getTreasuryAvailable(db,'USD'),
 			db.bankOperation.groupBy({by:['type','direction'],where:{status:BankOperationStatus.POSTED,currency:'USD'},_sum:{amount:true}}),
 		]);
@@ -91,7 +103,7 @@ export async function GET(request:Request){
 			const available=await getRealWithdrawableBalance(db,account.userId,ledgerBalance);
 			return {...account,ledgerBalance,available,reserved:ledgerBalance.minus(available)};
 		}));
-		return NextResponse.json(jsonSafe({treasury:{currency:'USD',available:treasuryAvailable,allocatedFunds:walletCredits.minus(walletDebits),internalOnly:true,externalFundsVerified:false,reconciliation:{calculatedBalance:calculatedTreasury,difference:reconciliationDifference,balanced:reconciliationDifference.isZero()}},accounts:bankAccounts,pendingOperations,recentOperations}),{headers:{'Cache-Control':'private, no-store'}});
+		return NextResponse.json(jsonSafe({treasury:{currency:'USD',available:treasuryAvailable,allocatedFunds:walletCredits.minus(walletDebits),internalOnly:true,externalFundsVerified:false,reconciliation:{calculatedBalance:calculatedTreasury,difference:reconciliationDifference,balanced:reconciliationDifference.isZero()}},accounts:bankAccounts,pendingOperations,recentOperations,history:{page:parsedPage.data,pageSize:historyPageSize,pageCount:Math.max(1,Math.ceil(historyCount/historyPageSize)),totalCount:historyCount,status:parsedStatus.data}}),{headers:{'Cache-Control':'private, no-store'}});
 	}catch(error){
 		const authStatus=authFailureStatus(error);
 		if(authStatus)return NextResponse.json({error:authStatus===401?'Unauthorized':'Forbidden'},{status:authStatus});

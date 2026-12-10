@@ -24,7 +24,9 @@ export async function GET(){
 			select:{id:true,userId:true,version:true,publicKey:true},
 			orderBy:{createdAt:'asc'},
 		});
-		return NextResponse.json({recipients},{headers});
+		return NextResponse.json({
+			recipients:recipients.map(({id,...recipient})=>({identityId:id,...recipient})),
+		},{headers});
 	}catch(error){
 		const status=authFailureStatus(error);
 		if(status)return NextResponse.json({error:status===401?'Unauthorized':'Forbidden'},{status,headers});

@@ -113,7 +113,7 @@ export default function Login(){
 
 	return <><Nav/><main className="auth-scene auth-signin-scene"><div className="auth-signin-layout">
 		<aside className="auth-signin-story">
-			<Link href="/" className="auth-brand" aria-label="Aurevia home"><Image src="/aurevia-logo.png" alt="" width={52} height={52} priority/><span className="brand-copy"><strong>Aurevia</strong><small>EXCHANGE</small></span></Link>
+			<Link href="/" className="auth-brand"><Image src="/aurevia-logo.png" alt="" width={52} height={52} priority/><span className="brand-copy"><strong>Aurevia</strong><small>EXCHANGE</small></span></Link>
 			<p className="account-kicker">PRIVATE CLIENT ACCESS · AUREVIA EXCHANGE</p>
 			<div className="auth-signin-market" aria-hidden="true">
 				<div className="auth-signin-market-heading"><span>MARKET OVERVIEW</span><span>ILLUSTRATIVE</span></div>

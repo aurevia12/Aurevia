@@ -345,7 +345,7 @@ test.use({serviceWorkers:'allow'});
 test('registers the service worker when the first visit is the sign-in page',async({page})=>{
 	await page.goto('/login');
 	await expect.poll(()=>page.evaluate(async()=>Boolean((await navigator.serviceWorker.getRegistration('/'))?.active))).toBe(true);
-	await expect(page.getByRole('dialog',{name:'Install Aurevia App'})).toBeVisible();
+	await expect(page.getByRole('dialog',{name:'Install Aurevia App'})).toHaveCount(0);
 });
 
 test('PWA metadata is valid and an offline navigation displays a clear fallback',async({page})=>{
@@ -535,13 +535,13 @@ test('market ticker loops provider quotes and Aurevia logos navigate home on des
 			await page.goto('/login');
 			await waitForStartup(page);
 			const authLogo=page.locator('.auth-brand');
-			await expect(authLogo).toHaveAttribute('aria-label','Aurevia home');
+			await expect(authLogo).toHaveAccessibleName('Aurevia EXCHANGE');
 			await expect(authLogo).toHaveAttribute('href','/');
 			await authLogo.click();
 			await expect(page).toHaveURL('/');
 			const homeLogo=page.locator('.home-brand-lockup');
 			await expect(homeLogo).toHaveAttribute('href','/');
-			await expect(homeLogo).toHaveAttribute('aria-label','Aurevia home, Aurevia Exchange');
+			await expect(homeLogo).toHaveAccessibleName('Aurevia EXCHANGE');
 
 			await loginAs(page,process.env.AUREVIA_E2E_USER_EMAIL!,process.env.AUREVIA_E2E_USER_PASSWORD!);
 			await page.goto('/dashboard');
@@ -581,7 +581,7 @@ test('market ticker loops provider quotes and Aurevia logos navigate home on des
 			await headerLogo.click();
 			await expect(page).toHaveURL('/');
 			await expect(homeLogo).toHaveAttribute('href','/');
-			await expect(homeLogo).toHaveAttribute('aria-label','Aurevia home, Aurevia Exchange');
+			await expect(homeLogo).toHaveAccessibleName('Aurevia EXCHANGE');
 		}finally{
 			await context.close();
 		}

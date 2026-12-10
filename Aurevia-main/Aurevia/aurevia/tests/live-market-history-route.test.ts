@@ -56,7 +56,7 @@ describe('market history route',()=>{
 			candles:[],
 			quote:null,
 			source:'Unavailable',
-			error:'Historical market data is temporarily unavailable. Please try again shortly.',
+			error:'External historical market data is temporarily unavailable. Please try again shortly.',
 			code:'MARKET_HISTORY_UNAVAILABLE',
 		});
 	});

@@ -118,7 +118,7 @@ describe('encryption identity APIs',()=>{
 		const response=await getRecipients();
 
 		expect(response.status).toBe(200);
-		expect(await response.json()).toEqual({recipients:[{id:'admin-identity',userId:'admin-1',version:1,publicKey:encodedPublicKey}]});
+		expect(await response.json()).toEqual({recipients:[{identityId:'admin-identity',userId:'admin-1',version:1,publicKey:encodedPublicKey}]});
 		expect(mocks.findRecipients).toHaveBeenCalledWith(expect.objectContaining({
 			where:{revokedAt:null,version:1,algorithm:'RSA-OAEP-3072-SHA256',userId:{not:'user-1'},user:{role:'ADMIN',status:'ACTIVE'}},
 			select:{id:true,userId:true,version:true,publicKey:true},

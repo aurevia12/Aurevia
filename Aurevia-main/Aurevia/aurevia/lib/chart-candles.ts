@@ -8,8 +8,18 @@ export type ChartCandle = {
 };
 
 export type ChartLogicalRange={from:number;to:number};
+export type ChartCandleSyncPlan={kind:'replace'}|{kind:'unchanged'}|{kind:'incremental';startIndex:number};
 
 const chartRightOffset=6;
+
+export function chartCandleSyncPlan(previous:ChartCandle[],next:ChartCandle[]):ChartCandleSyncPlan{
+	if(!previous.length||next.length<previous.length)return {kind:'replace'};
+	let commonPrefix=0;
+	while(commonPrefix<previous.length&&commonPrefix<next.length&&sameCandle(previous[commonPrefix],next[commonPrefix]))commonPrefix++;
+	if(commonPrefix===next.length&&next.length===previous.length)return {kind:'unchanged'};
+	if(commonPrefix<previous.length-1)return {kind:'replace'};
+	return {kind:'incremental',startIndex:Math.max(0,Math.min(commonPrefix,previous.length-1))};
+}
 
 export function chartIntervalSeconds(interval:string|undefined,fallback=60){
 	const match=interval?.match(/^(\d+)(m|h|d|w|wk|mo)$/);
@@ -104,4 +114,8 @@ function decimalPlaces(value:number){
 	const [coefficient,exponentText]=Math.abs(value).toString().toLowerCase().split('e');
 	const fractionalDigits=coefficient.split('.')[1]?.length??0;
 	return Math.max(0,fractionalDigits-Number(exponentText||0));
+}
+
+function sameCandle(left:ChartCandle,right:ChartCandle){
+	return left.time===right.time&&left.open===right.open&&left.high===right.high&&left.low===right.low&&left.close===right.close&&left.volume===right.volume;
 }

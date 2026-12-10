@@ -90,6 +90,7 @@ export async function PATCH(request:Request){
 				validateTierThreeApproval({
 					profileComplete:requirements.profileComplete,
 					kycStatus:profile.kycStatus,
+					approvedIdentityDocument:approvedDocuments,
 					approvedProofOfAddress:profile.kycDocuments.filter(document=>document.kind==='PROOF_OF_ADDRESS'&&document.status==='APPROVED').length,
 					addressProvided:Boolean(profile.kyc?.address?.trim()),
 				});

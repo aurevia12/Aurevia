@@ -26,6 +26,9 @@ export async function POST(request:Request){
 		if(error instanceof Error&&error.message==='RATE_LIMITED')return NextResponse.json({error:'Too many account deletion attempts. Try again later.'},{status:429});
 		if(error instanceof ZodError)return NextResponse.json({error:'Enter your password and type DELETE to confirm.'},{status:400});
 		if(error instanceof Error&&error.message==='ACCOUNT_HAS_UNRESOLVED_OBLIGATIONS')return NextResponse.json({error:'This account cannot be closed while it has wallet funds or unresolved financial obligations.'},{status:409});
+		const code=error&&typeof error==='object'&&'code'in error?String(error.code):'UNKNOWN';
+		const field=error&&typeof error==='object'&&'meta'in error&&error.meta&&typeof error.meta==='object'&&'field_name'in error.meta&&typeof error.meta.field_name==='string'?error.meta.field_name:undefined;
+		console.error('Account deletion failed.',{code,field});
 		return NextResponse.json({error:'Account deletion could not be completed.'},{status:500});
 	}
 }

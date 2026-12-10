@@ -12,7 +12,7 @@ type InstallPlatform='ios'|'android'|'macos-safari'|'chromium'|null;
 
 const DISMISS_KEY='aurevia-pwa-install-dismissed';
 
-export default function PwaInstallPrompt(){
+export default function PwaInstallPrompt({showInstallPrompt=true}:{showInstallPrompt?:boolean}){
   const [prompt,setPrompt]=useState<BeforeInstallPromptEvent | null>(null);
   const [visible,setVisible]=useState(false);
   const [manualInstall,setManualInstall]=useState(false);
@@ -46,7 +46,7 @@ export default function PwaInstallPrompt(){
       catch(error){console.warn('Unable to save the Aurevia install preference.',{errorName:error instanceof Error?error.name:'UnknownError'})}
     };
     const dismissed=isDismissed();
-    if(!dismissed&&!isStandalone){
+    if(showInstallPrompt&&!dismissed&&!isStandalone){
       if(isAppleMobile){setInstallPlatform('ios');setManualInstall(true);setVisible(true)}
       else if(isAndroid){setInstallPlatform('android');setVisible(true)}
       else if(isDesktopSafari){setInstallPlatform('macos-safari');setManualInstall(true);setVisible(true)}
@@ -61,7 +61,7 @@ export default function PwaInstallPrompt(){
       promptRef.current=installEvent;
       setPrompt(installEvent);
       setManualInstall(false);
-      setVisible(true);
+      setVisible(showInstallPrompt);
     };
     const handleAppInstalled=()=>{
       promptRef.current=null;
@@ -141,7 +141,7 @@ export default function PwaInstallPrompt(){
       }
       cancelled=true;
     };
-  },[]);
+  },[showInstallPrompt]);
 
   if(!visible&&!updateAvailable)return null;
 

@@ -162,6 +162,8 @@ export default function WalletExperience(){
 			setData({...walletRequest.value.result,adminLedgerReceipts:walletRequest.value.result.adminLedgerReceipts||[],tradingTransactions:walletRequest.value.result.tradingTransactions||[]});hasWalletDataRef.current=true;setHasWalletData(true);
 		}else{
 			const result=walletRequest.status==='fulfilled'?walletRequest.value.result as {error?:string}:null;
+			hasWalletDataRef.current=false;
+			setHasWalletData(false);
 			setError(result?.error||'Wallet data is temporarily unavailable. Please try again.');
 		}
 		setLoading(false);

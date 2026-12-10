@@ -302,6 +302,7 @@ export default function AdminDashboard(){
 				<div><p className="admin-eyebrow">SHORTCUTS</p><h2 id="admin-quick-actions-heading">Quick actions</h2></div>
 				<div className="admin-quick-action-list">
 					<QuickAction href="/admin/kyc" label="Review KYC" icon={CheckCircle2}/>
+					<QuickAction href="/admin/payments" label="Review financial requests" icon={WalletCards}/>
 					<QuickAction href="/admin/payments" label="Process deposit" icon={WalletCards}/>
 					<QuickAction href="/admin/payments?type=WITHDRAWAL" label="Process withdrawal" icon={ArrowUpRight}/>
 					<QuickAction href="/admin/investments" label="Investments" icon={BriefcaseBusiness}/>

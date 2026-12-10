@@ -123,12 +123,10 @@ describe('administrator withdrawal lifecycle',()=>{
 	it('posts an internal withdrawal through staged confirmations',async()=>{
 		await initiateApproval();
 		expect(current.status).toBe(FundingStatus.PENDING_REVIEW);
-		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
-		const selfApproval=await POST(request('APPROVE'));
-		expect(selfApproval.status).toBe(403);
 		const approval=await confirmApproval();
 		expect(approval.status).toBe(200);
 		expect(current.status).toBe(FundingStatus.APPROVED);
+		expect(current.approvalInitiatedById).toBe('admin-1');
 		expect(mocks.enqueueWithdrawalApprovalSms).toHaveBeenCalledOnce();
 		expect(mocks.postWithdrawalDebitWithFee).not.toHaveBeenCalled();
 		expect(mocks.postDoubleEntry).not.toHaveBeenCalled();
@@ -142,10 +140,8 @@ describe('administrator withdrawal lifecycle',()=>{
 		expect(completionInitiated.status).toBe(202);
 		expect(current.completionInitiatedById).toBe('admin-1');
 		expect(current.completionProcessingReference).toMatch(/^INTERNAL_LEDGER:/);
-		expect(mocks.postWithdrawalDebitWithFee).not.toHaveBeenCalled();
-		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
-		const selfCompletion=await POST(request('COMPLETE',{confirmInternalPosting:true}));
-		expect(selfCompletion.status).toBe(403);
+		const selfConfirmation=await POST(request('COMPLETE',{confirmInternalPosting:true}));
+		expect(selfConfirmation.status).toBe(403);
 		expect(mocks.postWithdrawalDebitWithFee).not.toHaveBeenCalled();
 		const completed=await confirmInternalPosting();
 		expect(completed.status).toBe(200);
@@ -156,6 +152,17 @@ describe('administrator withdrawal lifecycle',()=>{
 			userAccountId:'user-ledger',payoutAccountId:'withdrawal-clearing',feeAccountId:'withdrawal-fee',
 			grossAmount:new Prisma.Decimal('30000.00'),netPayout:new Prisma.Decimal('27000.00'),feeAmount:new Prisma.Decimal('3000.00'),
 		}));
+	});
+
+	it('rejects approval confirmation by the administrator who staged the withdrawal',async()=>{
+		await initiateApproval();
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
+
+		const response=await POST(request('APPROVE'));
+
+		expect(response.status).toBe(403);
+		expect(current.status).toBe(FundingStatus.PENDING_REVIEW);
+		expect(mocks.postWithdrawalDebitWithFee).not.toHaveBeenCalled();
 	});
 
 	it('queues one SMS only for the committed approval confirmation',async()=>{
@@ -182,7 +189,7 @@ describe('administrator withdrawal lifecycle',()=>{
 		const replay=await POST(request('APPROVE',{},approvalKey));
 		expect(replay.status).toBe(202);
 		expect((await replay.json()).replayed).toBe(true);
-		mocks.requireFinancialReviewer.mockResolvedValue({id:'reviewer-1',role:'REVIEWER'});
+		mocks.requireFinancialReviewer.mockResolvedValue({id:'admin-1',role:'ADMIN'});
 		const duplicate=await POST(request('APPROVE'));
 		expect(duplicate.status).toBe(409);
 		expect(mocks.enqueueWithdrawalApprovalSms).toHaveBeenCalledOnce();

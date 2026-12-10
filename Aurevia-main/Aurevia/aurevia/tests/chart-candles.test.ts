@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {aggregateChartCandles,chartIntervalSeconds,chartPricePrecision,initialChartLogicalRange,normalizeChartCandles,updateChartCandle,type ChartCandle} from '@/lib/chart-candles';
+import {aggregateChartCandles,chartCandleSyncPlan,chartIntervalSeconds,chartPricePrecision,initialChartLogicalRange,normalizeChartCandles,updateChartCandle,type ChartCandle} from '@/lib/chart-candles';
 import {CHART_TIMEFRAMES} from '@/lib/live-market';
 
 const initial:ChartCandle[]=[{time:120,open:10,high:11,low:9,close:10.5,volume:12}];
@@ -24,6 +24,21 @@ describe('chart candle updates',()=>{
 		expect(initialChartLogicalRange(12,1_200)).toEqual({from:0,to:17});
 		expect(initialChartLogicalRange(1,800)).toBeNull();
 		expect(initialChartLogicalRange(80,0)).toBeNull();
+	});
+
+	it('updates only the latest candle when a quote changes and starts there on append',()=>{
+		const previous:ChartCandle[]=[
+			{time:60,open:10,high:11,low:9,close:10.5,volume:1},
+			{time:120,open:10.5,high:12,low:10,close:11.5,volume:2},
+			{time:180,open:11.5,high:13,low:11,close:12.5,volume:3},
+		];
+		const changedLatest=[...previous.slice(0,-1),{...previous[2],high:14,close:13.5}];
+		const appended=[...previous,{time:240,open:12.5,high:14,low:12,close:13.5,volume:4}];
+
+		expect(chartCandleSyncPlan(previous,changedLatest)).toEqual({kind:'incremental',startIndex:2});
+		expect(chartCandleSyncPlan(previous,appended)).toEqual({kind:'incremental',startIndex:2});
+		expect(chartCandleSyncPlan(previous,previous)).toEqual({kind:'unchanged'});
+		expect(chartCandleSyncPlan(previous,[{...previous[0],close:10},...previous.slice(1)])).toEqual({kind:'replace'});
 	});
 
 	it('chooses price precision from the instrument and unmodified OHLC values',()=>{

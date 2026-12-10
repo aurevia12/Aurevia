@@ -1,7 +1,16 @@
 /** @type {import('next').NextConfig} */
-const supabaseUrl=process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseUrl=process.env.NEXT_PUBLIC_SUPABASE_URL||process.env.SUPABASE_URL;
 const development=process.env.NODE_ENV!=='production';
-const allowLocalE2eProvider=process.env.AUREVIA_E2E_ALLOW_HTTP_PROVIDER==='1';
+const isolatedE2e=(()=>{
+	try{
+		const databaseUrl=new URL(process.env.AUREVIA_E2E_DATABASE_URL||'');
+		const databaseName=decodeURIComponent(databaseUrl.pathname.replace(/^\/+/,''));
+		return ['postgresql:','postgres:'].includes(databaseUrl.protocol)
+			&&['localhost','127.0.0.1','::1'].includes(databaseUrl.hostname)
+			&&/_e2e$/i.test(databaseName);
+	}catch{return false}
+})();
+const allowLocalE2eProvider=isolatedE2e&&process.env.AUREVIA_E2E_ALLOW_HTTP_PROVIDER==='1';
 const remotePatterns=[];
 if(supabaseUrl){
 	const storageUrl=new URL(supabaseUrl);
@@ -12,7 +21,7 @@ const nextConfig={
 	turbopack:{root:process.cwd()},
 	distDir:process.env.AUREVIA_NEXT_DIST_DIR||'.next',
 	experimental:{agentUpgrade:'security',cpus:1},
-	...(remotePatterns.length?{images:{remotePatterns}}:{}),
+	...(remotePatterns.length||isolatedE2e?{images:{...remotePatterns.length?{remotePatterns}:{},...(isolatedE2e?{unoptimized:true}:{})}}:{}),
 	async headers(){
 		return [{
 			source:'/:path*',

@@ -7,7 +7,7 @@ import {
 	type IChartApi,type IPriceLine,type ISeriesApi,type UTCTimestamp,
 } from 'lightweight-charts';
 import {CHART_TIMEFRAMES,TIMEFRAMES,isExternalMarketDataSource,type MarketCandle,type MarketQuote,type TimeframeId} from '@/lib/live-market';
-import {chartIntervalSeconds,chartPricePrecision,initialChartLogicalRange,normalizeChartCandles,updateChartCandle,type ChartCandle} from '@/lib/chart-candles';
+import {chartCandleSyncPlan,chartIntervalSeconds,chartPricePrecision,initialChartLogicalRange,normalizeChartCandles,updateChartCandle,type ChartCandle} from '@/lib/chart-candles';
 import {readChartTheme} from '@/lib/chart-theme';
 import {getOrCreateDeviceId,readWorkspaceState,workspaceStorageKey,writeWorkspaceState} from '@/lib/workspace-persistence';
 import './live-price-chart.css';
@@ -577,7 +577,7 @@ export default function LivePriceChart({candles,quote,timeframe,interval,loading
 				:<div className="live-chart-readout-values"><span>{loading?'Loading chart…':unavailableMessage||'OHLC values unavailable'}</span></div>}
 		</div>
 		<div className="live-chart-plot">
-			<div className={`live-chart-canvas ${drawingEnabled?'is-drawing':''}`} style={isFullscreen?{minHeight:0,flex:1}:undefined} ref={host} aria-hidden={!chartHistoryAvailable||!displayCandles.length}/>
+			<div className={`live-chart-canvas ${drawingEnabled?'is-drawing':''}`} style={isFullscreen?{minHeight:0,flex:1}:undefined} ref={host} role={chartHistoryAvailable&&displayCandles.length?'region':undefined} aria-label={chartHistoryAvailable&&displayCandles.length?'Interactive live market candlestick and volume chart':undefined} aria-hidden={!chartHistoryAvailable||!displayCandles.length}/>
 			{!displayCandles.length&&<div className="live-chart-empty-state" role={error?'alert':'status'}>
 				<span>{loading?'Loading provider chart history…':quoteOnly&&quoteIsUsable?'OHLC history is unavailable; showing the latest verified quote only.':error||unavailableMessage||'No historical candles are available for this instrument and timeframe.'}</span>
 				{!loading&&onRetry&&<button type="button" onClick={onRetry}>Retry chart data</button>}
@@ -614,20 +614,14 @@ function candleSeriesThemeOptions(palette:ReturnType<typeof readChartTheme>){
 }
 
 function syncCandleSeries(series:CandleSeries,volume:ISeriesApi<'Histogram'>,previous:ChartCandle[],next:ChartCandle[],palette:ReturnType<typeof readChartTheme>){
-	if(!previous.length||next.length<previous.length){
+	const plan=chartCandleSyncPlan(previous,next);
+	if(plan.kind==='replace'){
 		series.setData(candleSeriesData(next));
 		volume.setData(volumeData(next,palette));
 		return;
 	}
-	let commonPrefix=0;
-	while(commonPrefix<previous.length&&commonPrefix<next.length&&sameCandle(previous[commonPrefix],next[commonPrefix]))commonPrefix++;
-	if(commonPrefix===next.length&&next.length===previous.length)return;
-	if(commonPrefix<previous.length-1){
-		series.setData(candleSeriesData(next));
-		volume.setData(volumeData(next,palette));
-		return;
-	}
-	for(let index=Math.max(0,commonPrefix-1);index<next.length;index++){
+	if(plan.kind==='unchanged')return;
+	for(let index=plan.startIndex;index<next.length;index++){
 		const candle=next[index];
 		series.update({time:candle.time as UTCTimestamp,open:candle.open,high:candle.high,low:candle.low,close:candle.close});
 		if(candle.volume===null){
@@ -639,10 +633,6 @@ function syncCandleSeries(series:CandleSeries,volume:ISeriesApi<'Histogram'>,pre
 			});
 		}
 	}
-}
-
-function sameCandle(left:ChartCandle,right:ChartCandle){
-	return left.time===right.time&&left.open===right.open&&left.high===right.high&&left.low===right.low&&left.close===right.close&&left.volume===right.volume;
 }
 
 function candleSeriesData(candles:ChartCandle[]){

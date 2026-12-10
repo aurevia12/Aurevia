@@ -181,6 +181,16 @@ export async function cleanup(db:PrismaClient,state:{userId:string;adminId:strin
 	await db.story.deleteMany({where:{createdById:{in:userIds}}});
 	await db.investmentOpportunity.deleteMany({where:{createdById:{in:userIds}}});
 	await db.auditLog.deleteMany({where:{OR:[{actorId:{in:userIds}},{entityId:{in:userIds}}]}});
+	if(state.instrumentIds.length){
+		const datasets=await db.day2MarketDataset.findMany({where:{instrumentId:{in:state.instrumentIds}},select:{sessionId:true}});
+		const sessionIds=[...new Set(datasets.map(dataset=>dataset.sessionId))];
+		if(sessionIds.length){
+			await db.day2ReplayControl.updateMany({where:{currentSessionId:{in:sessionIds}},data:{currentSessionId:null}});
+			await db.day2Order.deleteMany({where:{sessionId:{in:sessionIds}}});
+			await db.day2Position.deleteMany({where:{sessionId:{in:sessionIds}}});
+			await db.day2ReplaySession.deleteMany({where:{id:{in:sessionIds}}});
+		}
+	}
 	const accounts=await db.ledgerAccount.findMany({where:{userId:{in:userIds}},select:{id:true}});
 	const accountIds=accounts.map(account=>account.id);
 	if(accountIds.length){

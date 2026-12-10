@@ -22,7 +22,7 @@ export default function Providers({children,initialLocale,initialTheme,initialUs
   const pathname=usePathname();
   const isAuthenticationPage=['/login','/register','/admin/login','/forgot-password','/reset-password'].includes(pathname);
   const [queryClient]=useState(()=>new QueryClient({
-    defaultOptions:{queries:{retry:false,refetchOnWindowFocus:true,refetchOnReconnect:true}},
+    defaultOptions:{queries:{retry:false,staleTime:5_000,gcTime:5*60_000,refetchOnWindowFocus:true,refetchOnReconnect:true}},
   }));
 
   return <SessionProvider session={initialSession}>
@@ -35,7 +35,7 @@ export default function Providers({children,initialLocale,initialTheme,initialUs
             <LocaleProvider initialLocale={normalizeLocale(initialLocale)}>
               {children}
               <WorkspacePreferenceSync/>
-              {!isAuthenticationPage&&<PwaInstallPrompt/>}
+              <PwaInstallPrompt showInstallPrompt={!isAuthenticationPage}/>
               {!pathname.startsWith('/admin')&&<FloatingSupportChat/>}
             </LocaleProvider>
           </ThemeProvider>

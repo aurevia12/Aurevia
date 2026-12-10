@@ -10,7 +10,7 @@ test('sign-in experience remains responsive and exposes the existing account con
 	await expect(card.getByLabel('Password',{exact:true})).toBeVisible();
 	await expect(card.getByRole('checkbox',{name:'Remember my email on this device'})).toBeVisible();
 	await expect(card).toContainText('restored across browser restarts');
-	await expect(page.getByRole('link',{name:'Aurevia home'}).first()).toHaveAttribute('href','/');
+	await expect(page.getByRole('link',{name:'Aurevia EXCHANGE',exact:true}).first()).toHaveAttribute('href','/');
 	await expect(card.getByRole('link',{name:'Forgot password?'})).toHaveAttribute('href','/forgot-password');
 	await expect(card.getByRole('link',{name:'Create an account'})).toHaveAttribute('href','/register');
 
@@ -29,7 +29,7 @@ test('sign-in experience remains responsive and exposes the existing account con
 			expect(submitBounds.x+submitBounds.width,`sign-in button is clipped at ${width}px`).toBeLessThanOrEqual(cardBounds.x+cardBounds.width);
 		}
 	}
-	await page.getByRole('link',{name:'Aurevia home'}).first().click();
+	await page.getByRole('link',{name:'Aurevia EXCHANGE',exact:true}).first().click();
 	await expect(page).toHaveURL('/');
 });
 

@@ -40,13 +40,13 @@ export async function GET(request:Request,{params}:{params:Promise<{symbol:strin
 function historyFailureMessage(diagnostics?:MarketHistoryDiagnostics){
 	const failures=Object.values(diagnostics?.providers??{}).filter(item=>item?.status==='failed');
 	if(failures.some(item=>item?.httpStatus===401||item?.httpStatus===403)){
-		return 'Historical market data is unavailable because a configured provider rejected access. Please contact support.';
+		return 'External historical market data is unavailable because a configured provider rejected access. Please contact support.';
 	}
 	if(failures.some(item=>item?.reason==='rate_limited')){
-		return 'Historical market data is temporarily rate-limited. Please try again shortly.';
+		return 'External historical market data is temporarily rate-limited. Please try again shortly.';
 	}
 	if(failures.length&&failures.every(item=>item?.reason==='no_data')){
-		return 'No historical candles are available from the configured providers for this symbol and timeframe.';
+		return 'No external historical candles are available from the configured providers for this symbol and timeframe.';
 	}
-	return 'Historical market data is temporarily unavailable. Please try again shortly.';
+	return 'External historical market data is temporarily unavailable. Please try again shortly.';
 }

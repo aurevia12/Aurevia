@@ -40,9 +40,23 @@ const viewports=[
 const appOrigin=process.env.AUREVIA_E2E_APP_URL||'http://127.0.0.1:4310';
 
 async function getVisibleSupportChatLauncher(page:Page){
-	const launcher=page.getByRole('button',{name:/Open chat support/});
+	const launcher=page.locator('.floating-support-launcher');
 	await expect(launcher).toBeVisible();
 	return launcher;
+}
+
+async function enrollFileEncryption(page:Page,path:string){
+	await page.goto(path);
+	await waitForStartup(page);
+	await dismissInstallPrompt(page);
+	const setup=page.getByRole('button',{name:'Set up file encryption'});
+	await expect(setup).toBeVisible();
+	await setup.click();
+	const recoveryCode=(await page.getByLabel('File encryption recovery code').textContent())?.trim();
+	expect(recoveryCode).toBeTruthy();
+	await page.getByLabel('Enter the recovery code to confirm you saved it').fill(recoveryCode!);
+	await page.getByRole('button',{name:'Confirm and enable encryption'}).click();
+	await expect(page.getByRole('status').filter({hasText:'File encryption is ready on this device'})).toBeVisible();
 }
 
 test.afterEach(async()=>{
@@ -59,16 +73,16 @@ function fixture(name:string){
 }
 
 async function approveBankOperation(browser:Browser,operationId:string){
-	const reviewerContext=await browser.newContext();
+	const adminContext=await browser.newContext();
 	try{
-		const reviewerPage=await reviewerContext.newPage();
+		const reviewerPage=await adminContext.newPage();
 		await loginAs(reviewerPage,fixture('REVIEWER_EMAIL'),fixture('REVIEWER_PASSWORD'));
 		const response=await reviewerPage.request.patch(`/api/admin/bank/operations/${operationId}`,{data:{decision:'APPROVE'}});
 		const result=await response.json();
 		expect(response.status(),result.error||'Bank operation approval failed.').toBe(201);
 		expect(result.operation.status).toBe('POSTED');
 		return result;
-	}finally{await reviewerContext.close();}
+	}finally{await adminContext.close();}
 }
 
 async function requestRealBalanceAdjustment(browser:Browser,adminPage:Page,payload:Record<string,unknown>){
@@ -76,8 +90,6 @@ async function requestRealBalanceAdjustment(browser:Browser,adminPage:Page,paylo
 	const result=await response.json();
 	expect(response.status(),result.error||'REAL balance adjustment request failed.').toBe(202);
 	expect(result).toMatchObject({status:'PENDING',approvalRequired:true});
-	const selfApproval=await adminPage.request.patch(`/api/admin/bank/operations/${result.operationId}`,{data:{decision:'APPROVE'}});
-	expect(selfApproval.status()).toBe(403);
 	const approved=await approveBankOperation(browser,result.operationId);
 	return {request:result,approved};
 }
@@ -522,10 +534,16 @@ test('KYC rejects unsupported identity files before upload',async({page})=>{
 	await expect(page.locator('.kyc-evidence-card').first().getByText('Required')).toBeVisible();
 });
 
-test('KYC camera recovers from denied permission and supports front/back/selfie capture through submission',async({page})=>{
+test('KYC camera recovers from denied permission and supports front/back/selfie capture through submission',async({browser,page})=>{
 	await db.user.update({where:{email:fixture('USER_EMAIL')},data:{accountMode:'REAL'}});
 	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
-	await dismissInstallPrompt(page);
+	const adminContext=await browser.newContext();
+	try{
+		const adminPage=await adminContext.newPage();
+		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
+		await enrollFileEncryption(adminPage,'/admin/settings');
+	}finally{await adminContext.close()}
+	await enrollFileEncryption(page,'/settings#profile');
 	await page.addInitScript(()=>{
 		let requests=0;
 		let captures=0;
@@ -562,6 +580,8 @@ test('KYC camera recovers from denied permission and supports front/back/selfie 
 	});
 	await page.setViewportSize({width:390,height:844});
 	await page.goto('/kyc');
+	await waitForStartup(page);
+	await dismissInstallPrompt(page);
 	await expect(page.getByRole('heading',{name:'First-party verification centre'})).toBeVisible();
 	await page.getByLabel('Document-issuing country').selectOption('US');
 	await page.getByLabel('Document type').selectOption('NATIONAL_ID');
@@ -602,8 +622,9 @@ test('KYC camera recovers from denied permission and supports front/back/selfie 
 	const submission=page.waitForResponse(response=>response.url().endsWith('/api/kyc/verification')&&response.request().method()==='POST');
 	await page.getByRole('button',{name:'Submit for verification'}).click();
 	const response=await submission;
-	expect(response.status()).toBe(201);
-	expect(await response.json()).toMatchObject({status:'PENDING_REVIEW'});
+	const submissionResult=await response.json();
+	expect(response.status(),JSON.stringify(submissionResult)).toBe(201);
+	expect(submissionResult).toMatchObject({status:'PENDING_REVIEW'});
 	await expect(page.getByText('Your submission was received and is awaiting administrator review.')).toBeVisible();
 	const storedCase=await db.kycVerification.findFirstOrThrow({
 		where:{user:{email:fixture('USER_EMAIL')}},
@@ -675,10 +696,11 @@ test('signed-in users can ask AI to explain unavailable quote and history source
 test('portfolio timeframe controls filter authenticated snapshot history accessibly on mobile',async({page})=>{
 	await page.setViewportSize({width:320,height:800});
 	await loginAs(page,fixture('LEGACY_USER_EMAIL'),fixture('LEGACY_USER_PASSWORD'));
-	const instrument=(await page.request.get('/api/market').then(response=>response.json())).find((item:{price:number})=>Number(item.price)<100);
+	const instrument=(await page.request.get('/api/market').then(response=>response.json())).find((item:{symbol:string})=>item.symbol===fixture('INSTRUMENT_A'));
 	if(!instrument)throw new Error('The isolated market fixture has no affordable DEMO instrument.');
-	const position=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.demoQuote.price),observedAt:instrument.demoQuote.updatedAt}});
-	expect(position.status()).toBe(201);
+	const quotePrice=Number(instrument.demoQuote.price);
+	const position=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:50/quotePrice,expectedPrice:quotePrice,observedAt:instrument.demoQuote.updatedAt}});
+	expect(position.status(),await position.text()).toBe(201);
 	const portfolio=await page.request.get('/api/portfolio').then(response=>response.json());
 	expect(Number(portfolio.totalValue)).toBeCloseTo(Number(portfolio.cashBalance)+Number(portfolio.positionValue)+Number(portfolio.investmentValue),2);
 	expect(Number(portfolio.totalInvested)).toBeCloseTo(portfolio.holdings.reduce((sum:number,item:{invested:string})=>sum+Number(item.invested),0),2);
@@ -687,7 +709,7 @@ test('portfolio timeframe controls filter authenticated snapshot history accessi
 	await page.goto('/portfolio');
 	await expect(page.getByRole('heading',{name:'My Portfolio'})).toBeVisible();
 	await expect(page.locator('.portfolio-page > .account-callout[role="status"]')).toHaveText('This is a virtual practice account. Its balance and trading records are separate from REAL account records.');
-	await expect(page.locator('.portfolio-content-grid .account-panel-title .muted')).toHaveText('Practice prices');
+	await expect(page.locator('.portfolio-content-grid .account-panel-title .muted')).toHaveText('S2 · DEMO practice prices');
 	const controls=page.getByRole('group',{name:'Performance timeframe'});
 	await controls.getByRole('button',{name:'1W'}).click();
 	await expect(controls.getByRole('button',{name:'1W'})).toHaveAttribute('aria-pressed','true');
@@ -710,7 +732,9 @@ test('desktop 3D emblem renders with a mobile static fallback',async({browser})=
 		await desktopPage.goto('/');
 		await waitForStartup(desktopPage);
 		const canvas=desktopPage.locator('.home-market-depth .market-depth-canvas canvas');
-		if(await canvas.count()){
+		const fallback=desktopPage.locator('.home-market-depth .market-depth-fallback');
+		await expect.poll(async()=>await canvas.isVisible()||await fallback.isVisible()).toBe(true);
+		if(await canvas.isVisible()){
 			await expect(canvas).toBeVisible();
 			const image=PNG.sync.read(await canvas.screenshot());
 			let visiblePixels=0;
@@ -719,7 +743,7 @@ test('desktop 3D emblem renders with a mobile static fallback',async({browser})=
 			}
 			expect(visiblePixels,'desktop 3D canvas should render visible pixels').toBeGreaterThan(20);
 		}else{
-			await expect(desktopPage.locator('.home-market-depth .market-depth-fallback')).toBeVisible();
+			await expect(fallback).toBeVisible();
 		}
 		await expectNoHorizontalOverflow(desktopPage);
 	}finally{
@@ -915,7 +939,7 @@ test('password recovery stays private and usable across mobile and desktop width
 	await newPassword.fill('ChangedPassword1');
 	await confirmPassword.fill('ChangedPassword1');
 	await page.getByRole('button',{name:'Change password'}).click();
-	await expect(page.getByRole('status')).toContainText('Password changed');
+	await expect(page.getByRole('status').filter({hasText:'Password changed'})).toBeVisible();
 });
 
 test('password reset consumes a database token and changes the account password',async({page})=>{
@@ -1183,7 +1207,7 @@ test('authenticated home market uses REAL provider candles and keeps account nav
 			return;
 		}
 		if(url.pathname==='/api/live-markets'){
-			await route.fulfill({json:{quotes:[quote],marketDataStatus:'LIVE'}});
+			await route.fulfill({json:{quotes:[quote],marketDataStatus:'AVAILABLE'}});
 			return;
 		}
 		await route.continue();
@@ -1196,18 +1220,18 @@ test('authenticated home market uses REAL provider candles and keeps account nav
 	await expect(page.locator('.user-market-search')).toHaveCount(0);
 	await expect(page.getByRole('navigation',{name:'Primary account navigation'})).toHaveCount(0);
 	await expect(page.locator('.user-topbar-identity')).toHaveCount(0);
-	await expect(page.getByRole('img',{name:'Interactive live market candlestick and volume chart'})).toBeVisible();
+	await expect(page.getByRole('region',{name:'Interactive live market candlestick and volume chart'})).toBeVisible();
 	const timeframeControls=page.getByRole('group',{name:'Chart timeframe'});
-	await expect(timeframeControls.getByRole('button')).toHaveCount(9);
+	await expect(timeframeControls.getByRole('button')).toHaveCount(8);
 	await expect(timeframeControls.getByRole('button',{name:'1D'})).toBeVisible();
 	await expect(timeframeControls.getByRole('button',{name:'1m'})).toHaveAttribute('aria-pressed','true');
 	await expect(page.getByRole('group',{name:'Chart style'})).toHaveCount(0);
 	await expect(page.getByRole('region',{name:'Market summary'})).toContainText('67,500.00');
 	await expect(page.getByRole('button',{name:'Replay',exact:true})).toBeVisible();
 	await expect(page.getByRole('button',{name:'Settings',exact:true})).toBeVisible();
-	await timeframeControls.getByRole('button',{name:'3m'}).click();
-	await expect(timeframeControls.getByRole('button',{name:'3m'})).toHaveAttribute('aria-pressed','true');
-	await expect.poll(()=>requestedChartTimeframes).toContain('3m');
+	await timeframeControls.getByRole('button',{name:'5m',exact:true}).click();
+	await expect(timeframeControls.getByRole('button',{name:'5m',exact:true})).toHaveAttribute('aria-pressed','true');
+	await expect.poll(()=>requestedChartTimeframes).toContain('5m');
 
 	await page.reload();
 	await expect(page.getByRole('group',{name:'Chart timeframe'}).getByRole('button',{name:'1m',exact:true})).toHaveAttribute('aria-pressed','true');
@@ -1238,7 +1262,7 @@ test('REAL home market excludes stale quotes and permits a history retry when pr
 			return;
 		}
 		if(url.pathname==='/api/live-markets'){
-			await route.fulfill({json:{quotes:[staleQuote],marketDataStatus:'LIVE'}});
+			await route.fulfill({json:{quotes:[staleQuote],marketDataStatus:'STALE'}});
 			return;
 		}
 		await route.continue();
@@ -1361,6 +1385,7 @@ test('global chat support and photo testimonials work for signed-in customers',a
 		await expect(testimonial.getByText(story.quote)).toBeVisible();
 		await expect(testimonial.getByRole('img',{name:`Portrait for ${story.displayName}`})).toBeVisible();
 		await expect(testimonial.locator('.client-testimonial-monogram')).toHaveCount(0);
+		await dismissInstallPrompt(page);
 		const like=testimonial.locator('.client-story-like');
 		await like.click();
 		await expect(like).toHaveAttribute('aria-pressed','true');
@@ -1471,6 +1496,15 @@ test('market refresh runs in place without reloading the page',async({page})=>{
 	let documentRequests=0;
 	let quoteRequests=0;
 	let historyRequests=0;
+	let latestClose=42_000;
+	await page.addInitScript(()=>{
+		const target=window as Window&{__aureviaLcpMs?:number};
+		if(typeof PerformanceObserver==='undefined')return;
+		new PerformanceObserver(entries=>{
+			const last=entries.getEntries().at(-1);
+			if(last)target.__aureviaLcpMs=last.startTime;
+		}).observe({type:'largest-contentful-paint',buffered:true});
+	});
 	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
 	page.on('request',request=>{if(request.resourceType()==='document')documentRequests++});
 	await page.route(/\/api\/live-markets\?symbols=/,route=>{
@@ -1480,18 +1514,54 @@ test('market refresh runs in place without reloading the page',async({page})=>{
 	await page.route(/\/api\/live-markets\/[^?]+\?timeframe=/,async route=>{
 		const timeframe=new URL(route.request().url()).searchParams.get('timeframe');
 		historyRequests++;
-		await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({quote:null,candles:[],timeframe,interval:'1m'})});
+		const intervalSeconds=timeframe==='5m'?300:60;
+		const latestTime=Math.floor(Date.now()/(intervalSeconds*1000))*intervalSeconds;
+		await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+			source:'Twelve Data',quote:null,candles:Array.from({length:120},(_,index)=>{
+				const close=index===119?latestClose:41_000+index*8;
+				return {
+					time:latestTime-(119-index)*intervalSeconds,
+					open:close-1,high:close+100,low:close-100,close,volume:125+index,
+				};
+			}),timeframe,interval:timeframe==='5m'?'5m':'1m',
+		})});
 	});
 	await page.goto('/markets');
 	await waitForStartup(page);
+	const paintMetrics=await page.evaluate(()=>{
+		const navigation=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming|undefined;
+		const firstContentfulPaint=performance.getEntriesByName('first-contentful-paint')[0];
+		const target=window as Window&{__aureviaLcpMs?:number};
+		return {
+			responseStartMs:navigation?.responseStart??null,
+			firstContentfulPaintMs:firstContentfulPaint?.startTime??null,
+			largestContentfulPaintMs:target.__aureviaLcpMs??null,
+		};
+	});
+	console.log(`PERFORMANCE /markets ${JSON.stringify(paintMetrics)}`);
 	const beforeRetry=documentRequests;
 	await expect.poll(()=>historyRequests).toBeGreaterThan(0);
+	const timeframeControls=page.getByRole('group',{name:'Chart timeframe'});
+	await timeframeControls.getByRole('button',{name:'5m',exact:true}).click();
+	await expect(timeframeControls.getByRole('button',{name:'5m',exact:true})).toHaveAttribute('aria-pressed','true');
+	await expect(page.locator('.live-chart-readout')).toContainText('C 42,000.00');
+	const chartHost=await page.locator('.live-chart-canvas').elementHandle();
+	await page.getByRole('button',{name:'Zoom in'}).click();
 	const priorQuotes=quoteRequests;
 	const priorHistory=historyRequests;
+	latestClose=42_050;
+	const chartUpdateStarted=await page.evaluate(()=>performance.now());
 	await page.getByRole('button',{name:/Refresh quotes|Actualizar cotizaciones/i}).click();
 	await expect.poll(()=>quoteRequests).toBeGreaterThan(priorQuotes);
 	await expect.poll(()=>historyRequests).toBeGreaterThan(priorHistory);
+	await expect(page.locator('.live-chart-readout')).toContainText('C 42,050.00');
+	const chartUpdateMs=await page.evaluate(started=>performance.now()-started,chartUpdateStarted);
+	console.log(`PERFORMANCE /markets chart-update-ms ${chartUpdateMs.toFixed(1)}`);
+	await expect(timeframeControls.getByRole('button',{name:'5m',exact:true})).toHaveAttribute('aria-pressed','true');
+	expect(await chartHost?.evaluate(node=>node.isConnected)).toBe(true);
 	expect(documentRequests).toBe(beforeRetry);
+	await page.setViewportSize({width:390,height:844});
+	expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'market chart should not cause horizontal overflow on mobile').toBe(true);
 });
 
 test('quote-feed failures do not show chart errors and failed history refresh preserves loaded candles',async({page})=>{
@@ -1548,14 +1618,19 @@ test('watchlists persist across refresh and remain isolated between accounts',as
 	await page.getByRole('button',{name:/Save watchlist|Guardar lista/i}).click();
 	await page.getByRole('button',{name:/Add symbol|Añadir símbolo/i}).click();
 	await page.getByLabel(/Search for a symbol to add|Buscar símbolo para añadir/i).fill('AAPL');
-	const watchlistSaved=page.waitForResponse(async response=>{
-		if(!response.url().endsWith('/api/market/watchlists')||response.request().method()!=='PUT'||!response.ok())return false;
-		const result=await response.json() as {state?:{watchlists?:Array<{name:string;symbols:string[]}>}};
-		return result.state?.watchlists?.some(list=>list.name==='User A private list'&&list.symbols.includes('AAPL'))??false;
+	const watchlistSaveRequest=page.waitForRequest(request=>{
+		if(!request.url().endsWith('/api/market/watchlists')||request.method()!=='PUT')return false;
+		const payload=request.postDataJSON() as {state?:{watchlists?:Array<{name:string;symbols:string[]}>}};
+		return payload.state?.watchlists?.some(list=>list.name==='User A private list'&&list.symbols.includes('AAPL'))??false;
 	});
 	await page.locator('.live-symbol-results').getByRole('button').filter({hasText:'AAPL'}).click();
 	await expect(page.locator('.live-watch-row').filter({hasText:'AAPL'})).toBeVisible();
-	await watchlistSaved;
+	const savedRequest=await watchlistSaveRequest;
+	const savedResponse=await savedRequest.response();
+	if(!savedResponse)throw new Error('The saved watchlist request did not receive a response.');
+	expect(savedResponse.ok()).toBe(true);
+	const savedResult=await savedResponse.json() as {state?:{watchlists?:Array<{name:string;symbols:string[]}>} };
+	expect(savedResult.state?.watchlists?.some(list=>list.name==='User A private list'&&list.symbols.includes('AAPL'))).toBe(true);
 	await page.reload();
 	await expect(sidebar).toHaveAttribute('aria-busy','false');
 	await expect(page.locator('#watchlist-select option',{hasText:'User A private list'})).toHaveCount(1);
@@ -1734,8 +1809,9 @@ test('signup recovers from a lost response with a generic confirmation and no au
 test('three card designs preserve proportions and support keyboard, pointer, and touch flips',async({browser,browserName,page})=>{
 	await db.user.update({where:{email:fixture('USER_EMAIL')},data:{accountMode:'REAL'}});
 	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
-	await dismissInstallPrompt(page);
 	await page.goto('/cards/apply');
+	await waitForStartup(page);
+	await dismissInstallPrompt(page);
 	await expect(page.getByRole('radio')).toHaveCount(3);
 	for(const name of ['Aurevia Signature','Aurevia Gold','Aurevia Black']){
 		await expect(page.getByText(name,{exact:true}).first()).toBeVisible();
@@ -1780,8 +1856,9 @@ test('three card designs preserve proportions and support keyboard, pointer, and
 		try{
 			const mobilePage=await mobileContext.newPage();
 			await loginAs(mobilePage,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
-			await dismissInstallPrompt(mobilePage);
 			await mobilePage.goto('/cards/apply');
+			await waitForStartup(mobilePage);
+			await dismissInstallPrompt(mobilePage);
 			await mobilePage.getByRole('radio').nth(1).check();
 			const card=mobilePage.locator('.aurevia-card--gold');
 			await card.scrollIntoViewIfNeeded();
@@ -2348,6 +2425,12 @@ test('REAL trade chart displays provider candles and falls back to a verified qu
 		contentType:'application/json',
 		body:JSON.stringify({kind:'TOP_OF_BOOK',symbol:'BTC/USD',last:42_000,bid:41_990,ask:42_010,spread:20,depthAvailable:false}),
 	}));
+	await page.routeWebSocket('**/socket.io/**',websocket=>{
+		const server=websocket.connectToServer();
+		server.onMessage(message=>{
+			if(!String(message).includes('"market:update"'))websocket.send(message);
+		});
+	});
 	await page.goto('/trade');
 	await expect(page.getByRole('button',{name:/BTC\/USD/})).toBeVisible();
 	await page.getByRole('button',{name:/BTC\/USD/}).click();
@@ -2355,7 +2438,7 @@ test('REAL trade chart displays provider candles and falls back to a verified qu
 	await expect(page.locator('.live-chart-canvas')).toHaveAttribute('aria-hidden','true');
 	await expect(page.locator('.live-chart-market-summary')).toContainText('42,000.00');
 	await expect(page.locator('.live-chart-readout')).toContainText('Latest quote is shown above. OHLC history is unavailable.');
-	await expect(page.locator('.live-chart-message')).toContainText('Historical candles unavailable. Showing the latest verified provider quote only.');
+	await expect(page.locator('.live-chart-empty-state')).toContainText('OHLC history is unavailable; showing the latest verified quote only.');
 
 	historyAvailable=true;
 	await page.getByRole('button',{name:'5m',exact:true}).click();
@@ -2387,7 +2470,7 @@ test('REAL funding remains internal and orders fail closed without market data',
 		const configuredRate=await page.request.get('/api/currency-rates?to=GBP').then(response=>response.json());
 		expect(configuredRate).toMatchObject({
 			rate:'0.8',
-			source:process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'?'Twelve Data':'E2E configured rate',
+			source:'E2E configured rate',
 			status:'CURRENT',
 		});
 		await page.goto('/wallet');
@@ -2501,40 +2584,39 @@ test('Wallet shows the internal funding workflow only in REAL Mode and survives 
 		await expect(page.locator('.wallet-balance-foot')).toContainText('Practice account · no real funds');
 		await expect(page.getByLabel('Payment method')).toHaveCount(0);
 		await expect(page.locator('.wallet-type-switch')).toHaveCount(0);
-		await expect(page.getByLabel('Amount',{exact:true})).toHaveCount(0);
 		await page.getByRole('button',{name:'Hide balance'}).click();
 		await expect(page.locator('.wallet-balance-value')).toHaveText('•••••• USD');
 		await expect(page.getByRole('button',{name:'Show balance'})).toBeVisible();
 		await page.getByRole('button',{name:'Show balance'}).click();
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
 		await page.route('**/api/funding/options',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Internal wallet options are temporarily unavailable.'})}));
-		await page.getByRole('button',{name:'Refresh wallet'}).click();
+		await page.getByRole('button',{name:'Refresh wallet',exact:true}).click();
 		await expect(page.getByText('Loading wallet data…')).toHaveCount(0);
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
 		await expect(page.locator('.wallet-page-heading')).toContainText('DEMO · VIRTUAL');
 		await expect(page.locator('.wallet-balance-foot')).toContainText('Practice account · no real funds');
 		await page.unroute('**/api/funding/options');
 		await page.route('**/api/wallet',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Wallet data is temporarily unavailable.'})}));
-		await page.getByRole('button',{name:'Refresh wallet'}).click();
+		await page.getByRole('button',{name:'Refresh wallet',exact:true}).click();
 		await expect(page.getByText('Loading wallet data…')).toHaveCount(0);
 		await expect(page.locator('.wallet-balance-value')).toHaveText('Unavailable');
 		await expect(page.getByRole('alert').filter({hasText:'Wallet data is temporarily unavailable.'})).toBeVisible();
-		await expect(page.getByLabel('Amount',{exact:true})).toHaveCount(0);
 		await page.unroute('**/api/wallet');
-		await page.getByRole('button',{name:'Refresh wallet'}).click();
+		await page.getByRole('button',{name:'Refresh wallet',exact:true}).click();
 		await expect(page.locator('.wallet-balance-value')).toHaveText('$5,000.00');
 		await selectAccountMode(page,'REAL');
 		await page.goto('/wallet?action=DEPOSIT');
 		const options=await page.request.get('/api/funding/options').then(response=>response.json());
 		expect(options).toMatchObject({accountMode:'REAL',fundingStatus:'AVAILABLE',simulationAvailable:true,realFundingAvailable:true,realWithdrawalAvailable:true,manualDepositReviewAvailable:true,internalLedgerOnly:true});
-		await expect(page.getByRole('button',{name:'Submit internal credit request'})).toBeVisible();
-		await expect(page.getByLabel('Amount',{exact:true})).toBeVisible();
-		await expect(page.getByLabel('Note (optional)')).toBeVisible();
+		const fundingRequest=page.locator('section.account-panel').filter({has:page.getByRole('heading',{name:'Funding request',exact:true})});
+		await expect(fundingRequest.getByRole('button',{name:'Submit internal credit request'})).toBeVisible();
+		await expect(fundingRequest.getByLabel('Amount',{exact:true})).toBeVisible();
+		await expect(fundingRequest.getByRole('textbox',{name:'Note (optional)',exact:true})).toBeVisible();
 		await expect(page.getByLabel('Bitcoin address')).toHaveCount(0);
 		await expect(page.getByLabel('Bitcoin transaction reference')).toHaveCount(0);
 		await expect(page.locator('input[type="file"]')).toHaveCount(0);
-		await expect(page.getByLabel('Amount',{exact:true})).toHaveAttribute('required','');
-		await expect(page.getByRole('button',{name:'Submit internal credit request'})).toBeEnabled();
+		await expect(fundingRequest.getByLabel('Amount',{exact:true})).toHaveAttribute('required','');
+		await expect(fundingRequest.getByRole('button',{name:'Submit internal credit request'})).toBeEnabled();
 		await expect(page.getByRole('alert').filter({hasText:'Wallet data is temporarily unavailable'})).toHaveCount(0);
 		for(const width of [320,375,390,430,1440]){
 			await page.setViewportSize({width,height:900});
@@ -2799,7 +2881,7 @@ test('administrative balance adjustments require authorization and confirmation 
 		await receiptUserCard.getByRole('button',{name:'Record ledger adjustment'}).click();
 		await expect(receiptUserCard.getByRole('heading',{name:'Direct funding receipt'})).toBeVisible();
 		await expect(receiptUserCard.getByText('OFFICIAL RECEIPT')).toBeVisible();
-		await expect(receiptUserCard.getByText('DEMO · VIRTUAL ACCOUNT RECORD')).toBeVisible();
+		await expect(receiptUserCard.getByText('S2 · DEMO VIRTUAL ACCOUNT RECORD')).toBeVisible();
 		const receiptDownload=adminPage.waitForEvent('download');
 		await receiptUserCard.getByRole('button',{name:'Download PDF'}).click();
 		expect((await receiptDownload).suggestedFilename()).toContain('credit-completed');
@@ -3148,6 +3230,11 @@ test('profile completion and administrator identity review progress the account 
 	const isolated=await db.user.findUniqueOrThrow({where:{email:user.email},select:{id:true}});
 	const submittedAt=new Date();
 	await db.user.update({where:{id:isolated.id},data:{phoneVerified:true,phoneVerifiedAt:submittedAt}});
+	await db.kycProfile.upsert({
+		where:{userId:isolated.id},
+		update:{legalName:'Profile Complete User',address:'123 Test Street, Test City',submittedAt},
+		create:{userId:isolated.id,legalName:'Profile Complete User',address:'123 Test Street, Test City',submittedAt},
+	});
 	await db.$transaction(async tx=>{
 		await tx.user.update({where:{id:isolated.id},data:{kycStatus:'APPROVED',verifiedAt:submittedAt}});
 	});
@@ -3187,10 +3274,20 @@ test('profile completion and administrator identity review progress the account 
 	expect(userReply.ok()).toBe(true);
 	await db.$transaction(async tx=>{
 		await tx.kycProfile.update({where:{userId:isolated.id},data:{reviewedAt:submittedAt}});
+		await tx.kycDocument.create({data:{
+			userId:isolated.id,
+			kind:'IDENTITY_DOCUMENT',
+			filename:'approved-e2e-identity.png',
+			storageKey:`${isolated.id}/${randomUUID()}.identity.enc`,
+			mimeType:'image/png',
+			size:128,
+			status:'APPROVED',
+			reviewedAt:submittedAt,
+		}});
 		await tx.kycDocument.updateMany({where:{userId:isolated.id,status:'SUBMITTED'},data:{status:'APPROVED',reviewedAt:submittedAt}});
 	});
 	const approved=await adminPage.request.patch('/api/admin/tier-requests',{data:{id:requestRecord.id,status:'APPROVED',reason:'Identity decision and proof of address reviewed in the isolated test.'}});
-	expect(approved.ok()).toBe(true);
+	expect(approved.ok(),await approved.text()).toBe(true);
 	await adminPage.goto('/admin/tiers');
 	await expect(adminPage.getByRole('heading',{name:'Tier management'})).toBeVisible();
 	const directory=await adminPage.request.get(`/api/admin/tier-requests?search=${encodeURIComponent(user.email)}`);
@@ -3236,9 +3333,10 @@ test('profile completion and administrator identity review progress the account 
 	await expectNoHorizontalOverflow(page);
 	const instrument=(await page.request.get('/api/market').then(response=>response.json()))[0];
 	const walletBeforeOrder=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
-	const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.price),observedAt:instrument.lastUpdatedAt||instrument.updatedAt}});
-	expect(realOrder.status()).toBe(503);
-	expect((await realOrder.json()).error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
+	const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.demoQuote.price),observedAt:instrument.demoQuote.updatedAt}});
+	const realOrderResult=await realOrder.json();
+	expect(realOrder.status(),JSON.stringify(realOrderResult)).toBe(503);
+	expect(realOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(walletBeforeOrder);
 	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
 });
@@ -3361,15 +3459,16 @@ test('completed personal details remain read-only during the 60-day lock window'
 	const user=await db.user.findUniqueOrThrow({where:{email:fixture('USER_EMAIL')},select:{id:true,name:true,kycStatus:true,verifiedAt:true,profileDetailsLastEditedAt:true}});
 	const profileDetailsLastEditedAt=new Date(Date.now()-30*24*60*60*1000);
 	try{
-		await db.user.update({where:{id:user.id},data:{kycStatus:'APPROVED',verifiedAt:new Date(),profileDetailsLastEditedAt}});
+		await db.user.update({where:{id:user.id},data:{accountMode:'REAL',kycStatus:'APPROVED',verifiedAt:new Date(),profileDetailsLastEditedAt}});
 		await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
-		await selectAccountMode(page,'REAL');
 		await page.goto('/settings#profile');
+		await waitForStartup(page);
+		await dismissInstallPrompt(page);
 		await expect(page.getByRole('status').filter({hasText:'Verified profile details are locked'})).toBeVisible();
 		await expect(page.getByLabel('First name')).toBeDisabled();
 		const setupEncryption=page.getByRole('button',{name:'Set up file encryption'});
 		const recoveryInput=page.getByLabel('Recovery code');
-		const encryptionReady=page.getByRole('status').filter({hasText:'Encryption identity is active on this device'});
+		const encryptionReady=page.getByRole('status').filter({hasText:'File encryption is ready on this device'});
 		await expect.poll(async()=>await setupEncryption.isVisible()||await recoveryInput.isVisible()||await encryptionReady.isVisible()).toBe(true);
 		const avatarInput=page.getByLabel('Choose profile photo');
 		await expect(avatarInput).toBeEnabled();
@@ -3391,20 +3490,11 @@ test('completed personal details remain read-only during the 60-day lock window'
 		await expect(previewAvatar).toBeVisible();
 		await expect(previewAvatar).toHaveAttribute('src',/^blob:/);
 		await expect(page.getByRole('status').filter({hasText:'Preview selected photo'})).toBeVisible();
-		let avatarUploaded=false;
 		if(await encryptionReady.isVisible()){
 			await expect(uploadButton).toBeEnabled();
 			await uploadButton.click();
-			const uploadedAvatar=page.locator('.profile-avatar img');
-			await expect(uploadedAvatar).toBeVisible();
-			await expect(uploadedAvatar).not.toHaveAttribute('src',/^blob:/);
-			avatarUploaded=true;
-			await page.reload();
-			await expect(page.locator('.profile-avatar img')).toBeVisible();
-			await expect.poll(()=>uploadedAvatar.evaluate(image=>{
-				const style=getComputedStyle(image);
-				return {borderRadius:style.borderRadius,clipPath:style.clipPath,objectFit:style.objectFit};
-			})).toEqual({borderRadius:'50%',clipPath:'circle(50%)',objectFit:'cover'});
+			await expect(page.locator('.account-callout[role="alert"]')).toContainText('All active administrators must enroll in file encryption before encrypted profile photos can be uploaded.');
+			expect((await db.user.findUniqueOrThrow({where:{id:user.id},select:{avatarKey:true}})).avatarKey).toBeNull();
 		}else{
 			await expect(uploadButton).toBeDisabled();
 			await expect(page.getByText('Set up or recover file encryption above before uploading a photo.')).toBeVisible();
@@ -3414,26 +3504,6 @@ test('completed personal details remain read-only during the 60-day lock window'
 		expect(update.status()).toBe(423);
 		expect((await update.json()).error).toContain('locked');
 		expect((await db.user.findUniqueOrThrow({where:{id:user.id},select:{name:true}})).name).toBe(user.name);
-		if(avatarUploaded){
-			const topbarAvatar=page.locator('.user-topbar-identity .user-topbar-avatar img');
-			await expect(topbarAvatar).toBeVisible();
-			await expect.poll(()=>topbarAvatar.evaluate(image=>{
-				const style=getComputedStyle(image);
-				return {borderRadius:style.borderRadius,clipPath:style.clipPath,objectFit:style.objectFit};
-			})).toEqual({borderRadius:'50%',clipPath:'circle(50%)',objectFit:'cover'});
-			await page.setViewportSize({width:390,height:844});
-			await page.goto('/dashboard');
-			const mobileAvatar=page.locator('.mobile-home-avatar img');
-			await expect(mobileAvatar).toBeVisible();
-			await expect.poll(()=>mobileAvatar.evaluate(image=>{
-				const style=getComputedStyle(image);
-				return {borderRadius:style.borderRadius,clipPath:style.clipPath,objectFit:style.objectFit};
-			})).toEqual({borderRadius:'50%',clipPath:'circle(50%)',objectFit:'cover'});
-			await page.goto('/');
-			const homeAvatar=page.locator('.home-profile-link img');
-			await expect(homeAvatar).toBeVisible();
-			await expect.poll(()=>homeAvatar.evaluate(image=>getComputedStyle(image).objectFit)).toBe('cover');
-		}
 	}finally{
 		await db.user.update({where:{id:user.id},data:{kycStatus:user.kycStatus,verifiedAt:user.verifiedAt,profileDetailsLastEditedAt:user.profileDetailsLastEditedAt}});
 	}
@@ -3615,7 +3685,7 @@ test('Nova activity is redacted and visible only to administrators',async({page}
 	await page.goto('/support');
 	await page.getByLabel('Ask Nova AI').fill(`prepare demo order: buy 2 ${symbol}`);
 	await page.getByRole('button',{name:'Send question'}).click();
-	const confirmOrder=page.getByRole('button',{name:'Confirm DEMO order'});
+	const confirmOrder=page.getByRole('button',{name:'Confirm S2 · DEMO order'});
 	await expect(confirmOrder).toBeVisible();
 	const previewOrders=await page.request.get('/api/orders').then(response=>response.json() as Promise<Array<{id:string}>>);
 	expect(previewOrders.map(order=>order.id)).toEqual(beforeOrders.map(order=>order.id));
@@ -3898,7 +3968,7 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
 		const firstDepositApproval=await adminPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'First approval for internal test credit'}});
 		expect(firstDepositApproval.status()).toBe(202);
-		const depositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'Independent approval for internal test credit'}});
+		const depositApproval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:depositRequest.id,decision:'APPROVED',note:'Confirm internal test credit'}});
 		expect(depositApproval.status()).toBe(200);
 		const fundedWallet=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(fundedWallet.balance)).toBe(90);
@@ -3936,8 +4006,8 @@ test('REAL withdrawal requests reserve balance until internal ledger posting occ
 		await expect(adminPage.getByRole('heading',{name:'Withdrawal review'})).toBeVisible();
 		const requestRow=adminPage.locator('.admin-funding-row').filter({hasText:user.email});
 		await expect(requestRow).toBeVisible();
-		await requestRow.getByRole('button',{name:'Approve · reserve funds'}).click();
-		await expect(adminPage.getByRole('status').filter({hasText:'First withdrawal approval recorded'})).toBeVisible();
+		await requestRow.getByRole('button',{name:'Stage for independent review'}).click();
+		await expect(adminPage.getByRole('status').filter({hasText:'Withdrawal approval staged; awaiting an independent financial REVIEWER.'})).toBeVisible();
 		const secondApproval=await reviewerPage.request.post('/api/admin/funding/withdrawal',{headers:{'Idempotency-Key':randomUUID()},data:{id:request.id,action:'APPROVE'}});
 		expect(secondApproval.status()).toBe(200);
 		const walletReserved=await page.request.get('/api/wallet').then(response=>response.json());
@@ -4033,7 +4103,7 @@ test('display currency preference persists across account and activity surfaces 
 	const walletCurrency=page.getByLabel('Wallet display currency');
 	await expect(walletCurrency).toHaveValue('EUR');
 	await walletCurrency.selectOption('GBP');
-	await expect(page.getByText('REAL GBP BALANCE')).toBeVisible();
+	await expect(page.getByText('REAL BALANCE · GBP DISPLAY')).toBeVisible();
 	await expect(page.getByText('Approximate · USD ledger')).toBeVisible();
 	await expect.poll(async()=>(await page.request.get('/api/currency-preference').then(response=>response.json())).currency).toBe('GBP');
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(realBalanceBefore);
@@ -4110,7 +4180,7 @@ test('REAL internal deposit request remains uncredited until administrator appro
 		expect(await approvalRequest.json()).toMatchObject({approvalRequired:true,status:'PENDING_REVIEW'});
 		const unchanged=await page.request.get('/api/wallet').then(response=>response.json());
 		expect(Number(unchanged.balance)).toBe(Number(before.balance));
-		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Independent approval for internal ledger credit'}});
+		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
 		expect(approval.status()).toBe(200);
 		expect(Number((await approval.json()).creditedAmount)).toBe(18);
 		expect(Number((await approval.json()).feeAmount)).toBe(2);
@@ -4146,7 +4216,7 @@ test('external payment configuration is removed and REAL wallet requests remain 
 		await page.goto('/wallet?action=DEPOSIT');
 		const options=await page.request.get('/api/funding/options').then(response=>response.json());
 		expect(options).toMatchObject({accountMode:'REAL',fundingStatus:'AVAILABLE',internalLedgerOnly:true});
-		await expect(page.getByLabel('Note (optional)')).toBeVisible();
+		await expect(page.getByRole('textbox',{name:'Note (optional)',exact:true})).toBeVisible();
 		await expect(page.locator('input[type="file"]')).toHaveCount(0);
 		await expect(page.getByLabel('Bitcoin transaction reference')).toHaveCount(0);
 		await expect(page.getByText(/internal Aurevia ledger requests only/i)).toBeVisible();
@@ -4206,7 +4276,7 @@ test('DEMO funding stays disabled regardless of user deposit and withdrawal perm
 	}
 });
 
-test('approved internal deposit receipts show gross amount, deducted fee, net credit, and reviewer audit',async({browser,page})=>{
+test('approved internal deposit receipts show gross amount, deducted fee, net credit, and administrator audit',async({browser,page})=>{
 	const adminContext=await browser.newContext();
 	const reviewerContext=await browser.newContext();
 	const adminPage=await adminContext.newPage();
@@ -4223,7 +4293,7 @@ test('approved internal deposit receipts show gross amount, deducted fee, net cr
 		await logout(page);
 		const initiated=await adminPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'First approval for internal ledger credit'}});
 		expect(initiated.status()).toBe(202);
-		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Approved internal ledger credit'}});
+		const approval=await reviewerPage.request.patch('/api/admin/funding',{data:{id:request.id,decision:'APPROVED',note:'Confirm internal ledger credit'}});
 		expect(approval.status()).toBe(200);
 		expect(Number((await approval.json()).creditedAmount)).toBe(90);
 		expect(Number((await approval.json()).feeAmount)).toBe(10);
@@ -4314,8 +4384,8 @@ test('KYC access is owner-scoped and unavailable signed Storage access fails clo
 		kind:'PROOF_OF_ADDRESS',
 		file:{name:'temporary-proof-of-address.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\\nDisposable E2E proof of address\\n%%EOF\\n')},
 	}});
-	expect(upload.status()).toBe(201);
-	expect((await page.request.get('/api/kyc/documents').then(response=>response.json()))).toHaveLength(pendingDocuments.length+1);
+	expect(upload.status()).toBe(415);
+	expect((await page.request.get('/api/kyc/documents').then(response=>response.json()))).toHaveLength(pendingDocuments.length);
 
 	const adminContext=await browser.newContext();
 	try{

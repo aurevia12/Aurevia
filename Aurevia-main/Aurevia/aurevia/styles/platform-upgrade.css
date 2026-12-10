@@ -438,3 +438,256 @@ button.bg-gold {
 		grid-template-columns: 5rem 1fr 3rem;
 	}
 }
+
+/* ---------- Compact responsive account typography ---------- */
+:root {
+	--type-page-title: clamp(1.55rem, 2.4vw, 2rem);
+	--type-section-title: 1.125rem;
+	--type-body: 0.875rem;
+	--type-label: 0.8125rem;
+	--type-caption: 0.75rem;
+	--type-body-line-height: 1.55;
+}
+
+.account-page .account-heading h1,
+.wallet-page-heading h1,
+.portfolio-heading h1,
+.user-dashboard-page .user-dashboard-welcome h1,
+.live-market-page .live-market-heading h1 {
+	font-size: var(--type-page-title);
+	line-height: 1.2;
+}
+html[data-theme-name] .admin-scope.account-page .account-heading h1 {
+	font-size: var(--type-page-title);
+	line-height: 1.2;
+}
+.account-page .card h2,
+.account-page > section > div > h2,
+.wallet-section-heading h2,
+.user-dashboard-page .user-dashboard-panel-heading h2,
+.live-market-page .live-section-title h2 {
+	font-size: var(--type-section-title);
+	line-height: 1.35;
+}
+.account-page .card > p.text-sm,
+.account-page .card > div > p.text-sm {
+	font-size: var(--type-body);
+	line-height: var(--type-body-line-height);
+}
+.account-page .account-label {
+	font-size: var(--type-label);
+	line-height: 1.45;
+}
+.account-page .account-kicker {
+	font-size: 0.6875rem;
+	line-height: 1.4;
+}
+
+/* ---------- Customer and administrator bank history ---------- */
+.bank-history-filters,
+.admin-bank-history-filters {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 0.65rem;
+	align-items: end;
+}
+.bank-history-search,
+.admin-bank-history-search {
+	grid-column: span 2;
+}
+.bank-history-filter-actions {
+	display: flex;
+	gap: 0.5rem;
+}
+.bank-history-filter-actions .btn {
+	flex: 1;
+}
+.bank-history-desktop,
+.admin-bank-history-desktop {
+	display: block;
+}
+.bank-history-mobile,
+.admin-bank-history-mobile {
+	display: none;
+}
+.bank-history-mobile-row,
+.admin-bank-history-mobile-row {
+	display: grid;
+	gap: 0.55rem;
+	min-width: 0;
+	padding: 0.9rem;
+	border: 1px solid var(--upgrade-border);
+	border-radius: 0.8rem;
+	background: color-mix(in srgb, var(--upgrade-surface) 86%, transparent);
+}
+.bank-history-mobile-row + .bank-history-mobile-row,
+.admin-bank-history-mobile-row + .admin-bank-history-mobile-row {
+	margin-top: 0.6rem;
+}
+.bank-history-mobile-top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.45rem;
+}
+.bank-history-mobile-row b,
+.bank-history-mobile-row code,
+.bank-history-mobile-row time,
+.admin-bank-history-mobile-row b,
+.admin-bank-history-mobile-row code,
+.admin-bank-history-mobile-row p,
+.admin-bank-history-mobile-row small {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.bank-history-mobile-row code,
+.admin-bank-history-mobile-row code {
+	color: var(--color-muted);
+	font-size: var(--type-caption);
+}
+.bank-history-mobile-row time,
+.admin-bank-history-mobile-row time,
+.admin-bank-history-mobile-row small {
+	color: var(--color-muted);
+	font-size: var(--type-caption);
+	line-height: 1.45;
+}
+.bank-history-mobile-row dl,
+.admin-bank-history-mobile-row dl {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.55rem;
+	margin: 0;
+}
+.bank-history-mobile-row dl div,
+.admin-bank-history-mobile-row dl div {
+	min-width: 0;
+	padding: 0.55rem;
+	border-radius: 0.6rem;
+	background: rgba(255, 255, 255, 0.035);
+}
+.bank-history-mobile-row dt,
+.admin-bank-history-mobile-row dt {
+	color: var(--color-muted);
+	font-size: var(--type-caption);
+}
+.bank-history-mobile-row dd,
+.admin-bank-history-mobile-row dd {
+	margin: 0.2rem 0 0;
+	font-size: var(--type-label);
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+.bank-history-empty {
+	display: grid;
+	justify-items: start;
+	gap: 0.45rem;
+	padding: 1rem;
+	border: 1px dashed var(--upgrade-border);
+	border-radius: 0.8rem;
+}
+.bank-history-empty p {
+	margin: 0;
+	color: var(--color-muted);
+	font-size: var(--type-body);
+	line-height: var(--type-body-line-height);
+}
+.bank-status {
+	display: inline-flex;
+	align-items: center;
+	width: fit-content;
+	padding: 0.22rem 0.5rem;
+	border: 1px solid currentColor;
+	border-radius: 999px;
+	font-size: var(--type-caption);
+	font-weight: 650;
+	line-height: 1.35;
+	white-space: nowrap;
+}
+.bank-status--completed,
+.bank-status--posted,
+.bank-status--approved {
+	color: var(--upgrade-profit);
+}
+.bank-status--pending,
+.bank-status--processing {
+	color: #e7c56e;
+}
+.bank-status--reversed,
+.bank-status--rejected,
+.bank-status--failed {
+	color: var(--upgrade-loss);
+}
+.bank-direction {
+	font-size: var(--type-label);
+	font-weight: 650;
+}
+.bank-direction.is-credit {
+	color: var(--upgrade-profit);
+}
+.bank-direction.is-debit {
+	color: #f0a3a3;
+}
+.financial-review-card {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-top: 0.85rem;
+	padding: 1rem;
+}
+.financial-review-card h2 {
+	margin: 0.45rem 0 0;
+	font-size: var(--type-section-title);
+}
+.financial-review-card p {
+	margin: 0.35rem 0;
+	font-size: var(--type-body);
+	line-height: var(--type-body-line-height);
+}
+.financial-review-card small {
+	color: var(--color-muted);
+	font-size: var(--type-caption);
+}
+.financial-review-actions {
+	display: grid;
+	gap: 0.65rem;
+	width: min(100%, 30rem);
+}
+
+@media (max-width: 900px) {
+	.bank-history-filters,
+	.admin-bank-history-filters {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.bank-history-search,
+	.admin-bank-history-search {
+		grid-column: 1 / -1;
+	}
+}
+@media (max-width: 640px) {
+	.bank-history-desktop,
+	.admin-bank-history-desktop {
+		display: none;
+	}
+	.bank-history-mobile,
+	.admin-bank-history-mobile {
+		display: block;
+	}
+	.bank-history-filters,
+	.admin-bank-history-filters {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.bank-history-search,
+	.admin-bank-history-search {
+		grid-column: auto;
+	}
+	.bank-history-filter-actions {
+		grid-column: 1 / -1;
+	}
+	.financial-review-card {
+		align-items: stretch;
+	}
+}

@@ -27,6 +27,7 @@ export async function promoteApprovedKycCaseToTierThree(
 		validateTierThreeApproval({
 			profileComplete:profileRequirements.profileComplete,
 			kycStatus:user.kycStatus,
+			approvedIdentityDocument:caseDocuments.filter(document=>document.kind==='IDENTITY_DOCUMENT').length,
 			approvedProofOfAddress,
 			addressProvided:Boolean(user.kyc?.address?.trim()),
 		});
