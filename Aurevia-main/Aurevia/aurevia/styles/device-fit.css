@@ -8,6 +8,7 @@
 html {
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
+	height: 100%;
 	/* Prevent horizontal bounce on some mobile browsers */
 	overflow-x: hidden;
 	width: 100%;
@@ -17,11 +18,31 @@ body {
 	overflow-x: hidden;
 	width: 100%;
 	max-width: 100vw;
+	min-height: 100%;
 	/* dvh with vh fallback for older browsers */
 	min-height: 100vh;
 	min-height: 100dvh;
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
+}
+
+html,
+body,
+button,
+[role='button'],
+a {
+	overscroll-behavior-x: none;
+}
+
+button,
+[role='button'],
+a.btn,
+.btn,
+input,
+select,
+textarea {
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
 }
 
 * {

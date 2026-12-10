@@ -29,6 +29,16 @@ describe('cross-browser CSS fallbacks',()=>{
   });
 
   it('bumps the static service worker cache for Safari updates',()=>{
-    expect(read('public/sw.js')).toContain("CACHE_NAME='aurevia-static-v6'");
+    expect(read('public/sw.js')).toContain("CACHE_NAME='aurevia-static-v7'");
+  });
+
+  it('includes global viewport and touch fallbacks for all browsers',()=>{
+    const css=read('styles/device-fit.css');
+    expect(css).toContain('text-size-adjust');
+    expect(css).toContain('touch-action');
+    expect(css).toContain('min-height: 100dvh');
+    expect(css).toContain('100vh');
+    expect(read('app/experience.css')).toContain('100vh');
+    expect(read('app/experience.css')).toContain('100dvh');
   });
 });

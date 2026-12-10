@@ -968,7 +968,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
 .client-stories-page-heading .client-story-verified-views{margin-top:10px}
 .floating-support-launcher:active,.floating-support-header:active{cursor:grabbing}
 .floating-support-launcher svg:first-child{color:color-mix(in srgb,var(--color-gold) 65%,white)}
-.floating-support-panel{position:relative;z-index:19;display:flex;max-height:min(560px,calc(100dvh - 24px));flex-direction:column;overflow:hidden;border:1px solid rgba(212,175,55,.35);border-radius:8px;background:var(--color-ink);box-shadow:0 18px 56px rgba(0,0,0,.58);color:var(--color-text-primary)}
+.floating-support-panel{position:relative;z-index:19;display:flex;max-height:min(560px,calc(100vh - 24px));max-height:min(560px,calc(100dvh - 24px));flex-direction:column;overflow:hidden;border:1px solid rgba(212,175,55,.35);border-radius:8px;background:var(--color-ink);box-shadow:0 18px 56px rgba(0,0,0,.58);color:var(--color-text-primary)}
 .floating-support-header{display:flex;min-height:62px;flex:none;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid rgba(255,255,255,.09);background:#0e1b14;touch-action:none;cursor:grab}
 .floating-support-header>div{display:grid;min-width:0;flex:1;gap:3px}
 .floating-support-header b{font-size:13px}
@@ -997,7 +997,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,su
 .floating-support-notice,.floating-support-error{margin:0;padding:8px 12px;font-size:11px;line-height:1.45}
 .floating-support-notice{color:#a7d5b1}
 .floating-support-error{color:#f0aaaa}
-@media(max-width:480px){.floating-support-panel{max-height:min(560px,calc(100dvh - 24px))}}
+@media(max-width:480px){.floating-support-panel{max-height:min(560px,calc(100vh - 24px));max-height:min(560px,calc(100dvh - 24px))}}
 @media(prefers-reduced-motion:reduce){.floating-support-launcher{transition:none}}
 .nova-input-row{display:grid;grid-template-columns:minmax(0,1fr) 42px;gap:8px}
 .nova-input-row button{display:grid;place-items:center}
