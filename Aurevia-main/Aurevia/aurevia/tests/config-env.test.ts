@@ -461,6 +461,23 @@ describe('canonical environment configuration',()=>{
     expect(getServerConfiguration({}).marketData.configured).toBe(false);
   });
 
+  it('keeps Alpaca credentials server-only and makes feed selection explicit',()=>{
+    const privateSource={
+      ALPACA_API_KEY:'alpaca-private-key',
+      ALPACA_API_SECRET:'alpaca-private-secret',
+      ALPACA_DATA_FEED:'sip',
+    };
+    const config=getServerConfiguration(privateSource);
+    expect(config.marketData).toMatchObject({
+      configured:true,alpacaApiKey:'alpaca-private-key',alpacaApiSecret:'alpaca-private-secret',alpacaDataFeed:'sip',
+    });
+    expect(configurationSummary(config).marketDataProviders).toMatchObject({alpacaConfigured:true,alpacaDataFeed:'sip'});
+    const publicConfig=JSON.stringify(getPublicConfiguration(privateSource));
+    expect(publicConfig).not.toContain('alpaca-private-key');
+    expect(publicConfig).not.toContain('alpaca-private-secret');
+    expect(getServerConfiguration({...privateSource,ALPACA_DATA_FEED:'invalid'}).marketData.alpacaDataFeed).toBe('iex');
+  });
+
   it('accepts only the official secure Twelve Data WebSocket endpoint',()=>{
     expect(getServerConfiguration({TWELVE_DATA_WS_URL:'wss://ws.twelvedata.com'}).marketData.twelveDataWebSocketUrlValid).toBe(true);
     const invalid=getServerConfiguration({TWELVE_DATA_WS_URL:'wss://attacker.example'});

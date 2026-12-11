@@ -7,6 +7,7 @@ import {tickMarkets} from './lib/market';
 import {AVAILABLE_MARKET_ASSETS,isExternalMarketDataSource} from './lib/live-market';
 import {getMarketQuoteWithFallback,getAdditionalMarketProviderKeys} from './lib/market-data-service';
 import {startTwelveDataPriceStream} from './lib/market-data/twelve-data-stream';
+import {startAlpacaPriceStream} from './lib/market-data/alpaca-stream';
 import {configurationSummary,getServerConfiguration} from './lib/config/env';
 import {logAkedlyReadiness} from './lib/akedly';
 import {settleMaturedSimulatedInvestments} from './lib/demo-investment-settlement';
@@ -81,6 +82,7 @@ async function startServer(){
 
   let appReady=false;
   let stopTwelveDataStream:(()=>void)|undefined;
+  let stopAlpacaStream:(()=>void)|undefined;
   const http=createServer((req,res)=>{
     if(!appReady){
       res.writeHead(503,{'Retry-After':'1'}).end('Service starting');
@@ -174,6 +176,17 @@ async function startServer(){
           }]),
         });
       }
+      if(marketData.alpacaApiKey&&marketData.alpacaApiSecret){
+        stopAlpacaStream=startAlpacaPriceStream({
+          apiKey:marketData.alpacaApiKey,
+          apiSecret:marketData.alpacaApiSecret,
+          feed:marketData.alpacaDataFeed,
+          onPrice:tick=>io.emit('market:update',[{
+            symbol:tick.symbol,price:tick.price,bid:tick.bid,ask:tick.ask,
+            change:0,changePercent:0,changeKnown:false,source:tick.source,dataMode:'LIVE',lastUpdatedAt:tick.updatedAt,
+          }]),
+        });
+      }
       scheduleNextTick(0);
       scheduleNextLiveMarketTick(0);
     }catch(error){
@@ -186,7 +199,7 @@ async function startServer(){
     console.error(error.code==='EADDRINUSE'?'Configured HTTP port is already in use':'HTTP server failed to start');
     process.exit(1);
   });
-  http.once('close',()=>stopTwelveDataStream?.());
+  http.once('close',()=>{stopTwelveDataStream?.();stopAlpacaStream?.()});
 
   http.listen(port,'0.0.0.0',()=>{
     console.log(`Aurevia Exchange HTTP server listening on 0.0.0.0:${port}`);

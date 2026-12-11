@@ -693,15 +693,45 @@ export async function getFreeMarketQuote(symbol:string,providers:FreeMarketProvi
 		()=>quoteStooq(symbol),
 	];
 	let staleQuote:FreeQuote|null=null;
-	for (const attempt of attempts) {
-		try {
-			const quote = await attempt();
-			if(!quote)continue;
-			if(!quote.isStale)return quote;
-			if(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))staleQuote=quote;
-		} catch { /* next */ }
-	}
-	return staleQuote;
+	return new Promise(resolve=>{
+		let nextIndex=0;
+		let active=0;
+		let settled=false;
+		let fallbackTimer:ReturnType<typeof setTimeout>|undefined;
+		const finish=(quote:FreeQuote|null)=>{
+			if(settled)return;
+			settled=true;
+			if(fallbackTimer!==undefined)clearTimeout(fallbackTimer);
+			resolve(quote);
+		};
+		const startNext=()=>{
+			if(settled)return;
+			if(fallbackTimer!==undefined){
+				clearTimeout(fallbackTimer);
+				fallbackTimer=undefined;
+			}
+			if(nextIndex>=attempts.length){
+				if(active===0)finish(staleQuote);
+				return;
+			}
+			const attempt=attempts[nextIndex++];
+			active++;
+			void Promise.resolve().then(attempt).then(quote=>{
+				if(quote&&!quote.isStale){
+					finish(quote);
+					return;
+				}
+				if(quote&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt)))staleQuote=quote;
+			},()=>{}).finally(()=>{
+				active--;
+				startNext();
+			});
+			if(nextIndex<attempts.length){
+				fallbackTimer=setTimeout(startNext,200);
+			}
+		};
+		startNext();
+	});
 }
 
 export async function getFreeMarketQuotes(symbols:string[],providers:FreeMarketProviderConfig={}):Promise<Map<string,FreeQuote>>{

@@ -30,7 +30,7 @@ export default function ProfileAvatar({className='',size=40,alt='',previewUrl}:{
 					objectUrl=result.objectUrl?result.url:'';
 					setUrl(result.url);
 				}else if(result.objectUrl)URL.revokeObjectURL(result.url);
-			}catch(error){
+			}catch{
 				// A missing or temporarily unavailable private photo has a
 				// first-class fallback; it is not an application exception.
 				if(active&&!controller.signal.aborted){if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl='';setUrl('')}

@@ -8,17 +8,23 @@ type ProviderStatus={
 	checkedAt:string;
 	internalSimulation:{simulationEngine:ServiceStatus;accountLedger:ServiceStatus;adminAuthorization:ServiceStatus;simulatedTradeExecution:ServiceStatus;simulatedDepositsAndWithdrawals:ServiceStatus;simulatedInvestmentSettlement:ServiceStatus};
 	marketData:{
-		status:string;provider:string;apiAuthenticationStatus:string;lastSuccessfulRequestAt:string|null;lastDataAt:string|null;freshness:string;
+		status:string;provider:string;apiAuthenticationStatus:string;lastSuccessfulRequestAt:string|null;lastDataAt:string|null;freshness:string;failoverCount:number;
 		rateLimitErrors:number;providerErrors:number;errorCode:string|null;capabilities:string[];usedForOrderExecution:false;
 		historicalData:{status:string;symbol:string;timeframe:string;provider:string|null};
 		anomalies?:Array<{kind:string;symbol:string;timeframe?:string;preferredSource:string;selectedSource:string;differencePercent:number;occurredAt:string}>;
-		providers:Array<{id:string;name:string;status:string;configured:boolean;capabilities:string[];responseTimeMs?:number|null;lastSuccessfulRequestAt?:string|null;rateLimitErrors?:number;errorCode?:string}>;
+		providers:Array<{
+			id:string;name:string;status:string;dataStatus:string;configured:boolean;categories:string[];capabilities:string[];
+			feed?:string;responseTimeMs?:number|null;lastSuccessfulRequestAt?:string|null;lastDataAt?:string|null;rateLimitErrors?:number;errorCode?:string;
+			websocketHealth?:{status:string;feed:string;stockStatus:string;cryptoStatus:string;latestQuoteTimestamp:string|null;lastConnectedAt:string|null;lastMessageAt:string|null;lastFailureReason:string|null;reconnectCount:number};
+		}>;
 	};
 	identity:{status:string;adminReviewAvailable:ServiceStatus;externalVerification:'DISABLED'};
 };
 type ProviderDiagnosis={summary:string;issues:Array<{providerId:string;category:string;diagnosis:string;recommendation:string}>};
 
-const statusClass=(status:string)=>['AVAILABLE','CONFIGURED','HEALTHY','CONNECTED','AUTHENTICATED'].includes(status)?'text-profit':['DISABLED','NOT_CONFIGURED','NOT_CHECKED'].includes(status)?'muted':'text-loss';
+const statusClass=(status:string)=>['AVAILABLE','CONFIGURED','HEALTHY','CONNECTED','AUTHENTICATED','LIVE','FRESH','SUBSCRIBED'].includes(status)?'text-profit':
+	['DELAYED','CONNECTING','UNKNOWN'].includes(status)?'text-amber-300':
+	['DISABLED','NOT_CONFIGURED','NOT_CHECKED'].includes(status)?'muted':'text-loss';
 
 export default function AdminProvidersPanel(){
 	const [data,setData]=useState<ProviderStatus|null>(null);
@@ -65,10 +71,15 @@ export default function AdminProvidersPanel(){
 				<p className="mt-2 text-sm">Primary provider: <b>{data.marketData.provider}</b></p>
 				<p className="text-sm">Connection: <b className={statusClass(data.marketData.status)}>{data.marketData.status}</b></p>
 				<p className="text-sm">API authentication: <b className={statusClass(data.marketData.apiAuthenticationStatus)}>{data.marketData.apiAuthenticationStatus}</b></p>
-				{data.marketData.providers.filter(provider=>provider.configured).map(provider=><p className="text-sm" key={provider.id}>{provider.name}: <b className={statusClass(provider.status)}>{provider.status}</b> · {provider.responseTimeMs===null||provider.responseTimeMs===undefined?'No latency sample':`${provider.responseTimeMs} ms`} · Last success {provider.lastSuccessfulRequestAt?new Date(provider.lastSuccessfulRequestAt).toLocaleString():'none'} · Rate limits {provider.rateLimitErrors??0}{provider.errorCode?` · ${provider.errorCode}`:''}</p>)}
+				{data.marketData.providers.map(provider=><div className="mt-2 border-t border-white/10 pt-2 text-sm" key={provider.id}>
+					<p><b>{provider.name}</b> · REST <b className={statusClass(provider.status)}>{provider.status}</b> · Data <b className={statusClass(provider.dataStatus)}>{provider.dataStatus}</b> · {provider.responseTimeMs===null||provider.responseTimeMs===undefined?'No latency sample':`${provider.responseTimeMs} ms`}</p>
+					<p className="text-xs muted">Assets: {provider.categories.join(', ')} · Auth: {provider.configured?(provider.status==='CONNECTED'||provider.status==='STALE_DATA'?'authenticated':'configured; not verified'):'not configured'} · Latest quote: {provider.lastDataAt?new Date(provider.lastDataAt).toLocaleString():'none'} · Last success: {provider.lastSuccessfulRequestAt?new Date(provider.lastSuccessfulRequestAt).toLocaleString():'none'} · Rate limits: {provider.rateLimitErrors??0}{provider.errorCode?` · Last failure: ${provider.errorCode}`:''}</p>
+					{provider.id==='alpaca'&&<p className="text-xs text-amber-300">Stock feed: {provider.feed??provider.websocketHealth?.feed.toUpperCase()??'IEX'}. IEX is exchange-specific, not consolidated US coverage; Alpaca stock execution requires an entitled SIP feed.</p>}
+					{provider.websocketHealth&&<p className="text-xs muted">WebSocket: <b className={statusClass(provider.websocketHealth.status)}>{provider.websocketHealth.status}</b> ({provider.websocketHealth.feed.toUpperCase()} feed) · Stocks {provider.websocketHealth.stockStatus} · Crypto {provider.websocketHealth.cryptoStatus} · Latest stream quote: {provider.websocketHealth.latestQuoteTimestamp?new Date(provider.websocketHealth.latestQuoteTimestamp).toLocaleString():'none'} · Reconnects {provider.websocketHealth.reconnectCount}{provider.websocketHealth.lastFailureReason?` · ${provider.websocketHealth.lastFailureReason}`:''}</p>}
+				</div>)}
 				<p className="mt-2 text-sm">Last successful request: {data.marketData.lastSuccessfulRequestAt?new Date(data.marketData.lastSuccessfulRequestAt).toLocaleString():'None'}</p>
 				<p className="text-sm">Latest data timestamp: {data.marketData.lastDataAt?new Date(data.marketData.lastDataAt).toLocaleString():'None'}</p>
-				<p className="text-sm">Data freshness: <b className={statusClass(data.marketData.freshness)}>{data.marketData.freshness}</b></p>
+				<p className="text-sm">Data freshness: <b className={statusClass(data.marketData.freshness)}>{data.marketData.freshness}</b> · Automatic failovers: {data.marketData.failoverCount}</p>
 				<p className="text-sm">Rate-limit errors: <b>{data.marketData.rateLimitErrors}</b> · Provider errors: <b>{data.marketData.providerErrors}</b></p>
 				{data.marketData.errorCode&&<p className="mt-2 text-xs text-loss">Provider diagnostic: {data.marketData.errorCode}</p>}
 				<p className="mt-2 text-sm">Chart candles (AAPL, 1d): <b className={statusClass(data.marketData.historicalData.status)}>{data.marketData.historicalData.status}</b></p>

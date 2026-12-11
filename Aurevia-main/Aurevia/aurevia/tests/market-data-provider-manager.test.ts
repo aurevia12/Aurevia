@@ -62,6 +62,74 @@ describe('market-data provider selection and readiness',()=>{
 		expect(JSON.stringify(quote)).not.toContain('twelve-working-key');
 	});
 
+	it('uses Alpaca when Twelve Data is absent and sends credentials only in authentication headers',async()=>{
+		const key='alpaca-market-key';
+		const secret='alpaca-market-secret';
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({symbol:'AAPL',quote:{
+			S:'AAPL',bp:192.4,ap:192.6,t:new Date().toISOString(),
+		}}),{status:200}));
+		vi.stubGlobal('fetch',fetcher);
+
+		const quote=await getConfiguredMarketQuote(getMarketAsset('AAPL')!,{
+			twelveDataApiKey:'',twelveDataBaseUrl:'https://api.twelvedata.com',
+			alpacaApiKey:key,alpacaApiSecret:secret,alpacaDataFeed:'sip',productionLicenseConfirmed:false,
+		},{requireExecutable:true});
+
+		expect(quote).toMatchObject({source:'Alpaca',price:192.5,bid:192.4,ask:192.6,providerFeed:'SIP'});
+		expect(String(fetcher.mock.calls[0][0])).toContain('feed=sip');
+		expect(String(fetcher.mock.calls[0][0])).not.toContain(key);
+		expect(String(fetcher.mock.calls[0][0])).not.toContain(secret);
+		expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({
+			'APCA-API-KEY-ID':key,'APCA-API-SECRET-KEY':secret,
+		});
+	});
+
+	it('keeps IEX stock quotes display-only instead of treating them as consolidated execution data',async()=>{
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({symbol:'AAPL',quote:{
+			S:'AAPL',bp:192.4,ap:192.6,t:new Date().toISOString(),
+		}}),{status:200}));
+		vi.stubGlobal('fetch',fetcher);
+		const keys={
+			twelveDataApiKey:'',twelveDataBaseUrl:'https://api.twelvedata.com',
+			alpacaApiKey:'iex-alpaca-key',alpacaApiSecret:'iex-alpaca-secret',
+			alpacaDataFeed:'iex' as const,productionLicenseConfirmed:false,
+		};
+
+		await expect(getConfiguredMarketQuote(getMarketAsset('AAPL')!,keys))
+			.resolves.toMatchObject({source:'Alpaca',providerFeed:'IEX'});
+		await expect(getConfiguredMarketQuote(getMarketAsset('AAPL')!,keys,{requireExecutable:true}))
+			.resolves.toBeNull();
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it('starts Alpaca failover before waiting for a stalled Twelve Data request',async()=>{
+		let resolveTwelve!:(response:Response)=>void;
+		const fetcher=vi.fn((input:RequestInfo|URL)=>{
+			if(String(input).includes('api.twelvedata.com')){
+				return new Promise<Response>(resolve=>{resolveTwelve=resolve});
+			}
+			return Promise.resolve(new Response(JSON.stringify({symbol:'AAPL',quote:{
+				S:'AAPL',bp:192.4,ap:192.6,t:new Date().toISOString(),
+			}}),{status:200}));
+		});
+		vi.stubGlobal('fetch',fetcher);
+		vi.useFakeTimers();
+		const result=getConfiguredMarketQuote(getMarketAsset('AAPL')!,{
+			twelveDataApiKey:'slow-twelve-key',twelveDataBaseUrl:'https://api.twelvedata.com',
+			alpacaApiKey:'available-alpaca-key',alpacaApiSecret:'available-alpaca-secret',
+			alpacaDataFeed:'iex',productionLicenseConfirmed:false,
+		});
+
+		expect(fetcher).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(250);
+		await expect(result).resolves.toMatchObject({source:'Alpaca',price:192.5});
+		resolveTwelve(new Response(JSON.stringify({
+			close:'192.5',previous_close:'190',change:'2.5',percent_change:'1.3158',
+			timestamp:Math.floor(Date.now()/1000),bid:'192.4',ask:'192.6',
+		}),{status:200}));
+		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
 	it('keeps in-flight quote deduplication after the result-cache TTL elapses',async()=>{
 		const key='twelve-inflight-quote-cache-key';
 		let resolveFetch!:(response:Response)=>void;
@@ -264,7 +332,7 @@ describe('market-data provider selection and readiness',()=>{
 		});
 		const twelveData=readiness.find(provider=>provider.id==='twelveData');
 
-		expect(readiness).toHaveLength(5);
+		expect(readiness).toHaveLength(6);
 		expect(readiness.filter(provider=>provider.configured)).toHaveLength(1);
 		expect(twelveData).toMatchObject({configured:true,status:'STALE_DATA'});
 		expect(twelveData?.responseTimeMs).toEqual(expect.any(Number));

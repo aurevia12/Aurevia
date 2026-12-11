@@ -5,10 +5,12 @@ import type {LiveMarketAsset,MarketCandle,MarketQuote,TimeframeId} from '@/lib/l
 import {TIMEFRAMES} from '@/lib/live-market';
 import {TwelveDataMarketProvider} from '@/lib/providers/twelve-data-market-data';
 import type {TwelveDataIndicator} from '@/lib/providers/twelve-data-market-data';
+import {AlpacaMarketDataProvider} from '@/lib/providers/alpaca-market-data';
 import {AlphaVantageMarketProvider,BinanceMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,MassiveMarketProvider,supportsBinanceHistoryAsset,supportsMassiveHistoryAsset} from '@/lib/providers/fallback-market-data';
 import {MarketProviderHttpError} from '@/lib/providers/market-data-http';
 import {aggregateChartCandles,chartIntervalSeconds,normalizeChartCandles} from '@/lib/chart-candles';
 import {getLatestTwelveDataPrice} from '@/lib/market-data/twelve-data-stream';
+import {getAlpacaStreamHealth,getLatestAlpacaPrice} from '@/lib/market-data/alpaca-stream';
 import {getFreeMarketHistory,getFreeMarketTopOfBook,getMassiveProviderDiagnostic} from '@/lib/free-market-quotes';
 
 export type MarketProviderKeys={
@@ -25,9 +27,12 @@ export type MarketProviderKeys={
 	finnhubApiKey?:string;
 	alphaVantageApiKey?:string;
 	fmpApiKey?:string;
+	alpacaApiKey?:string;
+	alpacaApiSecret?:string;
+	alpacaDataFeed?:'iex'|'sip';
 };
 
-type ProviderId='massive'|'twelveData'|'finnhub'|'alphaVantage'|'fmp'|'binance'|'yahoo';
+type ProviderId='massive'|'twelveData'|'alpaca'|'finnhub'|'alphaVantage'|'fmp'|'binance'|'yahoo';
 type ProviderState={
 	fingerprint:string;
 	status:'CONNECTED'|'STALE_DATA'|'ERROR';
@@ -41,6 +46,7 @@ type ProviderState={
 	providerErrors:number;
 	httpStatus?:number;
 };
+let providerFailoverCount=0;
 type CachedHistory={candles:MarketCandle[];source:string;exchange:string|null;freshUntil:number};
 export type MarketHistoryRange={start:Date;end:Date;completedOnly?:boolean};
 type ProviderAnomaly={
@@ -67,9 +73,10 @@ type Adapter={
 	search?:(query:string,limit:number)=>Promise<unknown[]>;
 	getIndicator?:(symbol:string,indicator:TwelveDataIndicator,interval:string,outputsize:number)=>Promise<unknown>;
 	getMarketState?:()=>Promise<unknown[]>;
+	feed?:string;
 };
 
-const providerHealth=new LRUCache<ProviderId,ProviderState>({max:7,ttl:10*60_000});
+const providerHealth=new LRUCache<ProviderId,ProviderState>({max:8,ttl:10*60_000});
 const symbolFailures=new LRUCache<string,true>({max:2_000,ttl:10*60_000});
 const staleQuoteCooldowns=new LRUCache<string,true>({max:500,ttl:30_000});
 const quoteCache=new LRUCache<string,MarketQuote>({max:400,ttl:30_000});
@@ -83,6 +90,7 @@ const pendingHistoryRequests=new Map<string,Promise<CachedHistory>>();
 const searchCache=new LRUCache<string,Promise<unknown[]>>({max:100,ttl:60*60_000});
 const indicatorCache=new LRUCache<string,Promise<unknown>>({max:200,ttl:5*60_000});
 const marketStateCache=new LRUCache<string,Promise<unknown[]>>({max:1,ttl:60_000});
+const maximumQuoteAgeMs=30_000;
 const isolatedTwelveDataMock=(()=>{
 	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK!=='1'||!process.env.AUREVIA_E2E_DATABASE_URL)return false;
 	try{
@@ -99,6 +107,7 @@ export function isIsolatedTwelveDataMockEnvironment(){
 	return isolatedTwelveDataMock;
 }
 const limiters={
+	alpaca:new Bottleneck({maxConcurrent:2,minTime:100,highWater:8,strategy:Bottleneck.strategy.OVERFLOW}),
 	massive:new Bottleneck({maxConcurrent:1,minTime:1_000,highWater:8,strategy:Bottleneck.strategy.OVERFLOW}),
 	twelveData:new Bottleneck({
 		maxConcurrent:isolatedTwelveDataMock?20:1,
@@ -162,6 +171,17 @@ function adapters(keys:MarketProviderKeys):Adapter[]{
 			},
 			getHistory:(asset:LiveMarketAsset,from:string,to:string,interval:string)=>
 				new MassiveMarketProvider({apiKey:keys.massiveApiKey!,baseUrl:keys.massiveApiBaseUrl}).getHistory(asset,from,to,interval),
+		}]:[]),
+		...(keys.alpacaApiKey&&keys.alpacaApiSecret?[{
+			id:'alpaca' as const,name:'Alpaca',key:`${keys.alpacaApiKey}:${keys.alpacaApiSecret}:${keys.alpacaDataFeed??'iex'}`,
+			categories:['STOCK','CRYPTO'] as const,feed:(keys.alpacaDataFeed??'iex').toUpperCase(),
+			historyIntervals:['1m','5m','15m','30m','1h'],
+			getQuote:(asset:LiveMarketAsset)=>new AlpacaMarketDataProvider({
+				apiKey:keys.alpacaApiKey!,apiSecret:keys.alpacaApiSecret!,feed:keys.alpacaDataFeed??'iex',
+			}).getQuote(asset),
+			getHistory:(asset:LiveMarketAsset,from:string,to:string,interval:string)=>new AlpacaMarketDataProvider({
+				apiKey:keys.alpacaApiKey!,apiSecret:keys.alpacaApiSecret!,feed:keys.alpacaDataFeed??'iex',
+			}).getHistory(asset,from,to,interval),
 		}]:[]),
 		...(keys.twelveDataApiKey?[{
 			id:'twelveData' as const,name:'Twelve Data',key:keys.twelveDataApiKey,baseUrl:keys.twelveDataBaseUrl,
@@ -274,7 +294,13 @@ function isValidQuote(quote:MarketQuote,asset:LiveMarketAsset){
 }
 
 function isFreshQuote(quote:MarketQuote,asset:LiveMarketAsset){
-	return isValidQuote(quote,asset)&&Date.now()-Date.parse(quote.updatedAt)<=5*60_000;
+	const age=Date.now()-Date.parse(quote.updatedAt);
+	return isValidQuote(quote,asset)&&age>=-5_000&&age<=maximumQuoteAgeMs;
+}
+
+function hasValidTopOfBook(quote:MarketQuote){
+	return typeof quote.bid==='number'&&Number.isFinite(quote.bid)&&quote.bid>0&&
+		typeof quote.ask==='number'&&Number.isFinite(quote.ask)&&quote.ask>=quote.bid;
 }
 
 function recordQuoteObservation(asset:LiveMarketAsset,quote:MarketQuote){
@@ -329,6 +355,10 @@ export function getRecentMarketProviderAnomalies(){
 	return providerAnomalies.filter(anomaly=>Date.parse(anomaly.occurredAt)>=cutoff);
 }
 
+export function getMarketProviderFailoverCount(){
+	return providerFailoverCount;
+}
+
 function isSymbolCircuitOpen(adapter:Adapter,operation:'quote'|'history',asset:LiveMarketAsset){
 	return symbolFailures.has(symbolFailureKey(adapter,operation,asset));
 }
@@ -379,15 +409,23 @@ async function attempt<T>(
 	}
 }
 
-export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:MarketProviderKeys):Promise<MarketQuote|null>{
+export async function getConfiguredMarketQuote(
+	asset:LiveMarketAsset,keys:MarketProviderKeys,options:{requireExecutable?:boolean}={},
+):Promise<MarketQuote|null>{
 	const candidates=adapters(keys).filter(adapter=>
 		(adapter.id!=='twelveData'||process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed)&&
+		(!asset.exchange||adapter.supportsExchange)&&
+		!(options.requireExecutable&&adapter.id==='alpaca'&&asset.type==='STOCK'&&(keys.alpacaDataFeed??'iex')!=='sip')&&
 		(adapter.quoteCategories??adapter.categories).includes(asset.type)&&adapter.getQuote,
-	);
+	).sort((left,right)=>{
+		const priority:ProviderId[]=['twelveData','alpaca','finnhub','fmp','alphaVantage','massive','binance','yahoo'];
+		return priority.indexOf(left.id)-priority.indexOf(right.id);
+	});
 	if(!candidates.length)return null;
 	if(keys.twelveDataApiKey&&(process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed)){
 		const tick=getLatestTwelveDataPrice(asset);
-		if(tick&&Date.now()-Date.parse(tick.updatedAt)<=5*60_000){
+		if(tick&&Date.now()-Date.parse(tick.updatedAt)<=maximumQuoteAgeMs&&(!options.requireExecutable||
+			typeof tick.bid==='number'&&tick.bid>0&&typeof tick.ask==='number'&&tick.ask>=tick.bid)){
 			const quote:MarketQuote={
 			asset,price:tick.price,bid:tick.bid,ask:tick.ask,change:0,changePercent:0,changeKnown:false,
 			marketStatus:'UNKNOWN',previousClose:null,open:null,volume:tick.volume,dayLow:null,dayHigh:null,
@@ -398,56 +436,115 @@ export async function getConfiguredMarketQuote(asset:LiveMarketAsset,keys:Market
 			return quote;
 		}
 	}
+	if(keys.alpacaApiKey&&keys.alpacaApiSecret){
+		const tick=getLatestAlpacaPrice(asset);
+		if(tick&&(!options.requireExecutable||tick.bid>0&&tick.ask>=tick.bid&&
+			(asset.type!=='STOCK'||tick.feed==='sip'))){
+			const quote:MarketQuote={
+				asset,price:tick.price,bid:tick.bid,ask:tick.ask,
+				providerFeed:tick.feed==='crypto'?'US':tick.feed.toUpperCase(),
+				change:0,changePercent:0,changeKnown:false,
+				marketStatus:'UNKNOWN',previousClose:null,open:null,volume:null,dayLow:null,dayHigh:null,
+				fiftyTwoWeekLow:null,fiftyTwoWeekHigh:null,updatedAt:tick.updatedAt,isStale:false,
+				sparkline:[],source:tick.source,
+			};
+			recordQuoteObservation(asset,quote);
+			return quote;
+		}
+	}
 	let staleQuote:MarketQuote|null=null;
-	for(const adapter of candidates){
+	const retainStale=(quote:MarketQuote)=>{
+		if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
+			staleQuote={...quote,isStale:true,staleReason:'Provider quote is older than thirty seconds.'};
+		}
+	};
+	const requestFrom=(adapter:Adapter):Promise<MarketQuote>=>{
 		if(isCircuitOpen(adapter)||isSymbolCircuitOpen(adapter,'quote',asset)||
-			staleQuoteCooldowns.has(symbolFailureKey(adapter,'quote',asset)))continue;
+			staleQuoteCooldowns.has(symbolFailureKey(adapter,'quote',asset))){
+			return Promise.reject(new Error('PROVIDER_CIRCUIT_OPEN'));
+		}
 		const cacheKey=`${adapter.id}:${fingerprint(adapter.key)}:${asset.exchange??'DEFAULT'}:${asset.ticker}:${asset.id}`;
 		const cached=quoteCache.get(cacheKey);
 		if(cached){
-			if(isFreshQuote(cached,asset)){recordQuoteObservation(asset,cached);return cached}
-			if(isValidQuote(cached,asset)&&
-				(!staleQuote||Date.parse(cached.updatedAt)>Date.parse(staleQuote.updatedAt))){
-				staleQuote={...cached,isStale:true,staleReason:'Provider quote is older than five minutes.'};
+			if(isFreshQuote(cached,asset)&&(!options.requireExecutable||hasValidTopOfBook(cached))){
+				recordQuoteObservation(asset,cached);
+				return Promise.resolve(cached);
 			}
+			if(isFreshQuote(cached,asset)&&options.requireExecutable&&!hasValidTopOfBook(cached)){
+				return Promise.reject(new Error('INVALID_EXECUTION_QUOTE'));
+			}
+			retainStale(cached);
 		}
 		const pending=pendingQuoteRequests.get(cacheKey);
-		if(pending){
-			try{
-				const quote=await pending;
-				if(isFreshQuote(quote,asset)){recordQuoteObservation(asset,quote);return quote}
-				if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
-					staleQuote={...quote,isStale:true,staleReason:'Provider quote is older than five minutes.'};
-					staleQuoteCooldowns.set(symbolFailureKey(adapter,'quote',asset),true);
-				}
-			}catch{continue}
-			continue;
-		}
+		if(pending)return pending.then(quote=>{
+			if(options.requireExecutable&&!hasValidTopOfBook(quote))throw new Error('INVALID_EXECUTION_QUOTE');
+			return quote;
+		});
 		const request=attempt(adapter,async()=>{
 			const quote=await adapter.getQuote!(asset);
-			if(!isValidQuote(quote,asset)){
+			if(!isValidQuote(quote,asset)||options.requireExecutable&&!hasValidTopOfBook(quote)){
 				throw new Error('INVALID_PROVIDER_RESPONSE');
 			}
 			return quote;
-		},5,()=>isSymbolCircuitOpen(adapter,'quote',asset));
-		pendingQuoteRequests.set(cacheKey,request);
-		try{
-			const quote=await request;
+		},5,()=>isSymbolCircuitOpen(adapter,'quote',asset)).then(quote=>{
 			quoteCache.set(cacheKey,quote);
 			recordQuoteObservation(asset,quote);
-			if(isFreshQuote(quote,asset))return quote;
-			if(isValidQuote(quote,asset)&&(!staleQuote||Date.parse(quote.updatedAt)>Date.parse(staleQuote.updatedAt))){
-				staleQuote={...quote,isStale:true,staleReason:'Provider quote is older than five minutes.'};
+			return quote;
+		}).catch(error=>{
+			if(errorCode(error)!=='CIRCUIT_OPEN'&&errorCode(error)!=='SYMBOL_CIRCUIT_OPEN'){
+				if(isSymbolSpecificFailure(error))symbolFailures.set(symbolFailureKey(adapter,'quote',asset),true);
+				logProviderFailure(adapter,asset.id,error);
 			}
-		}catch(error){
-			if(errorCode(error)==='CIRCUIT_OPEN'||errorCode(error)==='SYMBOL_CIRCUIT_OPEN')continue;
-			if(isSymbolSpecificFailure(error))symbolFailures.set(symbolFailureKey(adapter,'quote',asset),true);
-			logProviderFailure(adapter,asset.id,error);
-		}finally{
+			throw error;
+		}).finally(()=>{
 			if(pendingQuoteRequests.get(cacheKey)===request)pendingQuoteRequests.delete(cacheKey);
-		}
-	}
-	return staleQuote;
+		});
+		pendingQuoteRequests.set(cacheKey,request);
+		return request;
+	};
+	return new Promise(resolve=>{
+		let nextIndex=0;
+		let failures=0;
+		let completed=false;
+		let failoverTimer:ReturnType<typeof setTimeout>|undefined;
+		const finish=(quote:MarketQuote|null)=>{
+			if(completed)return;
+			completed=true;
+			if(failoverTimer!==undefined)clearTimeout(failoverTimer);
+			resolve(quote);
+		};
+		const startNext=()=>{
+			if(completed)return;
+			if(failoverTimer!==undefined){
+				clearTimeout(failoverTimer);
+				failoverTimer=undefined;
+			}
+			if(nextIndex>=candidates.length){
+				if(failures>=candidates.length)finish(staleQuote);
+				return;
+			}
+			const selectedIndex=nextIndex;
+			const adapter=candidates[nextIndex++];
+			void requestFrom(adapter).then(quote=>{
+				if(isFreshQuote(quote,asset)){
+					if(selectedIndex>0)providerFailoverCount++;
+					finish(quote);
+					return;
+				}
+				retainStale(quote);
+				staleQuoteCooldowns.set(symbolFailureKey(adapter,'quote',asset),true);
+				failures++;
+				startNext();
+			},()=>{
+				failures++;
+				startNext();
+			});
+			if(nextIndex<candidates.length){
+				failoverTimer=setTimeout(startNext,250);
+			}
+		};
+		startNext();
+	});
 }
 
 export async function getConfiguredMarketHistory(
@@ -465,7 +562,10 @@ export async function getConfiguredMarketHistory(
 		(adapter.id!=='binance'||supportsBinanceHistoryAsset(asset))&&
 		(adapter.id!=='massive'||supportsMassiveHistoryAsset(asset))&&
 		(adapter.id!=='twelveData'||process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed),
-	);
+	).sort((left,right)=>{
+		const priority:ProviderId[]=['twelveData','alpaca','finnhub','fmp','alphaVantage','massive','binance','yahoo'];
+		return priority.indexOf(left.id)-priority.indexOf(right.id);
+	});
 	const providerScope=candidates.map(adapter=>`${adapter.id}:${fingerprint(adapter.key)}`).join(',');
 	const rangeKey=range
 		?`${start.toISOString()}:${end.toISOString()}:${range.completedOnly?'completed':'all'}`
@@ -617,52 +717,56 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 	const specs=[
 		{id:'massive' as const,name:'Massive',variable:'MASSIVE_API_KEY',categories:['INDEX','STOCK','FOREX','CRYPTO'],capabilities:['stock_nbbo','historical_ohlcv'],rateLimit:'Requests are paced to one per second; subscription and exchange entitlements vary.'},
 		{id:'twelveData' as const,name:'Twelve Data',variable:'TWELVE_DATA_API_KEY',categories:['STOCK','FOREX','CRYPTO'],capabilities:['quotes','intraday_candles','daily_weekly_monthly_history','symbol_search','technical_indicators','market_state'],rateLimit:'Requests are paced to one every 8 seconds; plan quotas and symbol access vary.'},
+		{id:'alpaca' as const,name:'Alpaca',variable:'ALPACA_API_KEY and ALPACA_API_SECRET',categories:['STOCK','CRYPTO'],feed:(keys.alpacaDataFeed??'iex').toUpperCase(),capabilities:['stock_quotes','crypto_quotes','intraday_ohlcv'],rateLimit:`Feed: ${keys.alpacaDataFeed??'iex'}; feed entitlement determines eligible symbols and coverage.`},
 		{id:'finnhub' as const,name:'Finnhub',variable:'FINNHUB_API_KEY',categories:['STOCK'],capabilities:['stock_quotes','stock_candles'],rateLimit:'Requests are paced to one per second; plan quotas and symbol access vary.'},
 		{id:'fmp' as const,name:'Financial Modeling Prep',variable:'FMP_API_KEY',categories:['STOCK','INDEX'],capabilities:['stock_quotes','index_quotes','historical_candles'],rateLimit:'Requests are paced to one per second; plan quotas and symbol access vary.'},
 		{id:'alphaVantage' as const,name:'Alpha Vantage',variable:'ALPHA_VANTAGE_API_KEY',categories:['STOCK','FOREX','CRYPTO'],capabilities:['stock_quotes','stock_forex_crypto_history'],rateLimit:'Requests are paced to one every 12 seconds; plan quotas and symbol access vary.'},
 	];
 	return Promise.all(specs.map(async spec=>{
 		const adapter=byId.get(spec.id);
-		if(!adapter)return {...spec,configured:false,status:'NOT_CONFIGURED' as const,checkedAt:null,responseTimeMs:null};
-		if(process.env.NODE_ENV==='production'&&!keys.productionLicenseConfirmed){
-			return {...spec,configured:true,status:'LICENSE_REVIEW_REQUIRED' as const,checkedAt:null,responseTimeMs:null};
+		const withStreamHealth=<T extends object>(value:T)=>spec.id==='alpaca'
+			?{...value,websocketHealth:getAlpacaStreamHealth()}
+			:value;
+		if(!adapter)return withStreamHealth({...spec,configured:false,status:'NOT_CONFIGURED' as const,checkedAt:null,responseTimeMs:null});
+		if(spec.id==='twelveData'&&process.env.NODE_ENV==='production'&&!keys.productionLicenseConfirmed){
+			return withStreamHealth({...spec,configured:true,status:'LICENSE_REVIEW_REQUIRED' as const,checkedAt:null,responseTimeMs:null});
 		}
 		const current=providerHealth.get(spec.id);
 		if(!options.force&&current?.fingerprint===fingerprint(adapter.key)&&
 			(current.status==='CONNECTED'||current.status==='STALE_DATA')){
-			return {...spec,configured:true,status:current.status,checkedAt:current.checkedAt,
+			return withStreamHealth({...spec,configured:true,status:current.status,checkedAt:current.checkedAt,
 				...(current.status==='STALE_DATA'?{errorCode:'STALE_DATA'}:{}),
 				responseTimeMs:current.responseTimeMs,
 				lastSuccessfulRequestAt:current.lastSuccessfulRequestAt??null,lastDataAt:current.lastDataAt??null,
 				dataAgeMs:current.lastDataAt?Math.max(0,Date.now()-Date.parse(current.lastDataAt)):null,
-				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors};
+				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors});
 		}
 		if(!options.force&&current?.fingerprint===fingerprint(adapter.key)&&current.status==='ERROR'&&(current.failureUntil??0)>Date.now()){
-			return {...spec,configured:true,status:'ERROR' as const,checkedAt:current.checkedAt,errorCode:current.errorCode,
+			return withStreamHealth({...spec,configured:true,status:'ERROR' as const,checkedAt:current.checkedAt,errorCode:current.errorCode,
 				httpStatus:current.httpStatus??null,
 				responseTimeMs:current.responseTimeMs,
 				lastSuccessfulRequestAt:current.lastSuccessfulRequestAt??null,lastDataAt:current.lastDataAt??null,
-				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors};
+				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors});
 		}
 		try{
-			if(!adapter.getQuote)return {...spec,configured:true,status:'NOT_CHECKED' as const,checkedAt:null,responseTimeMs:null};
+			if(!adapter.getQuote)return withStreamHealth({...spec,configured:true,status:'NOT_CHECKED' as const,checkedAt:null,responseTimeMs:null});
 			await attempt(adapter,()=>adapter.getQuote!({
 				id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK',currency:'USD',
 			}));
 			const health=providerHealth.get(spec.id);
 			const status=health?.status==='STALE_DATA'?'STALE_DATA' as const:'CONNECTED' as const;
-			return {...spec,configured:true,status,...(status==='STALE_DATA'?{errorCode:'STALE_DATA'}:{}),checkedAt:health?.checkedAt??new Date().toISOString(),
+			return withStreamHealth({...spec,configured:true,status,...(status==='STALE_DATA'?{errorCode:'STALE_DATA'}:{}),checkedAt:health?.checkedAt??new Date().toISOString(),
 				responseTimeMs:health?.responseTimeMs??null,
 				lastSuccessfulRequestAt:health?.lastSuccessfulRequestAt??null,lastDataAt:health?.lastDataAt??null,
 				dataAgeMs:health?.lastDataAt?Math.max(0,Date.now()-Date.parse(health.lastDataAt)):null,
-				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0};
+				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0});
 		}catch(error){
 			const health=providerHealth.get(spec.id);
-			return {...spec,configured:true,status:'ERROR' as const,checkedAt:health?.checkedAt??new Date().toISOString(),errorCode:errorCode(error),
+			return withStreamHealth({...spec,configured:true,status:'ERROR' as const,checkedAt:health?.checkedAt??new Date().toISOString(),errorCode:errorCode(error),
 				httpStatus:health?.httpStatus??(error&&typeof error==='object'&&'status'in error&&typeof error.status==='number'?error.status:null),
 				responseTimeMs:health?.responseTimeMs??null,
 				lastSuccessfulRequestAt:health?.lastSuccessfulRequestAt??null,lastDataAt:health?.lastDataAt??null,
-				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0};
+				rateLimitErrors:health?.rateLimitErrors??0,providerErrors:health?.providerErrors??0});
 		}
 	}));
 }

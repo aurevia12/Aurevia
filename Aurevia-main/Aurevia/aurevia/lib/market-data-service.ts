@@ -5,12 +5,12 @@ import type {TwelveDataIndicator} from '@/lib/providers/twelve-data-market-data'
 import {getFreeMarketQuote} from '@/lib/free-market-quotes';
 import {normalizeChartCandles} from '@/lib/chart-candles';
 
-const maximumFreshQuoteAgeMs=5*60_000;
+const maximumFreshQuoteAgeMs=30_000;
 const configuredQuoteBudgetMs=1_500;
 const configuredUtilityBudgetMs=1_500;
-const freeDataBudgetMs=5_000;
+const freeDataBudgetMs=1_500;
 
-type QuoteLookupOptions={maxWaitMs?:number};
+type QuoteLookupOptions={maxWaitMs?:number;requireExecutable?:boolean};
 
 async function withinBudget<T>(operation:Promise<T>,budgetMs:number){
 	let timer:ReturnType<typeof setTimeout>|undefined;
@@ -41,6 +41,9 @@ export function getAdditionalMarketProviderKeys(marketData:ServerConfiguration['
 		finnhubApiKey:marketData.finnhubApiKey,
 		alphaVantageApiKey:marketData.alphaVantageApiKey,
 		fmpApiKey:marketData.fmpApiKey,
+		alpacaApiKey:marketData.alpacaApiKey,
+		alpacaApiSecret:marketData.alpacaApiSecret,
+		alpacaDataFeed:marketData.alpacaDataFeed,
 	};
 }
 
@@ -93,7 +96,8 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 		:Math.max(0,options.maxWaitMs-(Date.now()-startedAt));
 	const externalMarketDataDisabled=process.env.AUREVIA_E2E_DISABLE_EXTERNAL_MARKET_DATA==='1';
 	const hasConfiguredProvider=Boolean(
-		providers.twelveDataApiKey||providers.finnhubApiKey||providers.alphaVantageApiKey||providers.fmpApiKey,
+		providers.twelveDataApiKey||(providers.alpacaApiKey&&providers.alpacaApiSecret)||
+		providers.finnhubApiKey||providers.alphaVantageApiKey||providers.fmpApiKey,
 	);
 	if(externalMarketDataDisabled){
 		throw new MarketDataError('External market data is disabled for this test environment.',503);
@@ -103,7 +107,10 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 	let staleQuote:MarketQuote|null=null;
 	if(hasConfiguredProvider&&remainingBudget()>0){
 		try{
-			const outcome=await withinBudget(getConfiguredMarketQuote(asset,providers),Math.min(configuredQuoteBudgetMs,remainingBudget()));
+			const outcome=await withinBudget(
+				getConfiguredMarketQuote(asset,providers,{requireExecutable:options.requireExecutable}),
+				Math.min(configuredQuoteBudgetMs,remainingBudget()),
+			);
 			if(outcome.completed){
 				const quote=outcome.value;
 				if(quote){
@@ -111,10 +118,13 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 					if(Number.isFinite(timestamp)){
 						const age=Date.now()-timestamp;
 						if(age>=-5_000){
+							if(options.requireExecutable&&!hasValidExecutableBook(quote)){
+								throw new MarketDataError('The provider quote has no valid executable bid and ask.',503);
+							}
 							const normalized={
 								...quote,
 								isStale:age>maximumFreshQuoteAgeMs,
-								...(age>maximumFreshQuoteAgeMs?{staleReason:'Provider quote timestamp is older than five minutes.'}:{}),
+								...(age>maximumFreshQuoteAgeMs?{staleReason:'Provider quote timestamp is older than thirty seconds.'}:{}),
 							};
 							if(!normalized.isStale)return normalized;
 							staleQuote=normalized;
@@ -122,7 +132,11 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 					}
 				}
 			}
-		}catch{/* fall through to free */ }
+		}catch(error){
+			console.warn('[market-data] Configured quote providers failed; attempting eligible public providers.',{
+				errorType:error instanceof Error?error.name:'UnknownError',
+			});
+		}
 	}
 
 	// 2) Free built-in providers (always on, no API keys)
@@ -132,19 +146,27 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 		:{completed:false as const};
 	const free=freeOutcome.completed?freeOutcome.value:null;
 	if(free){
+		if(options.requireExecutable&&!hasValidExecutableBook(free)){
+			throw new MarketDataError('No provider returned a valid executable bid and ask.',503);
+		}
 		const timestamp=Date.parse(free.updatedAt);
 		const age=Date.now()-timestamp;
 		const isStale=free.isStale||!Number.isFinite(timestamp)||age < -5_000||age>maximumFreshQuoteAgeMs;
 		const normalized={
 			...free,
 			isStale,
-			...(isStale?{staleReason:free.staleReason||'Free provider quote is older than five minutes or has an invalid timestamp.'}:{}),
+			...(isStale?{staleReason:free.staleReason||'Free provider quote is older than thirty seconds or has an invalid timestamp.'}:{}),
 		};
 		if(!isStale)return normalized;
 		if(!staleQuote||timestamp>Date.parse(staleQuote.updatedAt))staleQuote=normalized;
 	}
 	if(staleQuote)return staleQuote;
 	throw new MarketDataError('No external market quote is currently available.',503);
+}
+
+function hasValidExecutableBook(quote:MarketQuote){
+	return typeof quote.bid==='number'&&Number.isFinite(quote.bid)&&quote.bid>0&&
+		typeof quote.ask==='number'&&Number.isFinite(quote.ask)&&quote.ask>=quote.bid;
 }
 
 export async function getMarketHistoryWithFallback(

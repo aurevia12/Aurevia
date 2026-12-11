@@ -5,7 +5,7 @@ import {getMarketAsset,isExternalMarketDataSource,MarketDataError} from '@/lib/l
 import {getAdditionalMarketProviderKeys,getMarketHistoryWithFallback} from '@/lib/market-data-service';
 import {getServerConfiguration} from '@/lib/config/env';
 import {getInternalSimulationHealth} from '@/lib/providers/simulation-health';
-import {getMarketProviderReadiness,getRecentMarketProviderAnomalies} from '@/lib/market-data/provider-manager';
+import {getMarketProviderFailoverCount,getMarketProviderReadiness,getRecentMarketProviderAnomalies} from '@/lib/market-data/provider-manager';
 import {getOpenAiConfig,openAiChat} from '@/lib/openai-client';
 import {rateLimit} from '@/lib/rate-limit';
 import {jsonSafe} from '@/lib/serializers';
@@ -24,13 +24,26 @@ const diagnosisSchema=z.object({
 }).strict();
 
 function providerStatus(provider:ProviderReadiness){
-	if(provider.status!=='ERROR')return provider;
 	const code='errorCode'in provider?provider.errorCode:undefined;
-	const status=code==='RATE_LIMITED'?'RATE_LIMITED':
+	const status=provider.status!=='ERROR'?provider.status:
+		code==='RATE_LIMITED'?'RATE_LIMITED':
 		code==='AUTHENTICATION_FAILED'?'INVALID_CREDENTIALS':
 		code==='NETWORK_OR_TIMEOUT'?'DISCONNECTED':
 		code==='SUBSCRIPTION_RESTRICTED'?'CONFIGURATION_REQUIRED':'PROVIDER_ERROR';
-	return {...provider,status};
+	const socket='websocketHealth'in provider?provider.websocketHealth:undefined;
+	const streamTimestamp=socket&&typeof socket==='object'&&'latestQuoteTimestamp'in socket&&
+		typeof socket.latestQuoteTimestamp==='string'?socket.latestQuoteTimestamp:null;
+	const restTimestamp='lastDataAt'in provider?provider.lastDataAt:null;
+	const dataTimestamp=[restTimestamp,streamTimestamp]
+		.filter((value):value is string=>typeof value==='string'&&Number.isFinite(Date.parse(value)))
+		.sort((left,right)=>Date.parse(right)-Date.parse(left))[0]??null;
+	const dataAge=dataTimestamp?Date.now()-Date.parse(dataTimestamp):null;
+	const dataStatus=dataAge!==null&&dataAge>=-5_000&&dataAge<=30_000?'LIVE':
+		provider.status==='ERROR'?'DOWN':
+		provider.status==='STALE_DATA'?'STALE':
+		dataAge===null||!Number.isFinite(dataAge)?'UNKNOWN':
+		dataAge< -5_000?'STALE':dataAge<=30_000?'LIVE':dataAge<=5*60_000?'DELAYED':'STALE';
+	return {...provider,status,dataStatus,lastDataAt:dataTimestamp};
 }
 
 async function historicalDataHealth(providers:ReturnType<typeof getAdditionalMarketProviderKeys>){
@@ -70,9 +83,11 @@ async function collectProviderStatus(){
 		const lastDataAge=lastDataAt?Date.now()-Date.parse(lastDataAt):null;
 		const primaryStatus=twelveData?.status??'NOT_CONFIGURED';
 		const failedProvider=configuredProviders.find(provider=>provider.status==='ERROR');
+		const staleProvider=configuredProviders.find(provider=>provider.status==='STALE_DATA');
 		const failedProviderCode=failedProvider&&'errorCode'in failedProvider?failedProvider.errorCode:undefined;
 		const dataStatus=connectedProviders.length?'CONNECTED':
 			failedProvider?(failedProviderCode==='RATE_LIMITED'?'RATE_LIMITED':failedProviderCode==='AUTHENTICATION_FAILED'?'INVALID_CREDENTIALS':failedProviderCode==='NETWORK_OR_TIMEOUT'?'DISCONNECTED':failedProviderCode==='SUBSCRIPTION_RESTRICTED'?'CONFIGURATION_REQUIRED':'PROVIDER_ERROR'):
+			staleProvider?'STALE_DATA':
 			configuredProviders.some(provider=>provider.status==='LICENSE_REVIEW_REQUIRED')?'LICENSE_REVIEW_REQUIRED':primaryStatus;
 		return {
 			checkedAt:health.checkedAt,
@@ -80,15 +95,16 @@ async function collectProviderStatus(){
 			marketData:{
 				provider:'Twelve Data preferred; deterministic external-provider failover',
 				status:dataStatus,
-				apiAuthenticationStatus:connectedProviders.length?'AUTHENTICATED':dataStatus==='INVALID_CREDENTIALS'?'INVALID_CREDENTIALS':dataStatus==='LICENSE_REVIEW_REQUIRED'?'LICENSE_REVIEW_REQUIRED':dataStatus==='NOT_CONFIGURED'?'NOT_CHECKED':dataStatus,
+				apiAuthenticationStatus:connectedProviders.length||staleProvider?'AUTHENTICATED':dataStatus==='INVALID_CREDENTIALS'?'INVALID_CREDENTIALS':dataStatus==='LICENSE_REVIEW_REQUIRED'?'LICENSE_REVIEW_REQUIRED':dataStatus==='NOT_CONFIGURED'?'NOT_CHECKED':dataStatus,
 				lastSuccessfulRequestAt:diagnostics?.lastSuccessfulRequestAt??null,
 				lastDataAt,
-				freshness:lastDataAge===null||!Number.isFinite(lastDataAge)?'UNKNOWN':lastDataAge < -5_000?'INVALID':lastDataAge>5*60_000?'STALE':'FRESH',
+				freshness:lastDataAge===null||!Number.isFinite(lastDataAge)?'UNKNOWN':lastDataAge < -5_000?'INVALID':lastDataAge<=30_000?'LIVE':lastDataAge<=5*60_000?'DELAYED':'STALE',
 				rateLimitErrors:diagnostics?.rateLimitErrors??0,
 				providerErrors:diagnostics?.providerErrors??0,
 				errorCode:!connectedProviders.length&&diagnostics&&'errorCode'in diagnostics?diagnostics.errorCode??null:null,
 				capabilities:[...new Set(connectedProviders.flatMap(provider=>provider.capabilities))],
 				historicalData,
+				failoverCount:getMarketProviderFailoverCount(),
 				providers:providerReadiness.map(providerStatus),
 				anomalies:getRecentMarketProviderAnomalies(),
 				usedForOrderExecution:false,

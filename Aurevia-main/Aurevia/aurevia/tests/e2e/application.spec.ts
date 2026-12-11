@@ -2588,9 +2588,10 @@ test('REAL funding remains internal and orders fail closed without market data',
 		where:{symbol:'AAPL'},select:{id:true,price:true,updatedAt:true},
 	});
 	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+		const mockQuote=executionMarket.quotes?.find((quote:{asset?:{id?:string}})=>quote.asset?.id==='AAPL');
 		const mockOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{
 			instrumentId:appleInstrument.id,side:'BUY',type:'MARKET',quantity:1,
-			expectedPrice:Number(appleInstrument.price),observedAt:appleInstrument.updatedAt.toISOString(),
+			expectedPrice:Number(mockQuote?.price??appleInstrument.price),observedAt:String(mockQuote?.updatedAt??appleInstrument.updatedAt.toISOString()),
 		}});
 		expect(mockOrder.status()).toBe(201);
 		realBalanceAfterExecution=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
@@ -2611,8 +2612,16 @@ test('REAL funding remains internal and orders fail closed without market data',
 	expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(0);
 	await selectAccountMode(page,'REAL');
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(realBalanceAfterExecution);
-	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(ordersBeforeUnavailableOrder.length);
-	expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(positionsBeforeUnavailableOrder.length);
+	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+		const finalOrders=await page.request.get('/api/orders').then(response=>response.json());
+		expect(finalOrders).toHaveLength(ordersBeforeUnavailableOrder.length+1);
+		expect(finalOrders.filter((order:{status:string})=>order.status==='FILLED')).toHaveLength(1);
+		const finalPositions=await page.request.get('/api/positions').then(response=>response.json());
+		expect(finalPositions).toHaveLength(positionsBeforeUnavailableOrder.length+1);
+	}else{
+		expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(ordersBeforeUnavailableOrder.length);
+		expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(positionsBeforeUnavailableOrder.length);
+	}
 });
 
 test('Wallet shows the internal funding workflow only in REAL Mode and survives API failures',async({browser,page})=>{
@@ -3025,7 +3034,8 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 		const liveMarketResponse=await page.request.get('/api/live-markets?symbols=AAPL');
 		const liveMarket=await liveMarketResponse.json();
 		const walletBeforeRealOrder=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
-		const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:tradeableInstrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(tradeableInstrument.price),observedAt:tradeableInstrument.updatedAt.toISOString()}});
+		const liveQuote=liveMarket.quotes?.find((quote:{asset?:{id?:string}})=>quote.asset?.id==='AAPL');
+		const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:tradeableInstrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(liveQuote?.price??tradeableInstrument.price),observedAt:String(liveQuote?.updatedAt??tradeableInstrument.updatedAt.toISOString())}});
 		const realOrderResult=await realOrder.json();
 		const realPositionsAfterOrder=await page.request.get('/api/positions').then(response=>response.json());
 		const realPortfolio=await page.request.get('/api/portfolio').then(response=>response.json());

@@ -87,6 +87,9 @@ export type ServerConfiguration = {
     finnhubApiKey:string;
     alphaVantageApiKey:string;
     fmpApiKey:string;
+    alpacaApiKey:string;
+    alpacaApiSecret:string;
+    alpacaDataFeed:'iex'|'sip';
   };
   akedly: {
     enabled: boolean;
@@ -290,10 +293,13 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
   const finnhubApiKey=env('FINNHUB_API_KEY',source);
   const alphaVantageApiKey=env('ALPHA_VANTAGE_API_KEY',source);
   const fmpApiKey=env('FMP_API_KEY',source);
+  const alpacaApiKey=env('ALPACA_API_KEY',source);
+  const alpacaApiSecret=env('ALPACA_API_SECRET',source);
+  const alpacaDataFeed=env('ALPACA_DATA_FEED',source).toLowerCase()==='sip'?'sip':'iex';
   const productionLicenseConfirmed=booleanEnv('MARKET_DATA_DISPLAY_LICENSES_CONFIRMED',source);
   const marketDataConfigured=Boolean(
     binanceApiKey||coingeckoApiKey||coinMarketCapApiKey||massiveApiKey||
-    twelveDataApiKey||finnhubApiKey||alphaVantageApiKey||fmpApiKey,
+    twelveDataApiKey||finnhubApiKey||alphaVantageApiKey||fmpApiKey||(alpacaApiKey&&alpacaApiSecret),
   );
   const akedly = {
     enabled: akedlyEnabledEnv(source),
@@ -435,6 +441,9 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
       finnhubApiKey,
       alphaVantageApiKey,
       fmpApiKey,
+      alpacaApiKey,
+      alpacaApiSecret,
+      alpacaDataFeed,
     },
     akedly: {
       ...akedly,
@@ -518,6 +527,8 @@ export function configurationSummary(config: ServerConfiguration) {
       finnhubConfigured:Boolean(config.marketData.finnhubApiKey),
       alphaVantageConfigured:Boolean(config.marketData.alphaVantageApiKey),
       fmpConfigured:Boolean(config.marketData.fmpApiKey),
+      alpacaConfigured:Boolean(config.marketData.alpacaApiKey&&config.marketData.alpacaApiSecret),
+      alpacaDataFeed:config.marketData.alpacaDataFeed,
       productionLicenseConfirmed:config.marketData.productionLicenseConfirmed,
     },
     akedlyConfigured: config.akedly.configured,
