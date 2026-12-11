@@ -16,8 +16,8 @@ type TierData={
 };
 const tiers=[
 	{number:1,title:'Registered account',icon:UserRound,description:'Sign in, use your dashboard, and manage core account features.'},
-	{number:2,title:'Profile complete',icon:Sparkles,description:'Complete your name and country to unlock configured Tier 2 benefits.'},
-	{number:3,title:'Verified account',icon:Crown,description:'Complete Aurevia Verify and submit proof of address for administrator review.'},
+	{number:2,title:'Profile complete',icon:Sparkles,description:'DEMO advances after profile completion; REAL accounts activate Tier 2 after identity review approval.'},
+	{number:3,title:'Verified account',icon:Crown,description:'Complete Aurevia Verify and submit proof of address for separate administrator approval.'},
 ];
 
 export default function AccountTierPanel(){
@@ -28,17 +28,29 @@ export default function AccountTierPanel(){
 	const [notice,setNotice]=useState('');
 	const [busy,setBusy]=useState(false);
 	const [loading,setLoading]=useState(true);
-	const load=useCallback(async()=>{
-		setLoading(true);
+	const load=useCallback(async(background=false)=>{
+		if(!background)setLoading(true);
 		try{
 			const response=await fetch('/api/tier-requests',{cache:'no-store'});
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to load tier status.');
 			setData(result);setError('');
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to load tier status.')}
-		finally{setLoading(false)}
+		finally{if(!background)setLoading(false)}
 	},[]);
-	useEffect(()=>{void load()},[load]);
+	useEffect(()=>{
+		void load();
+		const refresh=()=>void load(true);
+		const interval=window.setInterval(refresh,10_000);
+		const onVisibilityChange=()=>{if(document.visibilityState==='visible')refresh()};
+		window.addEventListener('focus',refresh);
+		document.addEventListener('visibilitychange',onVisibilityChange);
+		return ()=>{
+			window.clearInterval(interval);
+			window.removeEventListener('focus',refresh);
+			document.removeEventListener('visibilitychange',onVisibilityChange);
+		};
+	},[load]);
 
 	async function requestUpgrade(event:FormEvent<HTMLFormElement>){
 		event.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');
@@ -96,7 +108,7 @@ export default function AccountTierPanel(){
 					const Icon=tier.icon;
 					const current=tier.number===currentTier;
 					const complete=tier.number<currentTier;
-					const awaiting=tier.number===3&&latest&&['PENDING_REVIEW','NEEDS_INFORMATION'].includes(latest.status);
+					const awaiting=tier.number===latest?.requestedTier&&Boolean(latest&&['PENDING_REVIEW','NEEDS_INFORMATION'].includes(latest.status));
 					const state=current?'Current':complete?'Achieved':awaiting?'In review':tier.number===2?'Complete your profile':'Submit Tier 3 requirements for review';
 					return <article className={`tier-step ${current?'is-current':''} ${complete?'is-complete':''}`} key={tier.number}>
 						<div className={`tier-icon tier-icon-${tier.number}`} aria-hidden="true"><span/><Icon size={20}/></div>
@@ -111,7 +123,7 @@ export default function AccountTierPanel(){
 				<section className="tier-panel">
 					<div className="tier-panel-heading"><div><span>YOUR CHECKLIST</span><h2>Completed and outstanding</h2></div><ShieldCheck size={18}/></div>
 					<div className="tier-checklist">{checks.map(item=><div className={`tier-check ${item.complete?'is-done':''}`} key={item.label}><span>{item.complete?<Check size={14}/>:<Clock3 size={14}/>}</span><span>{item.label}</span>{!item.complete&&<Link href={item.href}>Complete</Link>}</div>)}</div>
-					{data.accountMode==='REAL'&&<p className="mt-3 text-xs leading-5 muted">Aurevia Verify requires administrator review. Tier 3 also requires a residential address and approved proof of address.</p>}
+						{data.accountMode==='REAL'&&<p className="mt-3 text-xs leading-5 muted">Aurevia Verify submission creates a Tier 2 review request when needed. Tier 3 requires a separate approval after identity and proof-of-address requirements are complete.</p>}
 					<OnboardingAssistant/>
 					<div className="tier-panel-actions"><Link className="button-secondary" href="/settings#profile">Edit profile</Link>{data.accountMode==='REAL'&&<Link className="button-secondary" href="/kyc">Identity verification</Link>}{data.accountMode==='DEMO'&&<p>Switch to REAL mode to submit identity verification for Tier 3.</p>}</div>
 				</section>
@@ -124,7 +136,7 @@ export default function AccountTierPanel(){
 
 			{data.canRequest&&<form className="tier-request-form" onSubmit={event=>void requestUpgrade(event)}><div><span>TIER 3 · ADMIN REVIEW</span><h2>Ready for Tier 3 review?</h2><p>Your Aurevia Verify identity decision, residential address, and proof of address are ready. Tier 3 activates only after administrator review.</p></div><label className="account-label">Optional note for the reviewer<textarea className="input min-h-20" maxLength={1000} value={message} onChange={event=>setMessage(event.target.value)} placeholder="Add context for your review."/></label><button className="btn bg-gold text-black" disabled={busy}>{busy?'Submitting…':'Request Tier 3 review'}</button></form>}
 
-			{latest&&<section className="tier-panel tier-request-history"><div className="tier-panel-heading"><div><span>REVIEW HISTORY</span><h2>Latest Tier {latest.requestedTier} request · {latest.status.replaceAll('_',' ')}</h2></div><Clock3 size={18}/></div><p className="text-sm muted">Submitted {new Date(latest.createdAt).toLocaleString()}{latest.reviewedAt?` · Reviewed ${new Date(latest.reviewedAt).toLocaleString()}`:''}</p>{latest.adminReason&&<p className="mt-2 text-sm muted">Administrator note: {latest.adminReason}</p>}{latest.status==='NEEDS_INFORMATION'&&<form className="mt-3 grid gap-3" onSubmit={event=>void submitAdditionalInformation(event)}><label className="account-label">Additional information<textarea className="input min-h-20" required minLength={3} maxLength={1000} value={message} onChange={event=>setMessage(event.target.value)}/></label><button className="btn bg-gold text-black justify-self-start" disabled={busy||message.trim().length<3}>{busy?'Submitting…':'Send information for review'}</button></form>}{data.requests.length>1&&<div className="mt-3 grid gap-2">{data.requests.slice(1).map(request=><p className="text-xs muted" key={request.id}>Tier {request.requestedTier} · {request.status.replaceAll('_',' ')} · {new Date(request.createdAt).toLocaleDateString()}</p>)}</div>}</section>}
+			{latest&&<section className="tier-panel tier-request-history"><div className="tier-panel-heading"><div><span>REVIEW HISTORY</span><h2>Latest Tier {latest.requestedTier} request · {latest.status.replaceAll('_',' ')}</h2></div><Clock3 size={18}/></div><p className="text-sm muted">Submitted {new Date(latest.createdAt).toLocaleString()}{latest.reviewedAt?` · Reviewed ${new Date(latest.reviewedAt).toLocaleString()}`:''}</p>{latest.adminReason&&<p className="mt-2 text-sm muted">Administrator note: {latest.adminReason}</p>}{latest.status==='NEEDS_INFORMATION'&&latest.requestedTier===2&&<p className="mt-3 text-sm">Please upload the requested evidence in <Link className="text-link" href="/kyc">Aurevia Verify</Link> to continue your Tier 2 review.</p>}{latest.status==='NEEDS_INFORMATION'&&latest.requestedTier===3&&<form className="mt-3 grid gap-3" onSubmit={event=>void submitAdditionalInformation(event)}><label className="account-label">Additional information<textarea className="input min-h-20" required minLength={3} maxLength={1000} value={message} onChange={event=>setMessage(event.target.value)}/></label><button className="btn bg-gold text-black justify-self-start" disabled={busy||message.trim().length<3}>{busy?'Submitting…':'Send information for review'}</button></form>}{data.requests.length>1&&<div className="mt-3 grid gap-2">{data.requests.slice(1).map(request=><p className="text-xs muted" key={request.id}>Tier {request.requestedTier} · {request.status.replaceAll('_',' ')} · {new Date(request.createdAt).toLocaleDateString()}</p>)}</div>}</section>}
 		</>}
 	</main></>;
 }

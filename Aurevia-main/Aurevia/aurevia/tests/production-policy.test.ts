@@ -11,22 +11,25 @@ describe('production account policy',()=>{
 
   it('keeps demo and real account states isolated and does not gate tiers on phone verification',()=>{
     expect(getAccountTier({accountMode:AccountMode.DEMO,kycStatus:KycStatus.APPROVED,verificationDocuments:0,verificationSubmitted:false,phoneVerified:false,profileComplete:true}).label).toBe('TIER 2');
-    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.PENDING,verificationDocuments:0,verificationSubmitted:true,phoneVerified:false,profileComplete:true}).label).toBe('TIER 2');
+    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.PENDING,verificationDocuments:0,verificationSubmitted:true,phoneVerified:false,profileComplete:true}).label).toBe('TIER 1');
+    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.PENDING,verificationDocuments:0,verificationSubmitted:true,phoneVerified:false,profileComplete:true,approvedTier:2}).label).toBe('TIER 1');
+    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:true,phoneVerified:false,profileComplete:true,approvedTier:2}).label).toBe('TIER 2');
     const verified=getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:true,phoneVerified:true,profileComplete:true,approvedTier:3});
     expect(verified.label).toBe('TIER 3');
     expect(verified.eligibleForRealTrading).toBe(true);
     expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:0,verificationSubmitted:false,phoneVerified:true,profileComplete:true,approvedTier:3}).label).toBe('TIER 3');
-    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:false,phoneVerified:true,profileComplete:true}).label).toBe('TIER 2');
+    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:false,phoneVerified:true,profileComplete:true}).label).toBe('TIER 1');
     expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:true,phoneVerified:false,profileComplete:true,approvedTier:3}).label).toBe('TIER 3');
-    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:true,phoneVerified:false,profileComplete:true}).label).toBe('TIER 2');
+    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:true,phoneVerified:false,profileComplete:true}).label).toBe('TIER 1');
     expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.APPROVED,verificationDocuments:1,verificationSubmitted:true,phoneVerified:true,profileComplete:false,approvedTier:3}).label).toBe('TIER 1');
   });
 
-  it('automatically assigns Tier 2 to complete profiles and keeps REAL trading available before KYC',()=>{
+  it('automatically assigns Tier 2 only to complete demo profiles and preserves approved REAL tiers',()=>{
     const approved=getAccountTier({accountMode:AccountMode.DEMO,kycStatus:KycStatus.PENDING,verificationDocuments:0,verificationSubmitted:false,phoneVerified:false,profileComplete:true});
     expect(approved.label).toBe('TIER 2');
     expect(approved.eligibleForRealTrading).toBe(false);
     expect(approved.verified).toBe(false);
+    expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.PENDING,verificationDocuments:0,verificationSubmitted:false,phoneVerified:false,profileComplete:true,approvedTier:2}).label).toBe('TIER 1');
     expect(getAccountTier({accountMode:AccountMode.REAL,kycStatus:KycStatus.PENDING,verificationDocuments:0,verificationSubmitted:false,phoneVerified:false,profileComplete:false}).eligibleForRealTrading).toBe(true);
     expect(getAccountTier({accountMode:AccountMode.DEMO,kycStatus:KycStatus.PENDING,verificationDocuments:0,verificationSubmitted:false,phoneVerified:false,profileComplete:false}).label).toBe('TIER 1');
   });

@@ -1,4 +1,4 @@
-import {AccountMode,NotificationType,Prisma} from '@prisma/client';
+import {AccountMode,NotificationType,Prisma,TierUpgradeStatus} from '@prisma/client';
 import {Country} from 'country-state-city';
 import {NextResponse} from 'next/server';
 import {requireUser} from '@/lib/auth';
@@ -193,6 +193,7 @@ export async function POST(request:Request){
 		const result=await db.$transaction(async tx=>{
 			const latest=await tx.kycVerification.findFirst({where:{userId:user.id},orderBy:{createdAt:'desc'},select:{status:true}});
 			if(latest?.status==='APPROVED')throw new Error('VERIFICATION_ALREADY_APPROVED');
+			if(current.approvedTier>=2&&current.kycStatus==='APPROVED')throw new Error('TIER_2_ALREADY_APPROVED');
 			const active=await tx.kycVerification.findFirst({
 				where:{userId:user.id,status:{in:['DRAFT','SUBMITTED','PROCESSING','PENDING_REVIEW','NEEDS_REVIEW','RESUBMISSION_REQUIRED']}},
 				orderBy:{createdAt:'desc'},
@@ -243,11 +244,51 @@ export async function POST(request:Request){
 			if(reviewed.count!==1)throw new Error('VERIFICATION_STATE_CHANGED');
 			await tx.kycVerificationEvent.create({data:{verificationId:verification.id,fromStatus:'PROCESSING',toStatus:'PENDING_REVIEW',action:'AUTOMATED_ASSESSMENT_UNAVAILABLE'}});
 			await tx.kycVerificationDraft.deleteMany({where:{userId:user.id}});
+			let tierRequest:null|{id:string;status:TierUpgradeStatus}=null;
+			if(current.approvedTier<2){
+				const existingRequest=await tx.tierUpgradeRequest.findFirst({
+					where:{userId:user.id,requestedTier:2,status:{in:['PENDING_REVIEW','NEEDS_INFORMATION']}},
+					select:{id:true,status:true,updatedAt:true},
+				});
+				if(existingRequest?.status===TierUpgradeStatus.NEEDS_INFORMATION){
+					const reopened=await tx.tierUpgradeRequest.updateMany({
+						where:{id:existingRequest.id,status:TierUpgradeStatus.NEEDS_INFORMATION,updatedAt:existingRequest.updatedAt},
+						data:{status:TierUpgradeStatus.PENDING_REVIEW,adminReason:null,reviewedById:null,reviewedAt:null},
+					});
+					if(reopened.count!==1)throw new Error('TIER_REQUEST_CHANGED');
+					tierRequest=await tx.tierUpgradeRequest.findUniqueOrThrow({where:{id:existingRequest.id},select:{id:true,status:true}});
+				}else if(existingRequest){
+					throw new Error('TIER_REQUEST_ALREADY_ACTIVE');
+				}else{
+					tierRequest=await tx.tierUpgradeRequest.create({
+						data:{userId:user.id,currentTier:1,requestedTier:2},
+						select:{id:true,status:true},
+					});
+				}
+				await tx.auditLog.create({data:{
+					actorId:user.id,
+					action:existingRequest?'TIER_REQUEST_RESUBMITTED':'TIER_UPGRADE_REQUESTED',
+					entity:'TIER_REQUEST',
+					entityId:tierRequest.id,
+					metadata:{userId:user.id,currentTier:1,requestedTier:2,source:'KYC_SUBMISSION',verificationId:verification.id},
+				}});
+			}
 			const dedupeKey=`kyc-verification:${verification.id}:submitted`;
 			await createNotification(tx,{userId:user.id,type:NotificationType.KYC,title:'Identity verification submitted',message:'Your identity documents and selfie were received. Automated OCR and liveness analysis are not available, so an administrator will review your submission.',dedupeKey,actionUrl:'/kyc'});
 			await notifyActiveAdmins(tx,{type:NotificationType.KYC,title:'Identity verification awaiting review',message:`A first-party identity verification case (${verification.id}) requires manual review. Automated biometric checks are unavailable.`,dedupeKey:`${dedupeKey}:admin`,relatedEntity:'KYC_VERIFICATION',relatedId:verification.id,actionUrl:'/admin/kyc'});
+			if(tierRequest){
+				await createNotification(tx,{userId:user.id,type:NotificationType.ACCOUNT,title:'Tier 2 review requested',message:'Your completed profile and identity documents were submitted. Tier 2 will activate automatically after administrator approval.',dedupeKey:`tier-request:${tierRequest.id}:user:${verification.id}`,relatedEntity:'TIER_REQUEST',relatedId:tierRequest.id,actionUrl:'/tier'});
+				await notifyActiveAdmins(tx,{type:NotificationType.ACCOUNT,title:'Tier 2 review requested',message:'A user completed the Tier 2 profile and identity requirements and is awaiting final administrator review.',dedupeKey:`tier-request:${tierRequest.id}:admin:${verification.id}`,relatedEntity:'TIER_REQUEST',relatedId:tierRequest.id,actionUrl:'/admin/tiers'});
+			}
+			await tx.auditLog.create({data:{
+				actorId:user.id,
+				action:'KYC_VERIFICATION_SUBMITTED',
+				entity:'KYC_VERIFICATION',
+				entityId:verification.id,
+				metadata:{userId:user.id,tierRequestId:tierRequest?.id??null},
+			}});
 			await enqueueKycEmail(tx,user.id,'VERIFICATION_SUBMITTED',dedupeKey);
-			return {id:verification.id,status:'PENDING_REVIEW',documents};
+			return {id:verification.id,status:'PENDING_REVIEW',documents,tierRequest};
 		},{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
 		return NextResponse.json(result,{status:201,headers:{'Cache-Control':'private, no-store'}});
 	}catch(error){
@@ -268,6 +309,8 @@ export async function POST(request:Request){
 		if(error instanceof Error&&error.message==='RATE_LIMITED')return NextResponse.json({error:'Too many verification submissions. Try again later.'},{status:429});
 		if(error instanceof Error&&error.message==='VERIFICATION_ALREADY_ACTIVE')return NextResponse.json({error:'A verification case is already awaiting review.'},{status:409});
 		if(error instanceof Error&&error.message==='VERIFICATION_ALREADY_APPROVED')return NextResponse.json({error:'Your first-party identity verification is already approved.'},{status:409});
+		if(error instanceof Error&&error.message==='TIER_2_ALREADY_APPROVED')return NextResponse.json({error:'Your Tier 2 identity review has already been approved.'},{status:409});
+		if(error instanceof Error&&['TIER_REQUEST_CHANGED','TIER_REQUEST_ALREADY_ACTIVE'].includes(error.message))return NextResponse.json({error:'A Tier 2 request is already being reviewed. Refresh your tier status before submitting again.'},{status:409});
 		if(error instanceof Error&&error.message==='VERIFICATION_STATE_CHANGED')return NextResponse.json({error:'The verification case changed while submitting. Try again.'},{status:409});
 		const code=error&&typeof error==='object'&&'code' in error?String(error.code):'';
 		if(code==='P2002'||code==='P2034')return NextResponse.json({error:'The verification case changed while submitting. Refresh its status and try again.'},{status:409});

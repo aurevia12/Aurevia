@@ -174,7 +174,7 @@ export default function AdminKycCasesPanel(){
 			const response=await fetch(`/api/admin/kyc/verifications/${encodeURIComponent(detail.id)}`,{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to save the case decision.');
-			setMessage(result.tier3Upgraded?'Case approved and account automatically upgraded to Tier 3.':`Case status updated to ${result.status.replaceAll('_',' ').toLowerCase()}.`);
+			setMessage(result.tier3RequestCreated?'Case approved and a separate Tier 3 review request was added to Tier management.':`Case status updated to ${result.status.replaceAll('_',' ').toLowerCase()}.`);
 			setDetail(null);await loadQueue();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to save the case decision.')}
 		finally{setBusy(false)}

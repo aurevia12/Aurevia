@@ -30,8 +30,10 @@ export function getTierProfileRequirements(input:{name:string|null;country:strin
 
 export function getAccountTier(context:TierContext):{label:AccountTier;progress:number;eligibleForRealTrading:boolean;verified:boolean}{
 	const verifiedIdentity=context.accountMode===AccountMode.REAL&&context.profileComplete&&context.kycStatus===KycStatus.APPROVED;
-	const tierThreeApproved=Math.min(3,Math.max(1,context.approvedTier||1))>=3;
-	const level=tierThreeApproved&&verifiedIdentity?3:context.profileComplete?2:1;
+	const approvedTier=Math.min(3,Math.max(1,context.approvedTier??1));
+	const tierThreeApproved=approvedTier>=3;
+	const tierTwoApproved=context.accountMode===AccountMode.DEMO||(approvedTier>=2&&context.kycStatus===KycStatus.APPROVED);
+	const level=tierThreeApproved&&verifiedIdentity?3:context.profileComplete&&tierTwoApproved?2:1;
 	return {label:`TIER ${level}` as AccountTier,progress:Math.round(level/3*100),eligibleForRealTrading:context.accountMode===AccountMode.REAL,verified:level===3};
 }
 

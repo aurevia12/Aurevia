@@ -5,7 +5,7 @@ import {requireAdmin} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {createNotification} from '@/lib/notifications';
 import {enqueueKycEmail,type KycEmailEvent} from '@/lib/kyc-email-outbox';
-import {promoteApprovedKycCaseToTierThree} from '@/lib/kyc-tier-promotion';
+import {queueTierThreeRequestAfterKycApproval} from '@/lib/kyc-tier-promotion';
 import {createPrivateSignedUrl,deletePrivateObject,PrivateStorageError} from '@/lib/private-storage';
 import {createEncryptedPrivateFileResponse,PrivateFileEncryptionError} from '@/lib/private-file-server';
 
@@ -42,10 +42,10 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
    if(current.status===input.status&&current.reviewNote===(input.reviewNote||null))throw new Error('DOCUMENT_REVIEW_UNCHANGED');
    const now=new Date();
    const document=await tx.kycDocument.update({where:{id:current.id},data:{status:input.status,reviewedAt:now,reviewNote:input.reviewNote||null}});
-   let tier3Promoted=false;
+   let tier3RequestCreated=false;
    if(current.kind==='PROOF_OF_ADDRESS'&&input.status==='APPROVED'){
     const approvedCase=await tx.kycVerification.findFirst({where:{userId:current.userId,status:'APPROVED'},orderBy:{reviewedAt:'desc'},select:{id:true}});
-    if(approvedCase)tier3Promoted=await promoteApprovedKycCaseToTierThree(tx,{userId:current.userId,verificationId:approvedCase.id,administratorId:admin.id,now});
+    if(approvedCase)tier3RequestCreated=await queueTierThreeRequestAfterKycApproval(tx,{userId:current.userId,verificationId:approvedCase.id,administratorId:admin.id});
    }
    if(input.status==='RESUBMISSION_REQUIRED'&&current.kind!=='PROOF_OF_ADDRESS'){
     await tx.user.update({where:{id:current.userId},data:{kycStatus:'NEEDS_CHANGES'}});
@@ -61,9 +61,9 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
     UNDER_REVIEW:'DOCUMENT_REVIEWED',
    };
    await enqueueKycEmail(tx,current.userId,documentEmailEvent[input.status],`kyc-email:document:${current.id}:${input.status}:${now.toISOString()}`);
-   return {document,tier3Promoted};
+   return {document,tier3RequestCreated};
   });
-  return NextResponse.json({id:reviewed.document.id,status:reviewed.document.status,reviewedAt:reviewed.document.reviewedAt,tier3Promoted:reviewed.tier3Promoted},{headers:{'Cache-Control':'private, no-store'}});
+  return NextResponse.json({id:reviewed.document.id,status:reviewed.document.status,reviewedAt:reviewed.document.reviewedAt,tier3RequestCreated:reviewed.tier3RequestCreated},{headers:{'Cache-Control':'private, no-store'}});
  }catch(error){
   if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
   if(error instanceof Error&&error.message==='FORBIDDEN')return NextResponse.json({error:'Forbidden'},{status:403});

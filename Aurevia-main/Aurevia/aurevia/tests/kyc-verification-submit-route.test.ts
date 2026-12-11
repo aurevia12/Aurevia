@@ -12,6 +12,11 @@ const mocks=vi.hoisted(()=>({
 	eventCreate:vi.fn(),
 	documentCreate:vi.fn(),
 	draftDeleteMany:vi.fn(),
+	tierRequestCreate:vi.fn(),
+	tierRequestFindFirst:vi.fn(),
+	tierRequestUpdateMany:vi.fn(),
+	tierRequestFindUniqueOrThrow:vi.fn(),
+	auditCreate:vi.fn(),
 	validateKycImage:vi.fn(),
 	createPrivateObjectKey:vi.fn(),
 	uploadPrivateObject:vi.fn(),
@@ -80,6 +85,11 @@ describe('first-party KYC submission route',()=>{
 		mocks.caseUpdateMany.mockResolvedValue({count:1});
 		mocks.eventCreate.mockResolvedValue({});
 		mocks.draftDeleteMany.mockResolvedValue({count:1});
+		mocks.tierRequestCreate.mockResolvedValue({id:'tier-request-1',status:'PENDING_REVIEW'});
+		mocks.tierRequestFindFirst.mockResolvedValue(null);
+		mocks.tierRequestUpdateMany.mockResolvedValue({count:1});
+		mocks.tierRequestFindUniqueOrThrow.mockResolvedValue({id:'tier-request-1',status:'PENDING_REVIEW'});
+		mocks.auditCreate.mockResolvedValue({});
 		mocks.documentCreate.mockImplementation(async({data}:{data:{kind:string;documentSide:string}})=>({id:`${data.kind}-${data.documentSide}`}));
 		mocks.validateKycImage.mockImplementation(async(_file:File,side:string)=>({bytes:Buffer.from(side),mime:'image/png',width:640,height:480,sha256:(side==='FRONT'?'a':'b').repeat(64)}));
 		let key=0;
@@ -98,6 +108,8 @@ describe('first-party KYC submission route',()=>{
 			kycDocument:{create:mocks.documentCreate},
 			privateFileKeyEnvelope:{createMany:vi.fn()},
 			kycVerificationDraft:{deleteMany:mocks.draftDeleteMany},
+			tierUpgradeRequest:{create:mocks.tierRequestCreate,findFirst:mocks.tierRequestFindFirst,updateMany:mocks.tierRequestUpdateMany,findUniqueOrThrow:mocks.tierRequestFindUniqueOrThrow},
+			auditLog:{create:mocks.auditCreate},
 		}));
 	});
 
@@ -118,6 +130,19 @@ describe('first-party KYC submission route',()=>{
 		expect(mocks.createNotification).toHaveBeenCalledOnce();
 		expect(mocks.notifyActiveAdmins).toHaveBeenCalledOnce();
 		expect(mocks.enqueueKycEmail).toHaveBeenCalledWith(expect.anything(),'user-1','VERIFICATION_SUBMITTED','kyc-verification:case-1:submitted');
+	});
+
+	it('creates one pending Tier 2 request with audit and admin notification for an unapproved REAL account',async()=>{
+		mocks.userFindUnique.mockResolvedValue({id:'user-1',name:'Customer Example',country:'United States',phone:null,status:'ACTIVE',accountMode:'REAL',approvedTier:1,kycStatus:'PENDING',kycDocuments:[],kyc:{submittedAt:null}});
+
+		const response=await POST(submissionRequest());
+		const body=await response.json();
+
+		expect(response.status).toBe(201);
+		expect(body.tierRequest).toMatchObject({id:'tier-request-1',status:'PENDING_REVIEW'});
+		expect(mocks.tierRequestCreate).toHaveBeenCalledWith(expect.objectContaining({data:{userId:'user-1',currentTier:1,requestedTier:2}}));
+		expect(mocks.auditCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({action:'TIER_UPGRADE_REQUESTED',entity:'TIER_REQUEST'})}));
+		expect(mocks.notifyActiveAdmins).toHaveBeenCalledTimes(2);
 	});
 
 	it('rejects expired documents and exact duplicate evidence sets before storing files',async()=>{
@@ -144,6 +169,25 @@ describe('first-party KYC submission route',()=>{
 		expect(response.status).toBe(201);
 		expect(mocks.caseUpdateMany).toHaveBeenCalledWith(expect.objectContaining({where:{id:'case-prior',status:'RESUBMISSION_REQUIRED'},data:{status:'CANCELLED'}}));
 		expect(mocks.caseCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({supersedesId:'case-prior'})}));
+	});
+
+	it('reopens the existing Tier 2 request when the user resubmits requested evidence',async()=>{
+		mocks.userFindUnique.mockResolvedValue({id:'user-1',name:'Customer Example',country:'United States',phone:null,status:'ACTIVE',accountMode:'REAL',approvedTier:1,kycStatus:'NEEDS_CHANGES',kycDocuments:[],kyc:{submittedAt:null}});
+		mocks.caseFindFirst
+			.mockResolvedValueOnce({status:'RESUBMISSION_REQUIRED'})
+			.mockResolvedValueOnce({id:'case-prior',status:'RESUBMISSION_REQUIRED'});
+		mocks.tierRequestFindFirst.mockResolvedValue({id:'tier-request-1',status:'NEEDS_INFORMATION',updatedAt:new Date()});
+
+		const response=await POST(submissionRequest());
+		const body=await response.json();
+
+		expect(response.status).toBe(201);
+		expect(body.tierRequest).toMatchObject({id:'tier-request-1',status:'PENDING_REVIEW'});
+		expect(mocks.tierRequestUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+			where:expect.objectContaining({id:'tier-request-1',status:'NEEDS_INFORMATION'}),
+			data:expect.objectContaining({status:'PENDING_REVIEW',adminReason:null}),
+		}));
+		expect(mocks.tierRequestCreate).not.toHaveBeenCalled();
 	});
 
 	it('rejects unknown client fields rather than accepting client-supplied case status',async()=>{

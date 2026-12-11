@@ -24,7 +24,7 @@ vi.mock('@/lib/private-file-server',async importOriginal=>{
 });
 vi.mock('@/lib/notifications',()=>({createNotification:vi.fn()}));
 vi.mock('@/lib/kyc-email-outbox',()=>({enqueueKycEmail:vi.fn()}));
-vi.mock('@/lib/kyc-tier-promotion',()=>({promoteApprovedKycCaseToTierThree:vi.fn()}));
+vi.mock('@/lib/kyc-tier-promotion',()=>({queueTierThreeRequestAfterKycApproval:vi.fn()}));
 
 import {GET} from '@/app/api/admin/kyc/documents/[id]/route';
 

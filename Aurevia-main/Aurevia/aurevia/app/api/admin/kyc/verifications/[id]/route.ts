@@ -6,8 +6,7 @@ import {db} from '@/lib/db';
 import {enqueueKycEmail} from '@/lib/kyc-email-outbox';
 import {kycDocumentRegistry} from '@/lib/kyc-verification';
 import {createNotification} from '@/lib/notifications';
-import {synchronizeCompletedProfileTier} from '@/lib/tier-progression';
-import {promoteApprovedKycCaseToTierThree} from '@/lib/kyc-tier-promotion';
+import {queueTierThreeRequestAfterKycApproval} from '@/lib/kyc-tier-promotion';
 import {decryptKycIdentityInformation} from '@/lib/kyc-identity';
 
 const reviewSchema=z.discriminatedUnion('decision',[
@@ -81,10 +80,17 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
 				select:{id:true},
 			});
 			if(latest?.id!==current.id)throw new Error('NEWER_VERIFICATION_EXISTS');
+			if(input.decision==='APPROVE'||input.decision==='REJECT'||input.decision==='RESUBMISSION_REQUIRED'){
+				const tierTwoRequest=await tx.tierUpgradeRequest.findFirst({
+					where:{userId:current.userId,requestedTier:2,status:{in:['PENDING_REVIEW','NEEDS_INFORMATION']}},
+					select:{id:true},
+				});
+				if(tierTwoRequest)throw new Error('TIER_REQUEST_REVIEW_REQUIRED');
+			}
 
 			const now=new Date();
 			if(input.decision==='ASSIGN_TO_ME'){
-				if(current.assignedToId===admin.id)return {id:current.id,status:current.status,assignedToId:admin.id,tier3Upgraded:false};
+				if(current.assignedToId===admin.id)return {id:current.id,status:current.status,assignedToId:admin.id,tier3RequestCreated:false};
 				const assigned=await tx.kycVerification.updateMany({
 					where:{id:current.id,status:current.status,updatedAt:current.updatedAt},
 					data:{assignedToId:admin.id},
@@ -98,7 +104,7 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
 					actorId:admin.id,action:'KYC_VERIFICATION_ASSIGNED',entity:'KYC_VERIFICATION',entityId:current.id,
 					metadata:{userId:current.userId,assignedToId:admin.id},
 				}});
-				return {id:current.id,status:current.status,assignedToId:admin.id,tier3Upgraded:false};
+				return {id:current.id,status:current.status,assignedToId:admin.id,tier3RequestCreated:false};
 			}
 			const documents=await tx.kycDocument.findMany({
 				where:{verificationId:current.id},
@@ -139,8 +145,12 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
 				await tx.kycDocument.updateMany({where:{verificationId:current.id,status:{in:['SUBMITTED','UNDER_REVIEW']}},data:{status:'APPROVED',reviewedAt:now,reviewNote:null}});
 				const user=await tx.user.findUniqueOrThrow({where:{id:current.userId},select:{id:true,name:true,country:true,phone:true,status:true,role:true,accountMode:true,kycStatus:true,approvedTier:true}});
 				if(user.status!==UserStatus.ACTIVE||user.role!=='USER'||user.accountMode!==AccountMode.REAL)throw new Error('ACCOUNT_NOT_ELIGIBLE');
-				await synchronizeCompletedProfileTier(tx,user.id);
-				await tx.user.update({where:{id:user.id},data:{kycStatus:'APPROVED',verifiedAt:now}});
+				const legacyTierTwo=user.approvedTier<2;
+				await tx.user.update({where:{id:user.id},data:{kycStatus:'APPROVED',verifiedAt:now,...(legacyTierTwo?{approvedTier:2}:{})}});
+				if(legacyTierTwo)await tx.auditLog.create({data:{
+					actorId:admin.id,action:'TIER_2_LEGACY_KYC_APPROVED',entity:'USER',entityId:user.id,
+					metadata:{previousTier:user.approvedTier,newTier:2,verificationId:current.id},
+				}});
 			}else if(input.decision==='REJECT'||input.decision==='RESUBMISSION_REQUIRED'){
 				if(input.decision==='REJECT')await tx.kycDocument.updateMany({where:{verificationId:current.id,status:{in:['SUBMITTED','UNDER_REVIEW']}},data:{status:'REJECTED',reviewedAt:now,reviewNote:input.reason}});
 				else await tx.kycDocument.updateMany({where:{id:{in:input.documentIds},verificationId:current.id,status:{in:['SUBMITTED','UNDER_REVIEW']}},data:{status:'RESUBMISSION_REQUIRED',reviewedAt:now,reviewNote:input.reason}});
@@ -164,21 +174,19 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
 				metadata:{userId:current.userId,fromStatus:current.status,toStatus:nextStatus,...(input.decision==='RESUBMISSION_REQUIRED'?{documentIds:input.documentIds}:{}),...(input.decision==='ESCALATE'?{}:{reason:input.reason||null})},
 			}});
 
-			let tier3Upgraded=false;
+			let tier3RequestCreated=false;
 			if(input.decision==='APPROVE'){
-				tier3Upgraded=await promoteApprovedKycCaseToTierThree(tx,{userId:current.userId,verificationId:current.id,administratorId:admin.id,now});
-				if(!tier3Upgraded){
-					const dedupeKey=`kyc-verification:${current.id}:approved`;
-					await createNotification(tx,{
-						userId:current.userId,
-						type:NotificationType.KYC,
-						title:'Identity verification approved',
-						message:'An authorized administrator approved your identity verification. Tier 3 remains subject to your existing profile and proof-of-address requirements.',
-						dedupeKey,
-						actionUrl:'/kyc',
-					});
-					await enqueueKycEmail(tx,current.userId,'VERIFICATION_APPROVED',dedupeKey);
-				}
+				tier3RequestCreated=await queueTierThreeRequestAfterKycApproval(tx,{userId:current.userId,verificationId:current.id,administratorId:admin.id});
+				const dedupeKey=`kyc-verification:${current.id}:approved`;
+				await createNotification(tx,{
+					userId:current.userId,
+					type:NotificationType.KYC,
+					title:'Identity verification approved',
+					message:'An authorized administrator approved your identity verification. Tier 3 access remains locked until its separate administrator review is approved.',
+					dedupeKey,
+					actionUrl:'/kyc',
+				});
+				await enqueueKycEmail(tx,current.userId,'VERIFICATION_APPROVED',dedupeKey);
 			}else if(input.decision==='REJECT'||input.decision==='RESUBMISSION_REQUIRED'){
 				const dedupeKey=`kyc-verification:${current.id}:${nextStatus}`;
 				await createNotification(tx,{
@@ -191,7 +199,7 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
 				});
 				await enqueueKycEmail(tx,current.userId,input.decision==='REJECT'?'VERIFICATION_REJECTED':'VERIFICATION_RESUBMISSION',dedupeKey);
 			}
-			return {id:current.id,status:nextStatus,reviewedAt:input.decision==='ESCALATE'?null:now,tier3Upgraded};
+			return {id:current.id,status:nextStatus,reviewedAt:input.decision==='ESCALATE'?null:now,tier3RequestCreated};
 		},{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
 		return NextResponse.json(result,{headers:{'Cache-Control':'private, no-store'}});
 	}catch(error){
@@ -200,6 +208,7 @@ export async function PATCH(request:Request,{params}:{params:Promise<{id:string}
 		if(error instanceof ZodError)return NextResponse.json({error:'Confirm the decision and provide valid review details.'},{status:400});
 		if(error instanceof SyntaxError)return NextResponse.json({error:'Review data must be valid JSON.'},{status:400});
 		if(error instanceof Error&&error.message==='VERIFICATION_NOT_FOUND')return NextResponse.json({error:'Verification case not found.'},{status:404});
+		if(error instanceof Error&&error.message==='TIER_REQUEST_REVIEW_REQUIRED')return NextResponse.json({error:'This identity case is linked to a Tier 2 request. Review or request replacement evidence in Tier management so both records update atomically.'},{status:409});
 		if(error instanceof Error&&['VERIFICATION_NOT_REVIEWABLE','NEWER_VERIFICATION_EXISTS','VERIFICATION_CHANGED','REQUIRED_EVIDENCE_MISSING','DOCUMENT_REPLACEMENT_REQUIRED','INVALID_RESUBMISSION_DOCUMENTS','ACCOUNT_NOT_ELIGIBLE'].includes(error.message))return NextResponse.json({error:'This case changed or is not eligible for that decision. Refresh the review workspace.'},{status:409});
 		if(error&&typeof error==='object'&&'code' in error&&['P2002','P2034'].includes(String(error.code)))return NextResponse.json({error:'The case changed during review. Refresh the review workspace.'},{status:409});
 		console.error('Administrator KYC decision could not be saved.',{errorType:error instanceof Error?error.name:'UnknownError'});

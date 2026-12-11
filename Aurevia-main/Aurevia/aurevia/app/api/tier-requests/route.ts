@@ -129,6 +129,7 @@ export async function PATCH(request:Request){
 			if(activeUser.accountMode!==AccountMode.REAL)throw new Error('REAL_MODE_REQUIRED');
 			const current=await tx.tierUpgradeRequest.findFirst({where:{id:input.id,userId:user.id,status:TierUpgradeStatus.NEEDS_INFORMATION}});
 			if(!current)throw new Error('REQUEST_NOT_FOUND');
+			if(current.requestedTier===2)throw new Error('TIER_2_RESUBMISSION_REQUIRED');
 			const changed=await tx.tierUpgradeRequest.updateMany({
 				where:{id:current.id,userId:user.id,status:TierUpgradeStatus.NEEDS_INFORMATION,updatedAt:current.updatedAt},
 				data:{userMessage:input.message,status:TierUpgradeStatus.PENDING_REVIEW,reviewedById:null,reviewedAt:null},
@@ -149,6 +150,7 @@ export async function PATCH(request:Request){
 		if(error instanceof Error&&error.message==='ACCOUNT_UNAVAILABLE')return NextResponse.json({error:'This account is unavailable.'},{status:403});
 		if(error instanceof Error&&error.message==='RATE_LIMITED')return NextResponse.json({error:'You have submitted several tier responses recently. Try again later.'},{status:429});
 		if(error instanceof Error&&error.message==='REQUEST_NOT_FOUND')return NextResponse.json({error:'No tier request is waiting for your information.'},{status:404});
+		if(error instanceof Error&&error.message==='TIER_2_RESUBMISSION_REQUIRED')return NextResponse.json({error:'Submit the requested identity evidence through Aurevia Verify to reopen your Tier 2 review.'},{status:409});
 		if(error instanceof Error&&error.message==='REQUEST_CHANGED')return NextResponse.json({error:'This tier request changed during submission. Refresh your tier status and try again.'},{status:409});
 		console.error('Tier review information could not be saved.',{errorType:error instanceof Error?error.name:'UnknownError'});
 		return NextResponse.json({error:'Unable to submit tier review information.'},{status:503});

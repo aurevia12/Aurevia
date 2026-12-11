@@ -31,7 +31,9 @@ export default function ProfileAvatar({className='',size=40,alt='',previewUrl}:{
 					setUrl(result.url);
 				}else if(result.objectUrl)URL.revokeObjectURL(result.url);
 			}catch(error){
-				if(active&&!controller.signal.aborted)console.error('Profile photo is unavailable.',error instanceof Error?error.name:'UnknownError');
+				// A missing or temporarily unavailable private photo has a
+				// first-class fallback; it is not an application exception.
+				if(active&&!controller.signal.aborted){if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl='';setUrl('')}
 			}
 		};
 		const onAvatarUpdated=(event:Event)=>{

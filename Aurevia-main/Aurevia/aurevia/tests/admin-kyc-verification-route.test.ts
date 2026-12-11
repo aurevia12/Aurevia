@@ -17,7 +17,8 @@ const mocks=vi.hoisted(()=>({
 	createNotification:vi.fn(),
 	enqueueKycEmail:vi.fn(),
 	synchronizeCompletedProfileTier:vi.fn(),
-	promoteApprovedKycCaseToTierThree:vi.fn(),
+	queueTierThreeRequestAfterKycApproval:vi.fn(),
+	tierRequestFindFirst:vi.fn(),
 }));
 
 vi.mock('@/lib/auth',()=>({requireAdmin:mocks.requireAdmin}));
@@ -25,7 +26,7 @@ vi.mock('@/lib/db',()=>({db:{$transaction:mocks.transaction}}));
 vi.mock('@/lib/notifications',()=>({createNotification:mocks.createNotification}));
 vi.mock('@/lib/kyc-email-outbox',()=>({enqueueKycEmail:mocks.enqueueKycEmail}));
 vi.mock('@/lib/tier-progression',()=>({synchronizeCompletedProfileTier:mocks.synchronizeCompletedProfileTier}));
-vi.mock('@/lib/kyc-tier-promotion',()=>({promoteApprovedKycCaseToTierThree:mocks.promoteApprovedKycCaseToTierThree}));
+vi.mock('@/lib/kyc-tier-promotion',()=>({queueTierThreeRequestAfterKycApproval:mocks.queueTierThreeRequestAfterKycApproval}));
 
 import {PATCH} from '@/app/api/admin/kyc/verifications/[id]/route';
 
@@ -52,14 +53,15 @@ describe('administrator first-party KYC case decisions',()=>{
 		mocks.createNotification.mockResolvedValue({});
 		mocks.enqueueKycEmail.mockResolvedValue(undefined);
 		mocks.synchronizeCompletedProfileTier.mockResolvedValue(false);
-		mocks.promoteApprovedKycCaseToTierThree.mockResolvedValue(false);
+		mocks.queueTierThreeRequestAfterKycApproval.mockResolvedValue(false);
+		mocks.tierRequestFindFirst.mockResolvedValue(null);
 		mocks.transaction.mockImplementation(async(callback:(tx:unknown)=>Promise<unknown>)=>callback({
 			kycVerification:{findUnique:mocks.caseFindUnique,findFirst:mocks.caseFindFirst,updateMany:mocks.caseUpdateMany},
 			kycVerificationEvent:{create:mocks.eventCreate},
 			kycDocument:{findMany:mocks.documentFindMany,updateMany:mocks.documentUpdateMany},
 			user:{findUniqueOrThrow:mocks.userFindUniqueOrThrow,update:mocks.userUpdate},
 			auditLog:{create:mocks.auditCreate},
-			tierUpgradeRequest:{updateMany:vi.fn()},
+			tierUpgradeRequest:{findFirst:mocks.tierRequestFindFirst,updateMany:vi.fn()},
 		}));
 	});
 

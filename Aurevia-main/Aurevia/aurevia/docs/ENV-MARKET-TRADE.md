@@ -29,6 +29,10 @@ their server-side keys are configured; Frankfurter supplies date-stamped foreign
 exchange rates. Frankfurter accepts only the official HTTPS base URLs
 `https://api.frankfurter.dev/v2` and `https://api.frankfurter.app`. Keys are sent
 only to their matching provider, and are never included in browser configuration.
+External quotes are best-effort and depend on provider uptime, rate limits, and
+account entitlements. Configure an entitled provider for dependable stock quotes;
+the dashboard reports unavailable quotes instead of presenting simulated prices as
+live data. No external feed can guarantee 100% availability.
 
 ## Trade execution
 

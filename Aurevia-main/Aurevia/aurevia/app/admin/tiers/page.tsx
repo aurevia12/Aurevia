@@ -2,13 +2,15 @@
 
 import {FormEvent,useCallback,useEffect,useState} from 'react';
 import Link from 'next/link';
-import {ArrowLeft,ExternalLink,Eye,EyeOff,RefreshCw,Search,ShieldCheck,Trash2,Users} from 'lucide-react';
+import {useSession} from 'next-auth/react';
+import {ArrowLeft,ExternalLink,Eye,EyeOff,FileSearch,RefreshCw,Search,ShieldCheck,Trash2,Users} from 'lucide-react';
 import AdminNav from '@/components/AdminNav';
+import {openPrivateFile} from '@/lib/private-file-client';
 
 type TierRequest={
 	id:string;currentTier:number;requestedTier:number;status:'PENDING_REVIEW'|'NEEDS_INFORMATION'|'APPROVED'|'REJECTED';
 	userMessage:string|null;adminReason:string|null;createdAt:string;reviewedAt:string|null;
-	user:{id:string;name:string|null;email:string;accountMode:'DEMO'|'REAL';kycStatus:string;approvedTier:number;phone:string|null;phoneVerified:boolean;country:string|null;kyc:{submittedAt:string|null}|null;kycDocuments:Array<{id:string;status:string}>};
+	user:{id:string;name:string|null;email:string;accountMode:'DEMO'|'REAL';kycStatus:string;approvedTier:number;phone:string|null;phoneVerified:boolean;country:string|null;kyc:{submittedAt:string|null;address:string|null}|null;kycDocuments:Array<{id:string;kind:string;status:string;filename:string;verificationId:string|null}>;kycVerifications:Array<{id:string;status:string;documentType:string;submittedAt:string|null}>};
 	reviewedBy:{name:string|null;email:string}|null;
 };
 type TierAccount={
@@ -23,6 +25,7 @@ const emptyData:AdminData={requests:[],accounts:[],total:0,page:1,pageSize:50,to
 const hiddenAccountsStorageKey='aurevia-admin-hidden-tier-accounts';
 
 export default function AdminTierReviews(){
+	const {data:session}=useSession();
 	const [data,setData]=useState<AdminData>(emptyData);
 	const [selectedId,setSelectedId]=useState('');
 	const [reason,setReason]=useState('');
@@ -85,7 +88,7 @@ export default function AdminTierReviews(){
 			const response=await fetch('/api/admin/tier-requests',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id:selected.id,status,reason:reason.trim()})});
 			const result=await response.json();
 			if(!response.ok)throw new Error(result.error||'Unable to save tier review.');
-			setNotice(status==='APPROVED'?'Tier 3 approved and recorded.':status==='REJECTED'?'Tier request rejected.':'More information requested.');
+			setNotice(status==='APPROVED'?`Tier ${selected.requestedTier} approved and recorded.`:status==='REJECTED'?'Tier request rejected.':'More information requested.');
 			setReason('');
 			await load();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to save tier review.')}
@@ -123,7 +126,24 @@ export default function AdminTierReviews(){
 		{notice&&<p className="mb-3 text-sm text-profit" role="status">{notice}</p>}{error&&<p className="mb-3 text-sm text-loss" role="alert">{error}</p>}
 		<div className="admin-support-layout">
 			<aside className="account-panel card p-4 admin-tier-queue"><div className="account-panel-title"><div><h2>Review queue</h2><p className="account-panel-subtitle">{visibleRequests.length} shown · {data.requests.length} loaded</p></div><ShieldCheck size={18} className="gold"/></div><label className="account-label">Request status<select className="input" value={filter} onChange={event=>setFilter(event.target.value)}><option value="PENDING_REVIEW">Pending review</option><option value="NEEDS_INFORMATION">Needs information</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option><option value="ALL">All requests</option></select></label>{loading?<p className="account-empty">Loading tier records…</p>:visibleRequests.length?<div className="support-ticket-list">{visibleRequests.map(item=><button key={item.id} type="button" className={`support-inbox-item ${selectedId===item.id?'is-selected':''}`} onClick={()=>setSelectedId(item.id)}><b>Tier {item.currentTier} → Tier {item.requestedTier}</b><span>{item.user.name||item.user.email}</span><small>{item.status.replaceAll('_',' ')} · {item.user.accountMode}</small><small>{new Date(item.createdAt).toLocaleString()}</small></button>)}</div>:<p className="account-empty">No tier requests in this state.</p>}</aside>
-			<section className="account-panel card p-5 admin-tier-review">{!selected?<div className="account-empty">Choose a request to review.</div>:<><div className="account-panel-title"><div><span className="status-pill mode-demo">{selected.status.replaceAll('_',' ')}</span><h2 className="mt-3">{selected.user.name||'Account holder'}</h2><p className="account-panel-subtitle">{selected.user.email} · Tier {selected.currentTier} to Tier {selected.requestedTier}</p></div><span className="muted text-xs">{new Date(selected.createdAt).toLocaleString()}</span></div><dl className="support-context"><div><dt>Account</dt><dd>{selected.user.accountMode} · current persisted tier {selected.user.approvedTier}</dd></div><div><dt>Profile requirements</dt><dd>Name {selected.user.name?'complete':'missing'} · country {selected.user.country?'complete':'missing'} · phone {selected.user.phone?'provided':'missing'} ({selected.user.phoneVerified?'verified':'not verified'})</dd></div><div><dt>Identity review</dt><dd>{selected.user.kycStatus} · submitted {selected.user.kyc?.submittedAt?'yes':'no'} · identity documents {selected.user.kycDocuments.length} ({selected.user.kycDocuments.map(document=>document.status).join(', ')||'none'})</dd></div><div><dt>User note</dt><dd>{selected.userMessage||'No note provided.'}</dd></div>{selected.reviewedBy&&<div><dt>Previous review</dt><dd>{selected.reviewedBy.name||selected.reviewedBy.email} · {selected.adminReason||'No reason recorded'}</dd></div>}</dl>{!['APPROVED','REJECTED'].includes(selected.status)&&<div className="support-admin-reply"><label className="account-label">Required review reason<textarea className="input min-h-24" minLength={3} maxLength={1000} value={reason} onChange={event=>setReason(event.target.value)} placeholder="Explain the decision or the information needed."/></label><div className="flex flex-wrap gap-2">{selected.requestedTier===3&&<button type="button" className="btn bg-gold text-black" disabled={busy||reason.trim().length<3} onClick={()=>void review('APPROVED')}>Approve Tier 3</button>}<button type="button" className="btn bg-white/5" disabled={busy||reason.trim().length<3} onClick={()=>void review('NEEDS_INFORMATION')}>Request information</button><button type="button" className="btn bg-white/5" disabled={busy||reason.trim().length<3} onClick={()=>void review('REJECTED')}>Reject request</button></div>{selected.requestedTier!==3&&<p className="text-xs muted">Legacy Tier 2 reviews cannot grant access; Tier 2 is automatic after profile completion.</p>}</div>}<p className="mt-4 text-xs leading-5 muted">Tier 3 requires a complete profile and approved KYC identity evidence. Tier status does not bypass separate account, provider, or financial controls.</p></>}</section>
+			<section className="account-panel card p-5 admin-tier-review">
+				{!selected?<div className="account-empty">Choose a request to review.</div>:<>
+					<div className="account-panel-title"><div><span className="status-pill mode-demo">{selected.status.replaceAll('_',' ')}</span><h2 className="mt-3">{selected.user.name||'Account holder'}</h2><p className="account-panel-subtitle">{selected.user.email} · Tier {selected.currentTier} to Tier {selected.requestedTier}</p></div><span className="muted text-xs">{new Date(selected.createdAt).toLocaleString()}</span></div>
+					<dl className="support-context">
+						<div><dt>Account</dt><dd>{selected.user.accountMode} · current persisted tier {selected.user.approvedTier}</dd></div>
+						<div><dt>Profile requirements</dt><dd>Name {selected.user.name?'complete':'missing'} · country {selected.user.country?'complete':'missing'} · phone {selected.user.phone?'provided':'missing'} ({selected.user.phoneVerified?'verified':'not verified'})</dd></div>
+						<div><dt>Identity review</dt><dd>{selected.user.kycStatus} · latest case {selected.user.kycVerifications[0]?.status||'not submitted'} · submitted {selected.user.kycVerifications[0]?.submittedAt?'yes':'no'} · address {selected.user.kyc?.address||'not provided'}</dd></div>
+						<div><dt>User note</dt><dd>{selected.userMessage||'No note provided.'}</dd></div>
+						{selected.reviewedBy&&<div><dt>Previous review</dt><dd>{selected.reviewedBy.name||selected.reviewedBy.email} · {selected.adminReason||'No reason recorded'}</dd></div>}
+					</dl>
+					{selected.user.kycDocuments.length>0&&<div className="mt-4"><h3 className="text-sm font-semibold">Submitted evidence</h3><ul className="mt-2 divide-y divide-white/10">{selected.user.kycDocuments.map(document=><li className="flex flex-wrap items-center justify-between gap-2 py-2" key={document.id}><span className="text-sm">{document.filename} · {document.kind.replaceAll('_',' ')} · {document.status.replaceAll('_',' ')}</span><button className="btn min-h-10 bg-white/5" type="button" disabled={!session?.user?.id} onClick={()=>void openPrivateFile(`/api/admin/kyc/documents/${encodeURIComponent(document.id)}`,selected.user.id,session?.user?.id||'','kyc').catch(exception=>setError(exception instanceof Error?exception.message:'Unable to open private evidence.'))}><FileSearch size={14}/>Open private evidence</button></li>)}</ul></div>}
+					{!['APPROVED','REJECTED'].includes(selected.status)&&<div className="support-admin-reply">
+						<label className="account-label">Required review reason<textarea className="input min-h-24" minLength={3} maxLength={1000} value={reason} onChange={event=>setReason(event.target.value)} placeholder="Explain the decision or the information needed."/></label>
+						<div className="flex flex-wrap gap-2"><button type="button" className="btn bg-gold text-black" disabled={busy||reason.trim().length<3} onClick={()=>void review('APPROVED')}>Approve Tier {selected.requestedTier}</button><button type="button" className="btn bg-white/5" disabled={busy||reason.trim().length<3} onClick={()=>void review('NEEDS_INFORMATION')}>Request information</button><button type="button" className="btn bg-white/5" disabled={busy||reason.trim().length<3} onClick={()=>void review('REJECTED')}>Reject request</button></div>
+					</div>}
+					<p className="mt-4 text-xs leading-5 muted">Tier 2 approval updates the verification and account status atomically. Tier 3 additionally requires approved identity evidence, a residential address, and approved proof of address.</p>
+				</>}
+			</section>
 		</div>
 
 		<section className="account-panel card p-4 sm:p-5 mt-5 admin-tier-directory">

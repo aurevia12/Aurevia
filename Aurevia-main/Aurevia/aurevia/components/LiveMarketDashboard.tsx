@@ -121,6 +121,10 @@ function LiveMarketDashboardContent(){
   const activeQuote=(selectedBatchQuote&&isQuote(selectedBatchQuote)?selectedBatchQuote:undefined)||historyQuery.data?.quote;
   const activeQuoteIsExternal=!!activeQuote&&isExternalMarketDataSource(activeQuote.source);
   const activeQuoteStatus=!activeQuote?'Unavailable':activeQuote.isStale?'Stale':activeQuoteIsExternal?'Current':'Indicative';
+  const currentSupportedQuoteCount=AVAILABLE_MARKET_ASSETS.filter(asset=>{
+    const quote=batchQuotes.get(asset.id);
+    return isQuote(quote)&&!quote.isStale&&isExternalMarketDataSource(quote.source);
+  }).length;
   const liveQuotes=[...batchQuotes.values()].filter((item):item is MarketQuote=>isQuote(item)&&!item.isStale);
   const gainers=[...liveQuotes].filter(item=>item.changeKnown!==false&&item.changePercent>0).sort((a,b)=>b.changePercent-a.changePercent).slice(0,3);
   const losers=[...liveQuotes].filter(item=>item.changeKnown!==false&&item.changePercent<0).sort((a,b)=>a.changePercent-b.changePercent).slice(0,3);
@@ -313,12 +317,12 @@ function LiveMarketDashboardContent(){
     }
   }
 
-  const liveAvailableAssets=AVAILABLE_MARKET_ASSETS.filter(asset=>isQuote(batchQuotes.get(asset.id)));
-  const filteredAssets=liveAvailableAssets.filter(asset=>!activeList.symbols.includes(asset.id)&&`${asset.id} ${asset.name} ${asset.ticker}`.toLowerCase().includes(symbolSearch.toLowerCase())).slice(0,7);
+  const supportedAssets=AVAILABLE_MARKET_ASSETS;
+  const filteredAssets=supportedAssets.filter(asset=>!activeList.symbols.includes(asset.id)&&`${asset.id} ${asset.name} ${asset.ticker}`.toLowerCase().includes(symbolSearch.toLowerCase())).slice(0,7);
   const performance=returnMetrics(annualQuery.data?.candles||historyQuery.data?.candles||[],activeQuote||undefined);
   const todayRange=activeQuote?.dayLow!==null&&activeQuote?.dayLow!==undefined&&activeQuote?.dayHigh!==null&&activeQuote?.dayHigh!==undefined?activeQuote.dayHigh-activeQuote.dayLow:null;
   const todayPosition=todayRange&&activeQuote?.dayLow!==null&&activeQuote?.dayLow!==undefined?Math.max(0,Math.min(100,(activeQuote.price-activeQuote.dayLow)/todayRange*100)):50;
-  const marketPulseAssets=liveAvailableAssets.filter(asset=>marketCategory==='Favorites'
+  const marketPulseAssets=supportedAssets.filter(asset=>marketCategory==='Favorites'
     ?activeList.symbols.includes(asset.id)
     :marketCategory==='Forex'?asset.type==='FOREX'
     :marketCategory==='Crypto'?asset.type==='CRYPTO'
@@ -334,7 +338,7 @@ function LiveMarketDashboardContent(){
     <section className="live-ticker" aria-label="Market ticker">
       <div className="live-ticker-label"><Activity size={14}/> MARKET DATA</div>
       <div className="live-ticker-track">
-        {TICKER_SYMBOLS.filter(id=>isQuote(batchQuotes.get(id))).map(id=>{
+        {TICKER_SYMBOLS.map(id=>{
           const item=batchQuotes.get(id);
           return <button type="button" className={`live-ticker-item ${selectedAsset.id===id?'is-active':''}`} key={id} onClick={()=>selectSymbol(id)}>
             <span>{id}</span>{isQuote(item)?<><strong>{formatPrice(item.price,item.asset.currency,item.asset.type==='FOREX')}</strong><em className={item.changeKnown===false?'':tone(item.changePercent)}>{item.changeKnown===false?'Daily change —':`${item.changePercent>=0?'▲':'▼'} ${formatPercent(item.changePercent)}`}</em></>:<small className="live-unavailable">{item?'Unavailable':'···'}</small>}
@@ -367,7 +371,7 @@ function LiveMarketDashboardContent(){
         {showAddSymbol&&<div className="live-symbol-picker"><label className="live-search"><Search size={14}/><input value={symbolSearch} onChange={event=>setSymbolSearch(event.target.value)} placeholder="Search symbol" aria-label="Search for a symbol to add"/></label><div className="live-symbol-results">{filteredAssets.length?filteredAssets.map(asset=><button type="button" key={asset.id} onClick={()=>{addSymbol(asset.id);setSymbolSearch('')}}><span><b>{asset.id}</b><small>{asset.name}</small></span><Plus size={14}/></button>):<p>No more symbols available.</p>}</div></div>}
 
         <div className="live-watchlist-items" aria-label="Watchlist assets">
-          {activeList.symbols.filter(id=>isQuote(batchQuotes.get(id))).map(id=>{
+          {activeList.symbols.map(id=>{
             const asset=getMarketAsset(id);
             const item=batchQuotes.get(id);
             if(!asset)return null;
@@ -386,7 +390,7 @@ function LiveMarketDashboardContent(){
 
       <section className="live-main-column">
         <section className="user-market-assets live-market-pulse" aria-label="Supported market quotes">
-          <header className="user-market-assets-heading"><div><span className="user-dashboard-eyebrow">SUPPORTED INSTRUMENTS</span><h2>Market pulse</h2></div><small>{batchQuery.isLoading?'Loading market prices':batchQuery.isError?'Market prices unavailable':'Market quotes'}</small></header>
+          <header className="user-market-assets-heading"><div><span className="user-dashboard-eyebrow">SUPPORTED INSTRUMENTS</span><h2>Market pulse</h2></div><small>{batchQuery.isLoading?'Loading market prices':`${currentSupportedQuoteCount}/${supportedAssets.length} current external quotes`}</small></header>
           <div className="user-market-categories" role="group" aria-label="Filter market instruments">{MARKET_CATEGORIES.map(category=><button key={category} type="button" aria-pressed={marketCategory===category} className={marketCategory===category?'is-selected':''} onClick={()=>setMarketCategory(category)}>{category}</button>)}</div>
           {marketPulseAssets.length?<div className="user-market-asset-grid">{marketPulseAssets.map(asset=>{
             const quote=batchQuotes.get(asset.id);
@@ -455,7 +459,7 @@ function LiveMarketDashboardContent(){
           <div className="live-performance">{performance.map(metric=><div key={metric.label}><span>{metric.label}</span><b className={metric.value===null?'':tone(metric.value)}>{metric.value===null?'—':formatPercent(metric.value)}</b></div>)}</div>
         </div>
 
-        <section className="live-comparison-section"><div className="live-section-title"><div><span>MARKET BENCHMARKS</span><h2>Quick comparison</h2></div><span className="live-source-note">Daily change · current quote</span></div><div class="live-comparison-grid">{COMPARISON_SYMBOLS.filter(id=>isQuote(batchQuotes.get(id))).map(id=>{const quote=batchQuotes.get(id);const asset=getMarketAsset(id)!;return <button type="button" className={`live-comparison-card ${selectedAsset.id===id?'is-active':''}`} key={id} onClick={()=>selectSymbol(id)}><span>{id}</span><small>{asset.name}</small><strong className={tone(quote.changePercent)}>{quote.changeKnown===false?'—':formatPercent(quote.changePercent)}</strong><em>{formatPrice(quote.price,quote.asset.currency)}</em></button>})}</div></section>
+        <section className="live-comparison-section"><div className="live-section-title"><div><span>MARKET BENCHMARKS</span><h2>Quick comparison</h2></div><span className="live-source-note">Daily change · current quote</span></div><div className="live-comparison-grid">{COMPARISON_SYMBOLS.map(id=>{const quote=batchQuotes.get(id);const asset=getMarketAsset(id);if(!asset)return null;return <button type="button" className={`live-comparison-card ${selectedAsset.id===id?'is-active':''}`} key={id} onClick={()=>selectSymbol(id)}><span>{id}</span><small>{asset.name}</small><strong className={isQuote(quote)?tone(quote.changePercent):''}>{isQuote(quote)?quote.changeKnown===false?'—':formatPercent(quote.changePercent):'Unavailable'}</strong><em>{isQuote(quote)?formatPrice(quote.price,quote.asset.currency):'Quote unavailable'}</em></button>})}</div></section>
       </section>
 
       <aside className="live-right-panel">

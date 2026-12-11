@@ -120,6 +120,24 @@
 .live-mobile-list-button{border-radius:6px}
 .live-market-page :is(button,select,input):focus-visible{outline:2px solid rgba(210,183,120,.8);outline-offset:2px}
 
+.live-market-page .live-ticker{min-height:58px;margin-bottom:14px}
+.live-market-page .live-ticker-item{min-width:118px;padding:6px 12px}
+.live-market-page .live-market-grid{gap:14px}
+.live-market-page .live-sidebar{padding:14px 12px 12px}
+.live-market-page .live-main-column{gap:14px}
+.live-market-page .live-right-panel{gap:8px}
+.live-market-page :is(.live-chart-card,.live-right-card,.live-market-pulse,.live-movers-group){border-radius:8px}
+.live-market-page .live-market-pulse{padding:12px}
+.live-market-page .live-chart-card{padding:18px 18px 14px}
+.live-market-page .live-chart-canvas{height:330px}
+.live-market-page .live-right-card{padding:15px 13px}
+.live-market-page .live-comparison-card{gap:3px;padding:11px 12px}
+.live-market-page .live-movers-group{padding:10px 12px}
+.live-market-page .live-mover{min-height:40px;padding:6px 8px}
+.live-market-page .user-market-asset-grid{gap:6px;margin-top:8px}
+.live-market-page .user-market-asset{gap:4px 6px;padding:7px 8px}
+.live-market-page .live-watch-row{min-height:54px;grid-template-columns:12px minmax(65px,1fr) 48px auto 0;gap:5px}
+
 @media(max-width:1260px){
 	.live-market-grid{grid-template-columns:minmax(230px,270px) minmax(0,1fr);gap:15px}
 }
@@ -144,10 +162,12 @@
 	.live-market-heading p{max-width:34ch;font-size:11px}
 	.live-source-status{max-width:154px;min-height:0;padding:9px 10px;font-size:10px}
 	.live-source-status small{font-size:9px}
-	.live-ticker{min-height:56px}
+	.live-market-page .live-ticker{min-height:52px}
 	.live-ticker-label{padding-inline:11px}
-	.live-ticker-item{min-width:112px}
-	.live-chart-card{padding:16px 13px 14px}
+	.live-market-page .live-ticker-item{min-width:105px;padding:6px 10px}
+	.live-market-page .live-chart-card{padding:14px 12px 12px}
+	.live-market-page .live-chart-canvas{height:270px;min-height:240px}
+	.live-market-page .live-movers-group{padding:8px 10px}
 	.live-price-line{margin-top:15px}
 	.live-price-line>strong{font-size:30px}
 	.live-chart-toolbar{gap:5px}

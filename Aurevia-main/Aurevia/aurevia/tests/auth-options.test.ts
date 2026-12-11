@@ -85,11 +85,12 @@ describe('auth session expiration',()=>{
     expect(getAuthSessionCookieName(false)).toBe('next-auth.session-token');
   });
 
-  it('uses a persistent 30-day session limit regardless of the legacy remember-device option',()=>{
+  it('uses a long-lived session until logout regardless of the legacy remember-device option',()=>{
     expect(getAuthSessionMaxAge(false)).toBe(AUTH_SESSION_DEFAULT_MAX_AGE_SECONDS);
     expect(getAuthSessionMaxAge(true)).toBe(AUTH_SESSION_REMEMBERED_MAX_AGE_SECONDS);
-    expect(AUTH_SESSION_DEFAULT_MAX_AGE_SECONDS).toBe(AUTH_SESSION_REMEMBERED_MAX_AGE_SECONDS);
-    expect(AUTH_SESSION_MAX_AGE_SECONDS).toBe(AUTH_SESSION_DEFAULT_MAX_AGE_SECONDS);
+    expect(AUTH_SESSION_MAX_AGE_SECONDS).toBe(100*365*24*60*60);
+    expect(AUTH_SESSION_DEFAULT_MAX_AGE_SECONDS).toBe(AUTH_SESSION_MAX_AGE_SECONDS);
+    expect(AUTH_SESSION_REMEMBERED_MAX_AGE_SECONDS).toBe(AUTH_SESSION_MAX_AGE_SECONDS);
     expect(authOptions.session?.maxAge).toBe(AUTH_SESSION_REMEMBERED_MAX_AGE_SECONDS);
     expect(authOptions.jwt?.maxAge).toBe(AUTH_SESSION_REMEMBERED_MAX_AGE_SECONDS);
   });

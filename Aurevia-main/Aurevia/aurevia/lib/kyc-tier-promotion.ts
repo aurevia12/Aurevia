@@ -1,14 +1,13 @@
 import {AccountMode,NotificationType,Prisma,TierUpgradeStatus} from '@prisma/client';
-import {enqueueKycEmail} from '@/lib/kyc-email-outbox';
-import {createNotification} from '@/lib/notifications';
+import {createNotification,notifyActiveAdmins} from '@/lib/notifications';
 import {getTierProfileRequirements,validateTierThreeApproval} from '@/lib/production-policy';
-import {synchronizeCompletedProfileTier} from '@/lib/tier-progression';
 
-export async function promoteApprovedKycCaseToTierThree(
+const openStatuses=[TierUpgradeStatus.PENDING_REVIEW,TierUpgradeStatus.NEEDS_INFORMATION];
+
+export async function queueTierThreeRequestAfterKycApproval(
 	tx:Prisma.TransactionClient,
-	input:{userId:string;verificationId:string;administratorId:string;now?:Date},
+	input:{userId:string;verificationId:string;administratorId:string},
 ){
-	const now=input.now??new Date();
 	const [verification,user,caseDocuments]=await Promise.all([
 		tx.kycVerification.findFirst({where:{id:input.verificationId,userId:input.userId,status:'APPROVED'},select:{id:true}}),
 		tx.user.findUnique({where:{id:input.userId},select:{
@@ -18,7 +17,7 @@ export async function promoteApprovedKycCaseToTierThree(
 		}}),
 		tx.kycDocument.findMany({where:{verificationId:input.verificationId,status:'APPROVED'},select:{kind:true}}),
 	]);
-	if(!verification||!user||user.role!=='USER'||user.status!=='ACTIVE'||user.accountMode!==AccountMode.REAL||user.kycStatus!=='APPROVED'||user.approvedTier>=3)return false;
+	if(!verification||!user||user.role!=='USER'||user.status!=='ACTIVE'||user.accountMode!==AccountMode.REAL||user.kycStatus!=='APPROVED'||user.approvedTier!==2)return false;
 	if(!caseDocuments.some(document=>document.kind==='IDENTITY_DOCUMENT')||!caseDocuments.some(document=>document.kind==='SELFIE'))return false;
 	const profileRequirements=getTierProfileRequirements(user);
 	if(!profileRequirements.profileComplete)return false;
@@ -36,31 +35,40 @@ export async function promoteApprovedKycCaseToTierThree(
 		throw error;
 	}
 
-	await synchronizeCompletedProfileTier(tx,user.id);
-	const promoted=await tx.user.updateMany({
-		where:{id:user.id,role:'USER',status:'ACTIVE',accountMode:AccountMode.REAL,approvedTier:{lt:3},kycStatus:'APPROVED'},
-		data:{approvedTier:3},
+	const existing=await tx.tierUpgradeRequest.findFirst({
+		where:{userId:user.id,status:{in:openStatuses}},
+		select:{id:true,requestedTier:true},
 	});
-	if(promoted.count!==1)return false;
-	await tx.tierUpgradeRequest.updateMany({
-		where:{userId:user.id,status:{in:[TierUpgradeStatus.PENDING_REVIEW,TierUpgradeStatus.NEEDS_INFORMATION]}},
-		data:{status:TierUpgradeStatus.APPROVED,adminReason:'Automatically approved with the administrator-approved KYC case.',reviewedById:input.administratorId,reviewedAt:now},
+	if(existing)return false;
+
+	const request=await tx.tierUpgradeRequest.create({
+		data:{userId:user.id,currentTier:2,requestedTier:3},
 	});
 	await tx.auditLog.create({data:{
 		actorId:input.administratorId,
-		action:'KYC_TIER_AUTO_PROMOTED',
-		entity:'KYC_VERIFICATION',
-		entityId:verification.id,
-		metadata:{userId:user.id,previousTier:user.approvedTier,newTier:3},
+		action:'TIER_UPGRADE_REQUESTED',
+		entity:'TIER_REQUEST',
+		entityId:request.id,
+		metadata:{userId:user.id,currentTier:2,requestedTier:3,source:'KYC_REQUIREMENTS_COMPLETED',verificationId:verification.id},
 	}});
 	await createNotification(tx,{
 		userId:user.id,
 		type:NotificationType.ACCOUNT,
-		title:'Identity verification approved — Tier 3',
-		message:'Your Aurevia identity verification has been approved. Your account has automatically been upgraded to Tier 3. You can now access the features available to your approved account level.',
-		dedupeKey:`kyc-verification:${verification.id}:tier3`,
+		title:'Tier 3 review requested',
+		message:'Your approved identity review and proof of address meet the Tier 3 requirements. Your account is awaiting a separate administrator decision.',
+		dedupeKey:`tier-request:${request.id}:user`,
+		relatedEntity:'TIER_REQUEST',
+		relatedId:request.id,
 		actionUrl:'/tier',
 	});
-	await enqueueKycEmail(tx,user.id,'VERIFICATION_TIER3_APPROVED',`kyc-verification:${verification.id}:tier3`);
+	await notifyActiveAdmins(tx,{
+		type:NotificationType.ACCOUNT,
+		title:'Tier 3 review requested',
+		message:'A user completed the Tier 3 requirements and is awaiting final administrator review.',
+		dedupeKey:`tier-request:${request.id}:admin`,
+		relatedEntity:'TIER_REQUEST',
+		relatedId:request.id,
+		actionUrl:'/admin/tiers',
+	});
 	return true;
 }

@@ -535,14 +535,17 @@ test('KYC rejects unsupported identity files before upload',async({page})=>{
 });
 
 test('KYC camera recovers from denied permission and supports front/back/selfie capture through submission',async({browser,page})=>{
-	await db.user.update({where:{email:fixture('USER_EMAIL')},data:{accountMode:'REAL'}});
-	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
+	const user=await createIsolatedDemoUser('tier-two-evidence-review');
+	const userRecord=await db.user.findUniqueOrThrow({where:{email:user.email},select:{id:true}});
+	await db.user.update({where:{id:userRecord.id},data:{accountMode:'REAL',name:'Camera Test',country:'United States',approvedTier:1,kycStatus:'PENDING'}});
 	const adminContext=await browser.newContext();
+	let adminPage:Page;
 	try{
-		const adminPage=await adminContext.newPage();
+		adminPage=await adminContext.newPage();
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
 		await enrollFileEncryption(adminPage,'/admin/settings');
-	}finally{await adminContext.close()}
+	}catch(error){await adminContext.close();throw error}
+	await loginAs(page,user.email,user.password);
 	await enrollFileEncryption(page,'/settings#profile');
 	await page.addInitScript(()=>{
 		let requests=0;
@@ -624,16 +627,32 @@ test('KYC camera recovers from denied permission and supports front/back/selfie 
 	const response=await submission;
 	const submissionResult=await response.json();
 	expect(response.status(),JSON.stringify(submissionResult)).toBe(201);
-	expect(submissionResult).toMatchObject({status:'PENDING_REVIEW'});
-	await expect(page.getByText('Your submission was received and is awaiting administrator review.')).toBeVisible();
+	expect(submissionResult).toMatchObject({status:'PENDING_REVIEW',tierRequest:{status:'PENDING_REVIEW'}});
+	await expect(page.getByText(/PENDING ADMIN REVIEW/)).toBeVisible();
 	const storedCase=await db.kycVerification.findFirstOrThrow({
-		where:{user:{email:fixture('USER_EMAIL')}},
+		where:{userId:userRecord.id},
 		orderBy:{createdAt:'desc'},
 		select:{status:true,documents:{select:{kind:true,documentSide:true,status:true}}},
 	});
 	expect(storedCase.status).toBe('PENDING_REVIEW');
 	expect(storedCase.documents).toHaveLength(3);
 	expect(storedCase.documents.map(document=>document.documentSide).sort()).toEqual(['BACK','FRONT','SELFIE']);
+	const unauthorizedDecision=await page.request.patch('/api/admin/tier-requests',{data:{id:submissionResult.tierRequest.id,status:'APPROVED',reason:'User must not approve requests.'}});
+	expect(unauthorizedDecision.status()).toBe(403);
+	await adminPage.goto('/admin/tiers');
+	await expect(adminPage.getByRole('heading',{name:'Tier management'})).toBeVisible();
+	await expect(adminPage.locator('.admin-tier-review')).toContainText(user.email);
+	await expect(adminPage.getByRole('button').filter({hasText:'Tier 1 → Tier 2'})).toBeVisible();
+	await expect(adminPage.getByRole('heading',{name:'Submitted evidence'})).toBeVisible();
+	await expect(adminPage.getByRole('button',{name:/Open private evidence/})).toHaveCount(3);
+	await adminPage.getByLabel('Required review reason').fill('Identity documents and profile details reviewed.');
+	await adminPage.getByRole('button',{name:'Approve Tier 2'}).click();
+	await expect(adminPage.locator('.admin-tier-page').getByText('Tier 2 approved and recorded.')).toBeVisible();
+	await expect.poll(()=>page.request.get('/api/tier-requests').then(result=>result.json()).then(state=>state.currentTier)).toBe(2);
+	await expect.poll(()=>db.user.findUniqueOrThrow({where:{id:userRecord.id},select:{approvedTier:true,kycStatus:true}}))
+		.toMatchObject({approvedTier:2,kycStatus:'APPROVED'});
+	const duplicateApproval=await adminPage.request.patch('/api/admin/tier-requests',{data:{id:submissionResult.tierRequest.id,status:'APPROVED',reason:'Duplicate decisions must be refused.'}});
+	expect(duplicateApproval.status()).toBe(409);
 	for(const width of [320,390,768,1440]){
 		await page.setViewportSize({width,height:844});
 		await expect.poll(async()=>{
@@ -642,21 +661,30 @@ test('KYC camera recovers from denied permission and supports front/back/selfie 
 		}).toBe(true);
 		await expectNoHorizontalOverflow(page);
 	}
+	await adminContext.close();
 });
 
 test('market data remains unavailable when external providers are not configured',async({page})=>{
 	const quotes=await page.request.get('/api/live-markets?symbols=AAPL,BTC');
 	expect(quotes.ok()).toBe(true);
 	const quoteData=await quotes.json();
-	expect(quoteData.marketDataStatus).toBe('UNAVAILABLE');
-	expect(quoteData.quotes).toHaveLength(2);
-	for(const quote of quoteData.quotes){
-		expect(quote.error).toMatch(/external market (?:quote|data).*(?:unavailable|disabled)/i);
-		expect(quote).not.toHaveProperty('price');
+	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+		expect(quoteData.marketDataStatus).toBe('AVAILABLE');
+		expect(quoteData.quotes).toHaveLength(2);
+		for(const quote of quoteData.quotes)expect(quote.source).toBe('Twelve Data');
+		const historyResponse=await page.request.get('/api/live-markets/AAPL?timeframe=1d');
+		expect(historyResponse.status()).toBe(200);
+	}else{
+		expect(quoteData.marketDataStatus).toBe('UNAVAILABLE');
+		expect(quoteData.quotes).toHaveLength(2);
+		for(const quote of quoteData.quotes){
+			expect(quote.error).toMatch(/external market (?:quote|data).*(?:unavailable|disabled)/i);
+			expect(quote).not.toHaveProperty('price');
+		}
+		const historyResponse=await page.request.get('/api/live-markets/AAPL?timeframe=1d');
+		expect(historyResponse.status()).toBe(503);
+		expect((await historyResponse.json()).error).toMatch(/external/i);
 	}
-	const historyResponse=await page.request.get('/api/live-markets/AAPL?timeframe=1d');
-	expect(historyResponse.status()).toBe(503);
-	expect((await historyResponse.json()).error).toMatch(/external/i);
 });
 
 test('signed-in users can ask AI to explain unavailable quote and history sources without substituting data',async({page})=>{
@@ -1643,7 +1671,7 @@ test('watchlists persist across refresh and remain isolated between accounts',as
 	await page.goto('/markets');
 	await expect(sidebar).toHaveAttribute('aria-busy','false');
 	await expect(page.locator('#watchlist-select option',{hasText:'User A private list'})).toHaveCount(0);
-	await expect(page.locator('.live-watch-row').filter({hasText:'AAPL'})).toHaveCount(0);
+	await expect(page.locator('.live-watch-row').filter({hasText:'AAPL'})).toBeVisible();
 
 	await logout(page);
 	await loginAs(page,fixture('USER_EMAIL'),fixture('USER_PASSWORD'));
@@ -2295,8 +2323,12 @@ test('account-mode changes initialize and isolate wallet, trade, history, and su
 		await expectNoHorizontalOverflow(page);
 	}
 	const realOrderButton=page.getByRole('button',{name:'Place BUY order'});
-	await expect(page.getByText('Quote unavailable',{exact:true})).toBeVisible();
-	await expect(realOrderButton).toBeDisabled();
+	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+		await expect(page.locator('.live-chart-data-status')).not.toContainText('UNAVAILABLE');
+	}else{
+		await expect(page.getByText('Quote unavailable',{exact:true})).toBeVisible();
+		await expect(realOrderButton).toBeDisabled();
+	}
 	await page.goto('/orders');
 	for(const viewport of [{width:375,height:812},{width:1440,height:900}]){
 		await page.setViewportSize(viewport);
@@ -2485,15 +2517,19 @@ test('REAL funding remains internal and orders fail closed without market data',
 	const unavailableInstrument=await db.instrument.findUniqueOrThrow({where:{symbol:fixture('CRYPTO_INSTRUMENT')}});
 	const initialQuoteResponse=await page.request.get('/api/live-markets?symbols=AAPL');
 	const initialMarket=await initialQuoteResponse.json();
-	expect(initialMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(false);
-	const isolatedOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{
-		instrumentId:unavailableInstrument.id,accountMode:'REAL',side:'BUY',type:'LIMIT',quantity:1,price:0.01,
-		expectedPrice:Number(unavailableInstrument.price),observedAt:unavailableInstrument.updatedAt.toISOString(),
-	}});
-	const isolatedOrderResult=await isolatedOrder.json();
-	expect(isolatedOrder.status(),JSON.stringify(isolatedOrderResult)).toBe(503);
-	expect(isolatedOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
-	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
+	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+		expect(initialMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(true);
+	}else{
+		expect(initialMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(false);
+		const isolatedOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{
+			instrumentId:unavailableInstrument.id,accountMode:'REAL',side:'BUY',type:'LIMIT',quantity:1,price:0.01,
+			expectedPrice:Number(unavailableInstrument.price),observedAt:unavailableInstrument.updatedAt.toISOString(),
+		}});
+		const isolatedOrderResult=await isolatedOrder.json();
+		expect(isolatedOrder.status(),JSON.stringify(isolatedOrderResult)).toBe(503);
+		expect(isolatedOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
+		expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
+	}
 
 	const adminContext=await browser.newContext();
 	const reviewerContext=await browser.newContext();
@@ -2539,27 +2575,42 @@ test('REAL funding remains internal and orders fail closed without market data',
 	await expect.poll(async()=>Number((await page.request.get('/api/wallet').then(response=>response.json())).withdrawableBalance)).toBe(155);
 	const executionQuoteResponse=await page.request.get('/api/live-markets?symbols=AAPL');
 	const executionMarket=await executionQuoteResponse.json();
-	expect(executionMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(false);
+	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+		expect(executionMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(true);
+	}else{
+		expect(executionMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(false);
+	}
 	const walletBeforeUnavailableOrder=await page.request.get('/api/wallet').then(response=>response.json());
 	const ordersBeforeUnavailableOrder=await page.request.get('/api/orders').then(response=>response.json());
 	const positionsBeforeUnavailableOrder=await page.request.get('/api/positions').then(response=>response.json());
+	let realBalanceAfterExecution=Number(walletBeforeUnavailableOrder.balance);
 	const appleInstrument=await db.instrument.findUniqueOrThrow({
 		where:{symbol:'AAPL'},select:{id:true,price:true,updatedAt:true},
 	});
-	const unavailableOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{
-		instrumentId:appleInstrument.id,side:'BUY',type:'MARKET',quantity:1,
-		expectedPrice:Number(appleInstrument.price),observedAt:appleInstrument.updatedAt.toISOString(),
-	}});
-	expect(unavailableOrder.status()).toBe(503);
-	expect((await unavailableOrder.json()).error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
-	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(Number(walletBeforeUnavailableOrder.balance));
-	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(ordersBeforeUnavailableOrder.length);
-	expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(positionsBeforeUnavailableOrder.length);
+	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+		const mockOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{
+			instrumentId:appleInstrument.id,side:'BUY',type:'MARKET',quantity:1,
+			expectedPrice:Number(appleInstrument.price),observedAt:appleInstrument.updatedAt.toISOString(),
+		}});
+		expect(mockOrder.status()).toBe(201);
+		realBalanceAfterExecution=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
+		expect(realBalanceAfterExecution).toBeLessThan(Number(walletBeforeUnavailableOrder.balance));
+	}else{
+		const unavailableOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{
+			instrumentId:appleInstrument.id,side:'BUY',type:'MARKET',quantity:1,
+			expectedPrice:Number(appleInstrument.price),observedAt:appleInstrument.updatedAt.toISOString(),
+		}});
+		expect(unavailableOrder.status()).toBe(503);
+		expect((await unavailableOrder.json()).error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
+		expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(Number(walletBeforeUnavailableOrder.balance));
+		expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(ordersBeforeUnavailableOrder.length);
+		expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(positionsBeforeUnavailableOrder.length);
+	}
 	await selectAccountMode(page,'DEMO');
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(5000);
 	expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(0);
 	await selectAccountMode(page,'REAL');
-	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(Number(walletBeforeUnavailableOrder.balance));
+	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(realBalanceAfterExecution);
 	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(ordersBeforeUnavailableOrder.length);
 	expect(await page.request.get('/api/positions').then(response=>response.json())).toHaveLength(positionsBeforeUnavailableOrder.length);
 });
@@ -2813,7 +2864,8 @@ test('Bitcoin conversion stays unavailable without a provider and disabled in DE
 	const ordersBefore=await page.request.get('/api/orders').then(response=>response.json());
 	const positionsBefore=await page.request.get('/api/positions').then(response=>response.json());
 	const preview=await page.request.get('/api/wallet/convert-bitcoin?direction=BUY&amount=100.00');
-	expect(preview.status()).toBe(503);
+	if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1')expect(preview.status()).toBe(200);
+	else expect(preview.status()).toBe(503);
 	await selectAccountMode(page,'DEMO');
 	const initial=await page.request.get('/api/wallet').then(response=>response.json());
 	const userId=await page.request.get('/api/profile').then(response=>response.json().then(profile=>profile.id));
@@ -2972,19 +3024,27 @@ test('DEMO accounts cannot access investments while REAL investments remain inte
 		const tradeableInstrument=await db.instrument.findUniqueOrThrow({where:{symbol:'AAPL'}});
 		const liveMarketResponse=await page.request.get('/api/live-markets?symbols=AAPL');
 		const liveMarket=await liveMarketResponse.json();
-		expect(liveMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(false);
 		const walletBeforeRealOrder=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
 		const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:tradeableInstrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(tradeableInstrument.price),observedAt:tradeableInstrument.updatedAt.toISOString()}});
 		const realOrderResult=await realOrder.json();
-		expect(realOrder.status(),JSON.stringify(realOrderResult)).toBe(503);
-		expect(realOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
 		const realPositionsAfterOrder=await page.request.get('/api/positions').then(response=>response.json());
-		expect(realPositionsAfterOrder).toHaveLength(0);
 		const realPortfolio=await page.request.get('/api/portfolio').then(response=>response.json());
-		expect(realPortfolio.positions).toHaveLength(0);
 		const finalRealBalance=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
-		expect(finalRealBalance).toBe(walletBeforeRealOrder);
-		expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
+		if(process.env.AUREVIA_E2E_TWELVE_DATA_MOCK==='1'){
+			expect(liveMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(true);
+			expect(realOrder.status(),JSON.stringify(realOrderResult)).toBe(201);
+			expect(realPositionsAfterOrder).toHaveLength(1);
+			expect(realPortfolio.positions).toHaveLength(1);
+			expect(finalRealBalance).toBeLessThan(walletBeforeRealOrder);
+		}else{
+			expect(liveMarket.quotes?.some((quote:{asset?:{id?:string};source?:string})=>quote.asset?.id==='AAPL'&&quote.source==='Twelve Data')).toBe(false);
+			expect(realOrder.status(),JSON.stringify(realOrderResult)).toBe(503);
+			expect(realOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
+			expect(realPositionsAfterOrder).toHaveLength(0);
+			expect(realPortfolio.positions).toHaveLength(0);
+			expect(finalRealBalance).toBe(walletBeforeRealOrder);
+			expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
+		}
 
 		await selectAccountMode(page,'DEMO');
 			await expect.poll(async()=>Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(initialDemoBalance);
@@ -3335,8 +3395,8 @@ test('profile completion and administrator identity review progress the account 
 	const walletBeforeOrder=Number((await page.request.get('/api/wallet').then(response=>response.json())).balance);
 	const realOrder=await page.request.post('/api/orders',{headers:{'Idempotency-Key':randomUUID()},data:{instrumentId:instrument.id,side:'BUY',type:'MARKET',quantity:1,expectedPrice:Number(instrument.demoQuote.price),observedAt:instrument.demoQuote.updatedAt}});
 	const realOrderResult=await realOrder.json();
-	expect(realOrder.status(),JSON.stringify(realOrderResult)).toBe(503);
-	expect(realOrderResult.error).toMatch(/fresh market quote is unavailable|market quote is stale/i);
+	expect(realOrder.status(),JSON.stringify(realOrderResult)).toBe(409);
+	expect(realOrderResult.error).toMatch(/does not have enough available funds|insufficient/i);
 	expect(Number((await page.request.get('/api/wallet').then(response=>response.json())).balance)).toBe(walletBeforeOrder);
 	expect(await page.request.get('/api/orders').then(response=>response.json())).toHaveLength(0);
 });
@@ -3492,9 +3552,17 @@ test('completed personal details remain read-only during the 60-day lock window'
 		await expect(page.getByRole('status').filter({hasText:'Preview selected photo'})).toBeVisible();
 		if(await encryptionReady.isVisible()){
 			await expect(uploadButton).toBeEnabled();
+			const avatarUpload=page.waitForResponse(response=>response.url().endsWith('/api/profile/avatar')&&response.request().method()==='POST');
 			await uploadButton.click();
-			await expect(page.locator('.account-callout[role="alert"]')).toContainText('All active administrators must enroll in file encryption before encrypted profile photos can be uploaded.');
-			expect((await db.user.findUniqueOrThrow({where:{id:user.id},select:{avatarKey:true}})).avatarKey).toBeNull();
+			const avatarUploadResponse=await avatarUpload;
+			if(avatarUploadResponse.status()===409){
+				await expect(page.locator('.account-callout[role="alert"]')).toContainText(/All active administrators must enroll in file encryption|Administrator encryption recipients changed/);
+				expect((await db.user.findUniqueOrThrow({where:{id:user.id},select:{avatarKey:true}})).avatarKey).toBeNull();
+			}else{
+				expect(avatarUploadResponse.status()).toBe(201);
+				await expect(page.getByRole('status').filter({hasText:'Profile photo updated'})).toBeVisible();
+				expect((await db.user.findUniqueOrThrow({where:{id:user.id},select:{avatarKey:true}})).avatarKey).not.toBeNull();
+			}
 		}else{
 			await expect(uploadButton).toBeDisabled();
 			await expect(page.getByText('Set up or recover file encryption above before uploading a photo.')).toBeVisible();

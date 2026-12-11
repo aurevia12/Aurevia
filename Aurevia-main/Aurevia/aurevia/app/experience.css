@@ -5851,6 +5851,18 @@ body:has(.dashboard-sidebar) .user-dashboard-metric>strong{margin:12px 0 7px;col
 body:has(.dashboard-sidebar) .user-dashboard-metric-foot{color:#87928b;font-size:9px}
 body:has(.dashboard-sidebar) .user-dashboard-active-tag{color:#d5bb68;font-size:8px}
 body:has(.dashboard-sidebar) .user-market-assets{border-color:rgba(255,255,255,.085);border-radius:14px;background:linear-gradient(145deg,#141715,#101211)}
+body:has(.dashboard-sidebar) .user-market-assets{margin:14px 0;padding:12px}
+body:has(.dashboard-sidebar) .user-market-asset-grid{gap:8px;margin-top:8px}
+body:has(.dashboard-sidebar) .market-watch-card .user-market-asset{min-height:90px;grid-template-columns:26px minmax(0,1fr);gap:4px 7px;padding:10px 30px 10px 10px}
+body:has(.dashboard-sidebar) .market-watch-symbol{width:25px;height:25px}
+body:has(.dashboard-sidebar) .market-watch-card .user-market-asset>span b{font-size:11px}
+body:has(.dashboard-sidebar) .market-watch-card .user-market-asset>span small{font-size:8px}
+body:has(.dashboard-sidebar) .market-watch-card .user-market-asset>strong{font-size:12px}
+body:has(.dashboard-sidebar) .market-watch-card .user-market-asset>em{font-size:8px}
+body:has(.dashboard-sidebar) .favorite-markets-panel{margin:14px 0 16px;padding:13px;border-radius:11px}
+body:has(.dashboard-sidebar) .favorite-markets-grid{gap:8px}
+body:has(.dashboard-sidebar) .favorite-markets-grid article{padding:10px;border-radius:8px}
+body:has(.dashboard-sidebar) .favorite-market-heading{gap:7px;margin-bottom:8px}
 body:has(.dashboard-sidebar) .user-dashboard-columns{gap:16px;margin-top:16px}
 body:has(.dashboard-sidebar) .user-dashboard-primary,body:has(.dashboard-sidebar) .user-dashboard-rail{gap:14px}
 body:has(.dashboard-sidebar) .user-dashboard-panel{padding:16px;border-radius:13px}

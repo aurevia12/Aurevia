@@ -430,6 +430,7 @@ export default function KycVerificationCenter({currentTier,onUpdated}:{currentTi
 			}
 			form.append('privateFileEncryption',JSON.stringify(encryptionManifest));
 			form.append('consent','true');
+			let tierTwoRequestCreated=false;
 			await new Promise<void>((resolve,reject)=>{
 				const request=new XMLHttpRequest();
 				request.open('POST','/api/kyc/verification');
@@ -443,6 +444,7 @@ export default function KycVerificationCenter({currentTier,onUpdated}:{currentTi
 					try{body=JSON.parse(request.responseText) as Record<string,unknown>}
 					catch{reject(new Error('The verification response could not be read.'));return}
 					if(request.status<200||request.status>=300){reject(new Error(typeof body.error==='string'?body.error:'Unable to submit your identity verification.'));return}
+					tierTwoRequestCreated=Boolean(body.tierRequest);
 					resolve();
 				};
 				request.send(form);
@@ -451,7 +453,7 @@ export default function KycVerificationCenter({currentTier,onUpdated}:{currentTi
 			draftInProgress.current=false;
 			setDraftStatus('idle');
 			setUploadProgress(null);
-			setMessage('Your submission was received and is awaiting administrator review.');
+			setMessage(tierTwoRequestCreated?'PENDING ADMIN REVIEW. Your Tier 2 request and identity documents were received.':'Your identity documents were received and are awaiting administrator review.');
 			await load();onUpdated();
 		}catch(exception){setError(exception instanceof Error?exception.message:'Unable to submit your identity verification.');setUploadProgress(null)}
 		finally{submissionInFlight.current=false;setSubmitting(false)}
