@@ -6,7 +6,7 @@ import {TIMEFRAMES} from '@/lib/live-market';
 import {TwelveDataMarketProvider} from '@/lib/providers/twelve-data-market-data';
 import type {TwelveDataIndicator} from '@/lib/providers/twelve-data-market-data';
 import {AlpacaMarketDataProvider} from '@/lib/providers/alpaca-market-data';
-import {AlphaVantageMarketProvider,BinanceMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,MassiveMarketProvider,supportsBinanceHistoryAsset,supportsMassiveHistoryAsset} from '@/lib/providers/fallback-market-data';
+import {AlphaVantageMarketProvider,BinanceMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,MassiveMarketProvider,TiingoMarketProvider,supportsBinanceHistoryAsset,supportsMassiveHistoryAsset} from '@/lib/providers/fallback-market-data';
 import {MarketProviderHttpError} from '@/lib/providers/market-data-http';
 import {aggregateChartCandles,chartIntervalSeconds,normalizeChartCandles} from '@/lib/chart-candles';
 import {getLatestTwelveDataPrice} from '@/lib/market-data/twelve-data-stream';
@@ -25,6 +25,7 @@ export type MarketProviderKeys={
 	twelveDataWebSocketUrl?:string;
 	productionLicenseConfirmed:boolean;
 	finnhubApiKey?:string;
+	tiingoApiKey?:string;
 	alphaVantageApiKey?:string;
 	fmpApiKey?:string;
 	alpacaApiKey?:string;
@@ -32,7 +33,7 @@ export type MarketProviderKeys={
 	alpacaDataFeed?:'iex'|'sip';
 };
 
-type ProviderId='massive'|'twelveData'|'alpaca'|'finnhub'|'alphaVantage'|'fmp'|'binance'|'yahoo';
+type ProviderId='massive'|'twelveData'|'alpaca'|'finnhub'|'tiingo'|'alphaVantage'|'fmp'|'binance'|'yahoo';
 type ProviderState={
 	fingerprint:string;
 	status:'CONNECTED'|'STALE_DATA'|'ERROR';
@@ -76,7 +77,7 @@ type Adapter={
 	feed?:string;
 };
 
-const providerHealth=new LRUCache<ProviderId,ProviderState>({max:8,ttl:10*60_000});
+const providerHealth=new LRUCache<ProviderId,ProviderState>({max:9,ttl:10*60_000});
 const symbolFailures=new LRUCache<string,true>({max:2_000,ttl:10*60_000});
 const staleQuoteCooldowns=new LRUCache<string,true>({max:500,ttl:30_000});
 const quoteCache=new LRUCache<string,MarketQuote>({max:400,ttl:30_000});
@@ -87,7 +88,7 @@ const providerAnomalies:ProviderAnomaly[]=[];
 // short chart intervals. Concurrent requests are coalesced separately below.
 const historyCache=new LRUCache<string,CachedHistory>({max:200,ttl:24*60*60_000});
 const pendingHistoryRequests=new Map<string,Promise<CachedHistory>>();
-const searchCache=new LRUCache<string,Promise<unknown[]>>({max:100,ttl:60*60_000});
+const searchCache=new LRUCache<string,Promise<{results:unknown[];source:string}|null>>({max:100,ttl:60*60_000});
 const indicatorCache=new LRUCache<string,Promise<unknown>>({max:200,ttl:5*60_000});
 const marketStateCache=new LRUCache<string,Promise<unknown[]>>({max:1,ttl:60_000});
 const maximumQuoteAgeMs=30_000;
@@ -116,6 +117,7 @@ const limiters={
 		strategy:Bottleneck.strategy.OVERFLOW,
 	}),
 	finnhub:new Bottleneck({maxConcurrent:1,minTime:1_000,highWater:8,strategy:Bottleneck.strategy.OVERFLOW}),
+	tiingo:new Bottleneck({maxConcurrent:1,minTime:1_000,highWater:8,strategy:Bottleneck.strategy.OVERFLOW}),
 	alphaVantage:new Bottleneck({maxConcurrent:1,minTime:12_000,highWater:4,strategy:Bottleneck.strategy.OVERFLOW}),
 	fmp:new Bottleneck({maxConcurrent:1,minTime:1_000,highWater:8,strategy:Bottleneck.strategy.OVERFLOW}),
 	binance:new Bottleneck({maxConcurrent:2,minTime:100,highWater:8,strategy:Bottleneck.strategy.OVERFLOW}),
@@ -198,6 +200,10 @@ function adapters(keys:MarketProviderKeys):Adapter[]{
 			getQuote:(asset:LiveMarketAsset)=>new FinnhubMarketProvider({apiKey:keys.finnhubApiKey!}).getQuote(asset),
 			getHistory:(asset:LiveMarketAsset,from:string,to:string,interval:string)=>new FinnhubMarketProvider({apiKey:keys.finnhubApiKey!}).getHistory(asset,from,to,interval),
 		}]:[]),
+		...(keys.tiingoApiKey?[{
+			id:'tiingo' as const,name:'Tiingo',key:keys.tiingoApiKey,categories:['STOCK'] as const,feed:'IEX',
+			getQuote:(asset:LiveMarketAsset)=>new TiingoMarketProvider({apiKey:keys.tiingoApiKey!}).getQuote(asset),
+		}]:[]),
 		...(keys.alphaVantageApiKey?[{
 			id:'alphaVantage' as const,name:'Alpha Vantage',key:keys.alphaVantageApiKey,categories:['STOCK','FOREX','CRYPTO'] as const,
 			quoteCategories:['STOCK'] as const,
@@ -208,8 +214,8 @@ function adapters(keys:MarketProviderKeys):Adapter[]{
 		...(keys.fmpApiKey?[{
 			id:'fmp' as const,name:'Financial Modeling Prep',key:keys.fmpApiKey,categories:['STOCK','INDEX'] as const,
 			historyIntervals:['1m','5m','15m','30m','1h','1d'],
-			getQuote:(asset:LiveMarketAsset)=>new FinancialModelingPrepMarketProvider({apiKey:keys.fmpApiKey!}).getQuote(asset),
 			getHistory:(asset:LiveMarketAsset,from:string,to:string,interval:string)=>new FinancialModelingPrepMarketProvider({apiKey:keys.fmpApiKey!}).getHistory(asset,from,to,interval),
+			search:(query:string,limit:number)=>new FinancialModelingPrepMarketProvider({apiKey:keys.fmpApiKey!}).search(query,limit),
 		}]:[]),
 		{
 			id:'binance' as const,name:'Binance',key:keys.binanceApiKey||'public',categories:['CRYPTO'] as const,
@@ -415,27 +421,16 @@ export async function getConfiguredMarketQuote(
 	const candidates=adapters(keys).filter(adapter=>
 		(adapter.id!=='twelveData'||process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed)&&
 		(!asset.exchange||adapter.supportsExchange)&&
+		!(options.requireExecutable&&asset.type==='STOCK'&&adapter.feed==='IEX')&&
 		!(options.requireExecutable&&adapter.id==='alpaca'&&asset.type==='STOCK'&&(keys.alpacaDataFeed??'iex')!=='sip')&&
 		(adapter.quoteCategories??adapter.categories).includes(asset.type)&&adapter.getQuote,
 	).sort((left,right)=>{
-		const priority:ProviderId[]=['twelveData','alpaca','finnhub','fmp','alphaVantage','massive','binance','yahoo'];
+		const priority:ProviderId[]=asset.type==='STOCK'
+			?['alpaca','twelveData','finnhub','tiingo','alphaVantage','massive','binance','yahoo','fmp']
+			:['twelveData','alpaca','finnhub','alphaVantage','massive','binance','yahoo','tiingo','fmp'];
 		return priority.indexOf(left.id)-priority.indexOf(right.id);
 	});
 	if(!candidates.length)return null;
-	if(keys.twelveDataApiKey&&(process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed)){
-		const tick=getLatestTwelveDataPrice(asset);
-		if(tick&&Date.now()-Date.parse(tick.updatedAt)<=maximumQuoteAgeMs&&(!options.requireExecutable||
-			typeof tick.bid==='number'&&tick.bid>0&&typeof tick.ask==='number'&&tick.ask>=tick.bid)){
-			const quote:MarketQuote={
-			asset,price:tick.price,bid:tick.bid,ask:tick.ask,change:0,changePercent:0,changeKnown:false,
-			marketStatus:'UNKNOWN',previousClose:null,open:null,volume:tick.volume,dayLow:null,dayHigh:null,
-			fiftyTwoWeekLow:null,fiftyTwoWeekHigh:null,updatedAt:tick.updatedAt,isStale:false,
-			sparkline:[],source:tick.source,
-			};
-			recordQuoteObservation(asset,quote);
-			return quote;
-		}
-	}
 	if(keys.alpacaApiKey&&keys.alpacaApiSecret){
 		const tick=getLatestAlpacaPrice(asset);
 		if(tick&&(!options.requireExecutable||tick.bid>0&&tick.ask>=tick.bid&&
@@ -447,6 +442,20 @@ export async function getConfiguredMarketQuote(
 				marketStatus:'UNKNOWN',previousClose:null,open:null,volume:null,dayLow:null,dayHigh:null,
 				fiftyTwoWeekLow:null,fiftyTwoWeekHigh:null,updatedAt:tick.updatedAt,isStale:false,
 				sparkline:[],source:tick.source,
+			};
+			recordQuoteObservation(asset,quote);
+			return quote;
+		}
+	}
+	if(keys.twelveDataApiKey&&(process.env.NODE_ENV!=='production'||keys.productionLicenseConfirmed)){
+		const tick=getLatestTwelveDataPrice(asset);
+		if(tick&&Date.now()-Date.parse(tick.updatedAt)<=maximumQuoteAgeMs&&(!options.requireExecutable||
+			typeof tick.bid==='number'&&tick.bid>0&&typeof tick.ask==='number'&&tick.ask>=tick.bid)){
+			const quote:MarketQuote={
+			asset,price:tick.price,bid:tick.bid,ask:tick.ask,change:0,changePercent:0,changeKnown:false,
+			marketStatus:'UNKNOWN',previousClose:null,open:null,volume:tick.volume,dayLow:null,dayHigh:null,
+			fiftyTwoWeekLow:null,fiftyTwoWeekHigh:null,updatedAt:tick.updatedAt,isStale:false,
+			sparkline:[],source:tick.source,
 			};
 			recordQuoteObservation(asset,quote);
 			return quote;
@@ -677,14 +686,29 @@ function getTwelveDataAdapter(keys:MarketProviderKeys){
 }
 
 export async function getConfiguredMarketSearch(query:string,limit:number,keys:MarketProviderKeys){
-	const adapter=getTwelveDataAdapter(keys);
-	if(!adapter?.search)return null;
-	const cacheKey=`${fingerprint(adapter.key)}:${query.toLowerCase()}:${limit}`;
+	const candidates=[
+		getTwelveDataAdapter(keys),
+		adapters(keys).find(adapter=>adapter.id==='fmp')??null,
+	].filter((adapter):adapter is Adapter=>Boolean(adapter?.search));
+	if(!candidates.length)return null;
+	const cacheKey=`${candidates.map(adapter=>fingerprint(adapter.key)).join(',')}:${query.toLowerCase()}:${limit}`;
 	const cached=searchCache.get(cacheKey);
 	if(cached)return cached;
-	const pending=attempt(adapter,()=>adapter.search!(query,limit));
+	const pending=(async()=>{
+		for(const adapter of candidates){
+			try{
+				const results=await attempt(adapter,()=>adapter.search!(query,limit));
+				if(results.length)return {results,source:adapter.name};
+			}catch(error){
+				logProviderFailure(adapter,'REFERENCE_SEARCH',error);
+			}
+		}
+		return null;
+	})();
 	searchCache.set(cacheKey,pending);
-	try{return await pending}catch(error){searchCache.delete(cacheKey);throw error}
+	const result=await pending;
+	if(!result)searchCache.delete(cacheKey);
+	return result;
 }
 
 export async function getConfiguredMarketIndicator(
@@ -715,12 +739,13 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 	const configured=adapters(keys);
 	const byId=new Map(configured.map(adapter=>[adapter.id,adapter]));
 	const specs=[
-		{id:'massive' as const,name:'Massive',variable:'MASSIVE_API_KEY',categories:['INDEX','STOCK','FOREX','CRYPTO'],capabilities:['stock_nbbo','historical_ohlcv'],rateLimit:'Requests are paced to one per second; subscription and exchange entitlements vary.'},
-		{id:'twelveData' as const,name:'Twelve Data',variable:'TWELVE_DATA_API_KEY',categories:['STOCK','FOREX','CRYPTO'],capabilities:['quotes','intraday_candles','daily_weekly_monthly_history','symbol_search','technical_indicators','market_state'],rateLimit:'Requests are paced to one every 8 seconds; plan quotas and symbol access vary.'},
 		{id:'alpaca' as const,name:'Alpaca',variable:'ALPACA_API_KEY and ALPACA_API_SECRET',categories:['STOCK','CRYPTO'],feed:(keys.alpacaDataFeed??'iex').toUpperCase(),capabilities:['stock_quotes','crypto_quotes','intraday_ohlcv'],rateLimit:`Feed: ${keys.alpacaDataFeed??'iex'}; feed entitlement determines eligible symbols and coverage.`},
+		{id:'twelveData' as const,name:'Twelve Data',variable:'TWELVE_DATA_API_KEY',categories:['STOCK','FOREX','CRYPTO'],capabilities:['quotes','intraday_candles','daily_weekly_monthly_history','symbol_search','technical_indicators','market_state'],rateLimit:'Requests are paced to one every 8 seconds; plan quotas and symbol access vary.'},
 		{id:'finnhub' as const,name:'Finnhub',variable:'FINNHUB_API_KEY',categories:['STOCK'],capabilities:['stock_quotes','stock_candles'],rateLimit:'Requests are paced to one per second; plan quotas and symbol access vary.'},
-		{id:'fmp' as const,name:'Financial Modeling Prep',variable:'FMP_API_KEY',categories:['STOCK','INDEX'],capabilities:['stock_quotes','index_quotes','historical_candles'],rateLimit:'Requests are paced to one per second; plan quotas and symbol access vary.'},
+		{id:'tiingo' as const,name:'Tiingo',variable:'TIINGO_API_KEY',categories:['STOCK'],feed:'IEX',capabilities:['iex_stock_quotes'],rateLimit:'IEX-only quote data; plan quotas and data entitlements vary. Not consolidated US market coverage.'},
 		{id:'alphaVantage' as const,name:'Alpha Vantage',variable:'ALPHA_VANTAGE_API_KEY',categories:['STOCK','FOREX','CRYPTO'],capabilities:['stock_quotes','stock_forex_crypto_history'],rateLimit:'Requests are paced to one every 12 seconds; plan quotas and symbol access vary.'},
+		{id:'massive' as const,name:'Massive',variable:'MASSIVE_API_KEY',categories:['INDEX','STOCK','FOREX','CRYPTO'],capabilities:['stock_nbbo','historical_ohlcv'],rateLimit:'Requests are paced to one per second; subscription and exchange entitlements vary.'},
+		{id:'fmp' as const,name:'Financial Modeling Prep',variable:'FMP_API_KEY',categories:['STOCK','INDEX'],capabilities:['historical_candles','reference_symbol_search'],rateLimit:'Requests are paced to one per second; plan quotas and symbol access vary.'},
 	];
 	return Promise.all(specs.map(async spec=>{
 		const adapter=byId.get(spec.id);
@@ -749,10 +774,15 @@ export async function getMarketProviderReadiness(keys:MarketProviderKeys,options
 				rateLimitErrors:current.rateLimitErrors,providerErrors:current.providerErrors});
 		}
 		try{
-			if(!adapter.getQuote)return withStreamHealth({...spec,configured:true,status:'NOT_CHECKED' as const,checkedAt:null,responseTimeMs:null});
-			await attempt(adapter,()=>adapter.getQuote!({
-				id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK',currency:'USD',
-			}));
+			if(adapter.getQuote){
+				await attempt(adapter,()=>adapter.getQuote!({
+					id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK',currency:'USD',
+				}));
+			}else if(adapter.search){
+				await attempt(adapter,()=>adapter.search!('AAPL',1));
+			}else{
+				return withStreamHealth({...spec,configured:true,status:'NOT_CHECKED' as const,checkedAt:null,responseTimeMs:null});
+			}
 			const health=providerHealth.get(spec.id);
 			const status=health?.status==='STALE_DATA'?'STALE_DATA' as const:'CONNECTED' as const;
 			return withStreamHealth({...spec,configured:true,status,...(status==='STALE_DATA'?{errorCode:'STALE_DATA'}:{}),checkedAt:health?.checkedAt??new Date().toISOString(),

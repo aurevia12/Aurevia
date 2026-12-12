@@ -39,6 +39,7 @@ export function getAdditionalMarketProviderKeys(marketData:ServerConfiguration['
 		twelveDataWebSocketUrl:marketData.twelveDataWebSocketUrl,
 		productionLicenseConfirmed:marketData.productionLicenseConfirmed,
 		finnhubApiKey:marketData.finnhubApiKey,
+		tiingoApiKey:marketData.tiingoApiKey,
 		alphaVantageApiKey:marketData.alphaVantageApiKey,
 		fmpApiKey:marketData.fmpApiKey,
 		alpacaApiKey:marketData.alpacaApiKey,
@@ -97,7 +98,7 @@ export async function getMarketQuoteWithFallback(asset:LiveMarketAsset,providers
 	const externalMarketDataDisabled=process.env.AUREVIA_E2E_DISABLE_EXTERNAL_MARKET_DATA==='1';
 	const hasConfiguredProvider=Boolean(
 		providers.twelveDataApiKey||(providers.alpacaApiKey&&providers.alpacaApiSecret)||
-		providers.finnhubApiKey||providers.alphaVantageApiKey||providers.fmpApiKey,
+		providers.finnhubApiKey||providers.tiingoApiKey||providers.alphaVantageApiKey,
 	);
 	if(externalMarketDataDisabled){
 		throw new MarketDataError('External market data is disabled for this test environment.',503);
@@ -193,17 +194,17 @@ export async function getMarketHistoryWithFallback(
 }
 
 export async function searchMarketSymbols(query:string,limit:number,providers:MarketProviderKeys){
-	let results:unknown[]|null=null;
+	let result:{results:unknown[];source:string}|null=null;
 	try{
 		const outcome=await withinBudget(getConfiguredMarketSearch(query,limit,providers),configuredUtilityBudgetMs);
-		if(outcome.completed)results=outcome.value;
+		if(outcome.completed)result=outcome.value;
 	}
 	catch(error){
 		console.warn('[market-data] Configured search unavailable; using the internal asset catalogue.',{
 			errorType:error instanceof Error?error.name:'UnknownError',
 		});
 	}
-	if(results?.length)return {results,source:'Twelve Data'};
+	if(result?.results.length)return result;
 	const normalizedQuery=query.trim().toLowerCase();
 	return {
 		results:MARKET_ASSETS

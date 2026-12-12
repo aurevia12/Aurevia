@@ -34,7 +34,7 @@ vi.mock('@/lib/live-market',()=>({
 		{id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK',currency:'USD'},
 	],
 	isExternalMarketDataSource:(source:string)=>[
-		'Twelve Data','Finnhub','Alpha Vantage','Financial Modeling Prep',
+		'Twelve Data','Finnhub','Tiingo','Alpha Vantage','Financial Modeling Prep',
 		'Binance','CoinGecko','CoinMarketCap','Massive','Frankfurter','Yahoo Finance','Stooq',
 	].includes(source),
 }));

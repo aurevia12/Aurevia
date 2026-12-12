@@ -440,6 +440,7 @@ describe('canonical environment configuration',()=>{
       TWELVE_DATA_API_KEY:'twelve-secret',
       TWELVE_DATA_WS_URL:'wss://ws.twelvedata.com',
       FINNHUB_API_KEY:'finnhub-secret',
+      TIINGO_API_KEY:'tiingo-secret',
       FMP_API_KEY:'fmp-secret',
       ALPHA_VANTAGE_API_KEY:'alpha-secret',
       MARKET_DATA_DISPLAY_LICENSES_CONFIRMED:'true',
@@ -448,15 +449,17 @@ describe('canonical environment configuration',()=>{
     expect(config.marketData).toMatchObject({
       configured:true,twelveDataApiKey:'twelve-secret',
       twelveDataWebSocketUrl:'wss://ws.twelvedata.com',twelveDataWebSocketUrlValid:true,
-      finnhubApiKey:'finnhub-secret',fmpApiKey:'fmp-secret',alphaVantageApiKey:'alpha-secret',
+      finnhubApiKey:'finnhub-secret',tiingoApiKey:'tiingo-secret',fmpApiKey:'fmp-secret',alphaVantageApiKey:'alpha-secret',
       productionLicenseConfirmed:true,
     });
     const summary=JSON.stringify(configurationSummary(config));
     expect(summary).not.toContain('twelve-secret');
     expect(summary).not.toContain('finnhub-secret');
+    expect(summary).not.toContain('tiingo-secret');
     expect(summary).not.toContain('fmp-secret');
     expect(summary).not.toContain('alpha-secret');
     expect(summary).toContain('"twelveDataConfigured":true');
+    expect(summary).toContain('"tiingoConfigured":true');
     expect(config.marketData.configured).toBe(true);
     expect(getServerConfiguration({}).marketData.configured).toBe(false);
   });

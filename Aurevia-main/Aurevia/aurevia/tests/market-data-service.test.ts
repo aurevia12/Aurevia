@@ -34,7 +34,7 @@ beforeEach(()=>{
 	mocks.getHistory.mockResolvedValue({
 		source:'Twelve Data',candles:[{time:1_800_000_000,open:199,high:201,low:198,close:200,volume:10}],
 	});
-	mocks.getSearch.mockResolvedValue([{symbol:'AAPL',name:'Apple Inc.'}]);
+	mocks.getSearch.mockResolvedValue({results:[{symbol:'AAPL',name:'Apple Inc.'}],source:'Twelve Data'});
 	mocks.getIndicator.mockResolvedValue({values:[{datetime:'2026-11-05',rsi:'55.3'}]});
 	mocks.getFreeCryptoHistory.mockResolvedValue([]);
 	mocks.getFreeHistory.mockResolvedValue([]);

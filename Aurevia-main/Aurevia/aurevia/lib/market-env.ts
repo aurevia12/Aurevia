@@ -27,18 +27,24 @@
 import {getServerConfiguration} from '@/lib/config/env';
 
 export type MarketProviderId =
+	| 'alpaca'
 	| 'twelve-data'
 	| 'finnhub'
+	| 'tiingo'
 	| 'alpha-vantage'
+	| 'massive'
 	| 'fmp'
 	| 'none';
 
 export type MarketProviderEndpoints = {
 	twelveDataBaseUrl: string;
 	twelveDataConfigured: boolean;
+	alpacaConfigured:boolean;
 	finnhubConfigured: boolean;
+	tiingoConfigured:boolean;
 	alphaVantageConfigured: boolean;
 	fmpConfigured: boolean;
+	massiveConfigured:boolean;
 	anyConfigured: boolean;
 	tickMs: number;
 	productionLicenseConfirmed: boolean;
@@ -51,9 +57,12 @@ export function getMarketProviderConfig(): MarketProviderEndpoints {
 	return {
 		twelveDataBaseUrl: md.twelveDataBaseUrl || 'https://api.twelvedata.com',
 		twelveDataConfigured: Boolean(md.twelveDataApiKey) && md.twelveDataBaseUrlValid,
+		alpacaConfigured:Boolean(md.alpacaApiKey&&md.alpacaApiSecret),
 		finnhubConfigured: Boolean(md.finnhubApiKey),
+		tiingoConfigured:Boolean(md.tiingoApiKey),
 		alphaVantageConfigured: Boolean(md.alphaVantageApiKey),
 		fmpConfigured: Boolean(md.fmpApiKey),
+		massiveConfigured:Boolean(md.massiveApiKey),
 		anyConfigured: md.configured,
 		tickMs: config.app.marketTickMs,
 		productionLicenseConfirmed: md.productionLicenseConfirmed,
@@ -64,9 +73,12 @@ export function getMarketProviderConfig(): MarketProviderEndpoints {
 export function preferredMarketProviders(): MarketProviderId[] {
 	const cfg = getMarketProviderConfig();
 	const order: MarketProviderId[] = [];
+	if (cfg.alpacaConfigured) order.push('alpaca');
 	if (cfg.twelveDataConfigured) order.push('twelve-data');
 	if (cfg.finnhubConfigured) order.push('finnhub');
+	if (cfg.tiingoConfigured) order.push('tiingo');
 	if (cfg.alphaVantageConfigured) order.push('alpha-vantage');
+	if (cfg.massiveConfigured) order.push('massive');
 	if (cfg.fmpConfigured) order.push('fmp');
 	if (order.length === 0) order.push('none');
 	return order;

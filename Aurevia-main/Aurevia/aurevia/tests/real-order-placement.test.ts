@@ -205,6 +205,16 @@ describe('REAL internal wallet-funded order placement',()=>{
 		await expect(resolveDemoExecutionQuote('BTC/USD')).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
 	});
 
+	it('rejects IEX-only stock quotes for internal order execution',async()=>{
+		mocks.marketQuote.mockResolvedValue(providerQuote({
+			asset:getMarketAsset('AAPL'),source:'Tiingo',providerFeed:'IEX',bid:192.4,ask:192.6,
+		}));
+		await expect(resolveExecutionQuote('AAPL',OrderSide.BUY)).rejects.toThrow('MARKET_QUOTE_UNAVAILABLE');
+		expect(mocks.marketQuote).toHaveBeenCalledWith(
+			expect.objectContaining({id:'AAPL'}),expect.any(Object),{requireExecutable:true},
+		);
+	});
+
 	it('uses a fresh external quote for DEMO internal simulated execution',async()=>{
 		const quote=await resolveDemoExecutionQuote('BTC/USD');
 		expect(quote).toMatchObject({price:100,source:'Twelve Data'});

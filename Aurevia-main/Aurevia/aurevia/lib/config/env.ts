@@ -85,6 +85,7 @@ export type ServerConfiguration = {
     twelveDataWebSocketUrlValid:boolean;
     productionLicenseConfirmed:boolean;
     finnhubApiKey:string;
+    tiingoApiKey:string;
     alphaVantageApiKey:string;
     fmpApiKey:string;
     alpacaApiKey:string;
@@ -291,6 +292,7 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
   const twelveDataWebSocketUrlRaw=env('TWELVE_DATA_WS_URL',source)||'wss://ws.twelvedata.com';
   const twelveDataWebSocketUrl=normalizeTwelveDataWebSocketUrl(twelveDataWebSocketUrlRaw);
   const finnhubApiKey=env('FINNHUB_API_KEY',source);
+  const tiingoApiKey=env('TIINGO_API_KEY',source);
   const alphaVantageApiKey=env('ALPHA_VANTAGE_API_KEY',source);
   const fmpApiKey=env('FMP_API_KEY',source);
   const alpacaApiKey=env('ALPACA_API_KEY',source);
@@ -299,7 +301,7 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
   const productionLicenseConfirmed=booleanEnv('MARKET_DATA_DISPLAY_LICENSES_CONFIRMED',source);
   const marketDataConfigured=Boolean(
     binanceApiKey||coingeckoApiKey||coinMarketCapApiKey||massiveApiKey||
-    twelveDataApiKey||finnhubApiKey||alphaVantageApiKey||fmpApiKey||(alpacaApiKey&&alpacaApiSecret),
+    twelveDataApiKey||finnhubApiKey||tiingoApiKey||alphaVantageApiKey||fmpApiKey||(alpacaApiKey&&alpacaApiSecret),
   );
   const akedly = {
     enabled: akedlyEnabledEnv(source),
@@ -439,6 +441,7 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
       twelveDataWebSocketUrlValid:Boolean(twelveDataWebSocketUrl),
       productionLicenseConfirmed,
       finnhubApiKey,
+      tiingoApiKey,
       alphaVantageApiKey,
       fmpApiKey,
       alpacaApiKey,
@@ -525,6 +528,7 @@ export function configurationSummary(config: ServerConfiguration) {
       twelveDataBaseUrlValid:config.marketData.twelveDataBaseUrlValid,
       twelveDataWebSocketUrlValid:config.marketData.twelveDataWebSocketUrlValid,
       finnhubConfigured:Boolean(config.marketData.finnhubApiKey),
+      tiingoConfigured:Boolean(config.marketData.tiingoApiKey),
       alphaVantageConfigured:Boolean(config.marketData.alphaVantageApiKey),
       fmpConfigured:Boolean(config.marketData.fmpApiKey),
       alpacaConfigured:Boolean(config.marketData.alpacaApiKey&&config.marketData.alpacaApiSecret),

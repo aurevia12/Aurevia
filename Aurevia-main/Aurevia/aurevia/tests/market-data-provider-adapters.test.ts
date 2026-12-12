@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {AlphaVantageMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,MassiveMarketProvider,supportsMassiveHistoryAsset} from '@/lib/providers/fallback-market-data';
+import {AlphaVantageMarketProvider,FinancialModelingPrepMarketProvider,FinnhubMarketProvider,MassiveMarketProvider,TiingoMarketProvider,supportsMassiveHistoryAsset} from '@/lib/providers/fallback-market-data';
 import {TwelveDataMarketProvider} from '@/lib/providers/twelve-data-market-data';
 
 const asset={id:'AAPL',ticker:'AAPL',name:'Apple Inc.',type:'STOCK' as const,currency:'USD'};
@@ -131,25 +131,64 @@ describe('market-data provider adapters',()=>{
 		expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({'X-Finnhub-Token':key});
 	});
 
-	it('normalizes Financial Modeling Prep index quotes and historical candles',async()=>{
+	it('normalizes Tiingo IEX quotes and keeps its token out of the request URL',async()=>{
+		const key='tiingo-test-secret';
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify([{
+			ticker:'AAPL',timestamp:new Date().toISOString(),quoteTimestamp:new Date().toISOString(),
+			last:192.5,prevClose:190,open:191,high:193,low:190,volume:1000,bidPrice:192.4,askPrice:192.6,
+		}]),{status:200}));
+		const provider=new TiingoMarketProvider({apiKey:key,fetcher});
+
+		await expect(provider.getQuote(asset)).resolves.toMatchObject({
+			price:192.5,bid:192.4,ask:192.6,providerFeed:'IEX',change:2.5,source:'Tiingo',
+		});
+		expect(String(fetcher.mock.calls[0][0])).toBe('https://api.tiingo.com/iex/AAPL');
+		expect(String(fetcher.mock.calls[0][0])).not.toContain(key);
+		expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({Authorization:`Token ${key}`});
+	});
+
+	it('rejects Tiingo symbol mismatches and invalid top-of-book values',async()=>{
+		const mismatch=new TiingoMarketProvider({apiKey:'tiingo-test-secret',fetcher:vi.fn().mockResolvedValue(
+			new Response(JSON.stringify([{ticker:'MSFT',timestamp:new Date().toISOString(),last:192.5,prevClose:190}]),{status:200}),
+		)});
+		await expect(mismatch.getQuote(asset)).rejects.toMatchObject({code:'INSTRUMENT_MISMATCH'});
+
+		const invalidBook=new TiingoMarketProvider({apiKey:'tiingo-test-secret',fetcher:vi.fn().mockResolvedValue(
+			new Response(JSON.stringify([{
+				ticker:'AAPL',timestamp:new Date().toISOString(),last:192.5,prevClose:190,bidPrice:193,askPrice:192,
+			}]),{status:200}),
+		)});
+		await expect(invalidBook.getQuote(asset)).rejects.toMatchObject({code:'INVALID_PROVIDER_RESPONSE'});
+	});
+
+	it('rejects Tiingo quotes without a valid provider timestamp',async()=>{
+		const provider=new TiingoMarketProvider({apiKey:'tiingo-test-secret',fetcher:vi.fn().mockResolvedValue(
+			new Response(JSON.stringify([{
+				ticker:'AAPL',timestamp:'not-a-timestamp',last:192.5,prevClose:190,bidPrice:192.4,askPrice:192.6,
+			}]),{status:200}),
+		)});
+		await expect(provider.getQuote(asset)).rejects.toThrow('valid data timestamp');
+	});
+
+	it('normalizes Financial Modeling Prep historical candles and symbol reference results',async()=>{
 		const fetcher=vi.fn()
 			.mockResolvedValueOnce(new Response(JSON.stringify([{
-				symbol:'^GSPC',price:6000,change:10,changePercentage:0.17,previousClose:5990,
-				open:5992,dayHigh:6001,dayLow:5990,volume:1000,timestamp:1793893800,
+				date:new Date(Date.now()-60_000).toISOString(),open:5990,high:6001,low:5989,close:6000,volume:1000,
 			}]),{status:200}))
 			.mockResolvedValueOnce(new Response(JSON.stringify([{
-				date:new Date(Date.now()-60_000).toISOString(),open:5990,high:6001,low:5989,close:6000,volume:1000,
+				symbol:'AAPL',name:'Apple Inc.',currency:'USD',exchangeShortName:'NASDAQ',type:'stock',
 			}]),{status:200}));
 		const provider=new FinancialModelingPrepMarketProvider({apiKey:'fmp-test-secret',fetcher});
-		const index={id:'SPX',ticker:'^GSPC',name:'S&P 500',type:'INDEX' as const,currency:'USD'};
 
-		await expect(provider.getQuote(index)).resolves.toMatchObject({price:6000,changePercent:0.17,source:'Financial Modeling Prep'});
-		await expect(provider.getHistory(index,'2026-11-01','2026-11-05','1d')).resolves.toMatchObject([
+		await expect(provider.getHistory(asset,'2026-11-01','2026-11-05','1d')).resolves.toMatchObject([
 			{open:5990,high:6001,low:5989,close:6000},
 		]);
-		expect(String(fetcher.mock.calls[0][0])).toContain('/stable/quote?symbol=%5EGSPC');
-		expect(String(fetcher.mock.calls[1][0])).toContain('/stable/historical-price-eod/full?symbol=%5EGSPC');
-		expect(String(fetcher.mock.calls[0][0])).toContain('apikey=fmp-test-secret');
+		await expect(provider.search('Apple',5)).resolves.toEqual([{
+			symbol:'AAPL',name:'Apple Inc.',exchange:'NASDAQ',type:'stock',currency:'USD',
+		}]);
+		expect(String(fetcher.mock.calls[0][0])).toContain('/stable/historical-price-eod/full?symbol=AAPL');
+		expect(String(fetcher.mock.calls[1][0])).toContain('/stable/search-symbol?query=Apple&limit=5');
+		expect(String(fetcher.mock.calls[1][0])).toContain('apikey=fmp-test-secret');
 	});
 
 	it('parses Alpha Vantage daily stock history',async()=>{

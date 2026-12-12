@@ -176,6 +176,46 @@ export class FinnhubMarketProvider{
 	}
 }
 
+export class TiingoMarketProvider{
+	readonly name='Tiingo';
+	constructor(private readonly options:ProviderOptions){}
+
+	async getQuote(asset:LiveMarketAsset){
+		const ticker=asset.ticker.trim().toUpperCase();
+		if(asset.type!=='STOCK'||!/^[A-Z][A-Z0-9.-]{0,14}$/.test(ticker)){
+			throw new Error('Tiingo IEX quotes are available only for supported US stock symbols.');
+		}
+		const url=new URL(`iex/${encodeURIComponent(ticker)}`,'https://api.tiingo.com/');
+		const data=await requestMarketProviderJson(
+			this.name,url.toString(),this.options.fetcher,{Authorization:`Token ${this.options.apiKey}`},
+		);
+		const row=Array.isArray(data)?data[0]:undefined;
+		if(!row||typeof row!=='object'||Array.isArray(row)){
+			throw new MarketProviderHttpError(this.name,undefined,'INVALID_PROVIDER_RESPONSE');
+		}
+		const values=row as Record<string,unknown>;
+		if(typeof values.ticker!=='string'||values.ticker.trim().toUpperCase()!==ticker){
+			throw new MarketProviderHttpError(this.name,undefined,'INSTRUMENT_MISMATCH');
+		}
+		const optionalBookPrice=(value:unknown)=>{
+			if(value===undefined||value===null)return null;
+			const price=finiteNumber(value);
+			if(price===null||price<=0)throw new MarketProviderHttpError(this.name,undefined,'INVALID_PROVIDER_RESPONSE');
+			return price;
+		};
+		const bid=optionalBookPrice(values.bidPrice);
+		const ask=optionalBookPrice(values.askPrice);
+		if(bid!==null&&ask!==null&&ask<bid){
+			throw new MarketProviderHttpError(this.name,undefined,'INVALID_PROVIDER_RESPONSE');
+		}
+		const quote=quoteFromFields(asset,this.name,{
+			price:values.last,previousClose:values.prevClose,open:values.open,high:values.high,low:values.low,
+			volume:values.volume,timestamp:values.quoteTimestamp??values.timestamp,
+		});
+		return {...quote,bid,ask,providerFeed:'IEX'};
+	}
+}
+
 export class MassiveMarketProvider{
 	readonly name='Massive';
 	constructor(private readonly options:MassiveProviderOptions){}
@@ -265,16 +305,22 @@ export class FinancialModelingPrepMarketProvider{
 		return requestMarketProviderJson(this.name,url.toString(),this.options.fetcher);
 	}
 	private symbol(asset:LiveMarketAsset){return asset.type==='INDEX'?fmpIndexSymbols[asset.id]||asset.ticker:asset.ticker}
-	async getQuote(asset:LiveMarketAsset){
-		const path='quote';
-		const data=await this.request(path,{symbol:this.symbol(asset)});
-		const row=Array.isArray(data)?data[0]:data;
-		if(!row||typeof row!=='object')throw new Error('Financial Modeling Prep returned no quote.');
-		const values=row as Record<string,unknown>;
-		return quoteFromFields(asset,this.name,{
-			price:values.price,change:values.change,changePercent:values.changePercentage??values.changesPercentage,
-			previousClose:values.previousClose,open:values.open,high:values.dayHigh,low:values.dayLow,
-			volume:values.volume,timestamp:values.timestamp??values.date,
+	async search(query:string,limit:number){
+		const normalizedQuery=query.trim();
+		if(!normalizedQuery)throw new Error('Financial Modeling Prep symbol search requires a query.');
+		const data=await this.request('search-symbol',{
+			query:normalizedQuery,limit:String(Math.max(1,Math.min(50,Math.floor(limit)))),
+		});
+		if(!Array.isArray(data))throw new MarketProviderHttpError(this.name,undefined,'INVALID_PROVIDER_RESPONSE');
+		return data.flatMap(row=>{
+			if(!row||typeof row!=='object'||Array.isArray(row))return [];
+			const values=row as Record<string,unknown>;
+			if(typeof values.symbol!=='string'||typeof values.name!=='string')return [];
+			return [{
+				symbol:values.symbol,name:values.name,
+				exchange:values.exchangeShortName??values.exchange??values.stockExchange,
+				type:values.type??values.assetType,currency:values.currency,
+			}];
 		});
 	}
 	async getHistory(asset:LiveMarketAsset,from:string,to:string,interval:string):Promise<MarketCandle[]>{

@@ -19,7 +19,7 @@ vi.mock('bottleneck',()=>({
 	},
 }));
 
-import {getConfiguredMarketHistory,getConfiguredMarketQuote,getMarketProviderReadiness} from '@/lib/market-data/provider-manager';
+import {getConfiguredMarketHistory,getConfiguredMarketQuote,getConfiguredMarketSearch,getMarketProviderReadiness} from '@/lib/market-data/provider-manager';
 
 beforeEach(()=>{
 	vi.unstubAllEnvs();
@@ -45,21 +45,46 @@ describe('market-data provider selection and readiness',()=>{
 		expect(fetcher).not.toHaveBeenCalled();
 	});
 
-	it('uses Twelve Data first and returns its normalized stock quote',async()=>{
-		const fetcher=vi.fn(async(_input:RequestInfo|URL)=>{
-			return new Response(JSON.stringify({
-				close:'192.5',previous_close:'190',change:'2.5',percent_change:'1.3158',timestamp:1793893800,
-			}),{status:200});
+	it('uses Alpaca before Twelve Data for US stock quotes',async()=>{
+		const key='alpaca-primary-key';
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({symbol:'AAPL',quote:{
+			S:'AAPL',bp:192.4,ap:192.6,t:new Date().toISOString(),
+		}}),{status:200}));
+		vi.stubGlobal('fetch',fetcher);
+		const quote=await getConfiguredMarketQuote(getMarketAsset('AAPL')!,{
+			twelveDataApiKey:'twelve-fallback-key',twelveDataBaseUrl:'https://api.twelvedata.com',
+			alpacaApiKey:key,alpacaApiSecret:'alpaca-primary-secret',alpacaDataFeed:'iex',productionLicenseConfirmed:false,
+		});
+
+		expect(quote).toMatchObject({price:192.5,source:'Alpaca',providerFeed:'IEX'});
+		expect(fetcher).toHaveBeenCalledOnce();
+		expect(String(fetcher.mock.calls[0][0])).toContain('data.alpaca.markets');
+		expect(JSON.stringify(quote)).not.toContain(key);
+	});
+
+	it('tries Finnhub before Tiingo after Alpaca and Twelve Data fail',async()=>{
+		const fetcher=vi.fn(async(input:RequestInfo|URL)=>{
+			const url=String(input);
+			if(url.includes('data.alpaca.markets')||url.includes('api.twelvedata.com')){
+				return new Response('provider unavailable',{status:401});
+			}
+			if(url.includes('finnhub.io')){
+				return new Response(JSON.stringify({
+					c:192.5,d:2.5,dp:1.3158,pc:190,o:191,h:193,l:190,t:Math.floor(Date.now()/1000),
+				}),{status:200});
+			}
+			throw new Error('Tiingo should not be requested before Finnhub.');
 		});
 		vi.stubGlobal('fetch',fetcher);
 		const quote=await getConfiguredMarketQuote(getMarketAsset('AAPL')!,{
-			twelveDataApiKey:'twelve-working-key',twelveDataBaseUrl:'https://api.twelvedata.com',productionLicenseConfirmed:false,
+			twelveDataApiKey:'twelve-secondary-key',twelveDataBaseUrl:'https://api.twelvedata.com',
+			alpacaApiKey:'alpaca-unavailable-key',alpacaApiSecret:'alpaca-unavailable-secret',
+			finnhubApiKey:'finnhub-fallback-key',tiingoApiKey:'tiingo-last-fallback-key',
+			alpacaDataFeed:'iex',productionLicenseConfirmed:false,
 		});
 
-		expect(quote).toMatchObject({price:192.5,source:'Twelve Data'});
-		expect(fetcher).toHaveBeenCalledOnce();
-		expect(String(fetcher.mock.calls[0][0])).toContain('api.twelvedata.com/quote?symbol=AAPL');
-		expect(JSON.stringify(quote)).not.toContain('twelve-working-key');
+		expect(quote).toMatchObject({source:'Finnhub',price:192.5});
+		expect(fetcher).toHaveBeenCalledTimes(3);
 	});
 
 	it('uses Alpaca when Twelve Data is absent and sends credentials only in authentication headers',async()=>{
@@ -102,32 +127,50 @@ describe('market-data provider selection and readiness',()=>{
 		expect(fetcher).toHaveBeenCalledOnce();
 	});
 
-	it('starts Alpaca failover before waiting for a stalled Twelve Data request',async()=>{
-		let resolveTwelve!:(response:Response)=>void;
+	it('starts Twelve Data failover before waiting for a stalled Alpaca request',async()=>{
+		let resolveAlpaca!:(response:Response)=>void;
 		const fetcher=vi.fn((input:RequestInfo|URL)=>{
-			if(String(input).includes('api.twelvedata.com')){
-				return new Promise<Response>(resolve=>{resolveTwelve=resolve});
+			if(String(input).includes('data.alpaca.markets')){
+				return new Promise<Response>(resolve=>{resolveAlpaca=resolve});
 			}
-			return Promise.resolve(new Response(JSON.stringify({symbol:'AAPL',quote:{
-				S:'AAPL',bp:192.4,ap:192.6,t:new Date().toISOString(),
-			}}),{status:200}));
+			return Promise.resolve(new Response(JSON.stringify({
+				close:'192.5',previous_close:'190',change:'2.5',percent_change:'1.3158',
+				timestamp:Math.floor(Date.now()/1000),bid:'192.4',ask:'192.6',
+			}),{status:200}));
 		});
 		vi.stubGlobal('fetch',fetcher);
 		vi.useFakeTimers();
 		const result=getConfiguredMarketQuote(getMarketAsset('AAPL')!,{
-			twelveDataApiKey:'slow-twelve-key',twelveDataBaseUrl:'https://api.twelvedata.com',
-			alpacaApiKey:'available-alpaca-key',alpacaApiSecret:'available-alpaca-secret',
+			twelveDataApiKey:'available-twelve-key',twelveDataBaseUrl:'https://api.twelvedata.com',
+			alpacaApiKey:'slow-alpaca-key',alpacaApiSecret:'slow-alpaca-secret',
 			alpacaDataFeed:'iex',productionLicenseConfirmed:false,
 		});
 
 		expect(fetcher).toHaveBeenCalledOnce();
 		await vi.advanceTimersByTimeAsync(250);
-		await expect(result).resolves.toMatchObject({source:'Alpaca',price:192.5});
-		resolveTwelve(new Response(JSON.stringify({
-			close:'192.5',previous_close:'190',change:'2.5',percent_change:'1.3158',
-			timestamp:Math.floor(Date.now()/1000),bid:'192.4',ask:'192.6',
-		}),{status:200}));
+		await expect(result).resolves.toMatchObject({source:'Twelve Data',price:192.5});
+		resolveAlpaca(new Response(JSON.stringify({symbol:'AAPL',quote:{
+			S:'AAPL',bp:192.4,ap:192.6,t:new Date().toISOString(),
+		}}),{status:200}));
 		expect(fetcher).toHaveBeenCalledTimes(2);
+	});
+
+	it('uses Tiingo IEX quotes for display but excludes them from stock execution',async()=>{
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify([{
+			ticker:'AAPL',timestamp:new Date().toISOString(),quoteTimestamp:new Date().toISOString(),
+			last:192.5,prevClose:190,bidPrice:192.4,askPrice:192.6,
+		}]),{status:200}));
+		vi.stubGlobal('fetch',fetcher);
+		const keys={
+			twelveDataApiKey:'',twelveDataBaseUrl:'https://api.twelvedata.com',
+			tiingoApiKey:'tiingo-stock-fallback-key',productionLicenseConfirmed:false,
+		};
+
+		await expect(getConfiguredMarketQuote(getMarketAsset('AAPL')!,keys))
+			.resolves.toMatchObject({source:'Tiingo',providerFeed:'IEX',bid:192.4,ask:192.6});
+		await expect(getConfiguredMarketQuote(getMarketAsset('AAPL')!,keys,{requireExecutable:true}))
+			.resolves.toBeNull();
+		expect(fetcher).toHaveBeenCalledOnce();
 	});
 
 	it('keeps in-flight quote deduplication after the result-cache TTL elapses',async()=>{
@@ -332,7 +375,7 @@ describe('market-data provider selection and readiness',()=>{
 		});
 		const twelveData=readiness.find(provider=>provider.id==='twelveData');
 
-		expect(readiness).toHaveLength(6);
+		expect(readiness).toHaveLength(7);
 		expect(readiness.filter(provider=>provider.configured)).toHaveLength(1);
 		expect(twelveData).toMatchObject({configured:true,status:'STALE_DATA'});
 		expect(twelveData?.responseTimeMs).toEqual(expect.any(Number));
@@ -381,13 +424,13 @@ describe('market-data provider selection and readiness',()=>{
 		const fetcher=vi.fn().mockResolvedValue(new Response('rate limited',{status:429}));
 		vi.stubGlobal('fetch',fetcher);
 		const providers={
-			twelveDataApiKey:'',twelveDataBaseUrl:'https://api.twelvedata.com',
-			fmpApiKey:'fmp-queued-rate-limit-test-key',productionLicenseConfirmed:false,
+			twelveDataApiKey:'twelve-queued-rate-limit-test-key',twelveDataBaseUrl:'https://api.twelvedata.com',
+			productionLicenseConfirmed:false,
 		};
 
 		await Promise.all([
-			getConfiguredMarketQuote(getMarketAsset('DJI')!,providers),
-			getConfiguredMarketQuote(getMarketAsset('NDX')!,providers),
+			getConfiguredMarketQuote(getMarketAsset('AAPL')!,providers),
+			getConfiguredMarketQuote(getMarketAsset('MSFT')!,providers),
 		]);
 
 		expect(fetcher).toHaveBeenCalledOnce();
@@ -427,7 +470,7 @@ describe('market-data provider selection and readiness',()=>{
 		});
 
 		expect(quote).toBeNull();
-		expect(fetcher).toHaveBeenCalledTimes(8);
+		expect(fetcher).toHaveBeenCalledTimes(6);
 	});
 
 	it('requires the production license confirmation before provider requests',async()=>{
@@ -515,23 +558,38 @@ describe('market-data provider selection and readiness',()=>{
 		}
 	});
 
-	it('uses FMP quotes and does not treat an unsupported FMP history response as candles',async()=>{
-		const fetcher=vi.fn()
-			.mockResolvedValueOnce(new Response(JSON.stringify([{
-				symbol:'^GSPC',price:6000,change:10,changePercentage:0.17,previousClose:5990,
-				open:5992,dayHigh:6001,dayLow:5990,volume:1000,timestamp:Math.floor(Date.now()/1000),
-			}]),{status:200}));
+	it('keeps FMP out of live quotes while retaining its historical-candle route',async()=>{
+		const timestamp=Date.now()-60_000;
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify([{
+			date:new Date(timestamp).toISOString(),open:5990,high:6001,low:5989,close:6000,volume:1000,
+		}]),{status:200}));
 		vi.stubGlobal('fetch',fetcher);
 		const providers={
 			twelveDataApiKey:'',twelveDataBaseUrl:'https://api.twelvedata.com',
 			fmpApiKey:'fmp-index-test-key',productionLicenseConfirmed:false,
 		};
 
-		await expect(getConfiguredMarketQuote(getMarketAsset('SPX')!,providers)).resolves.toMatchObject({
-			price:6000,source:'Financial Modeling Prep',
+		await expect(getConfiguredMarketQuote(getMarketAsset('SPX')!,providers)).resolves.toBeNull();
+		await expect(getConfiguredMarketHistory(getMarketAsset('SPX')!,'1d',providers)).resolves.toMatchObject({
+			source:'Financial Modeling Prep',candles:[{open:5990,high:6001,low:5989,close:6000}],
 		});
-		await expect(getConfiguredMarketHistory(getMarketAsset('SPX')!,'1d',providers)).resolves.toBeNull();
-		expect(fetcher).toHaveBeenCalledTimes(3);
+		expect(fetcher).toHaveBeenCalledOnce();
+	});
+
+	it('uses FMP symbol search as reference-data fallback when Twelve Data is not configured',async()=>{
+		const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify([{
+			symbol:'AAPL',name:'Apple Inc.',currency:'USD',exchangeShortName:'NASDAQ',type:'stock',
+		}]),{status:200}));
+		vi.stubGlobal('fetch',fetcher);
+
+		await expect(getConfiguredMarketSearch('Apple',5,{
+			twelveDataApiKey:'',twelveDataBaseUrl:'https://api.twelvedata.com',
+			fmpApiKey:'fmp-reference-key',productionLicenseConfirmed:false,
+		})).resolves.toMatchObject({
+			source:'Financial Modeling Prep',
+			results:[{symbol:'AAPL',name:'Apple Inc.',exchange:'NASDAQ',type:'stock'}],
+		});
+		expect(String(fetcher.mock.calls[0][0])).toContain('/stable/search-symbol?query=Apple');
 	});
 
 	it('uses Finnhub historical candles after Twelve Data fails without combining their rows',async()=>{

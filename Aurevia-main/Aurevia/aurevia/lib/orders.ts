@@ -58,6 +58,7 @@ export async function resolveExecutionQuote(symbol:string,side?:OrderSide,isolat
  const marketQuote=await getMarketQuoteWithFallback(asset,providers,{requireExecutable:true});
  if(!marketQuote||!isExternalMarketDataSource(marketQuote.source))throw new Error('MARKET_QUOTE_UNAVAILABLE');
  if(marketQuote.asset.id!==asset.id||marketQuote.asset.ticker!==asset.ticker)throw new Error('MARKET_QUOTE_UNAVAILABLE');
+ if(asset.type==='STOCK'&&marketQuote.providerFeed?.toLowerCase()==='iex')throw new Error('MARKET_QUOTE_UNAVAILABLE');
  if(marketQuote.source==='Alpaca'&&asset.type==='STOCK'&&marketQuote.providerFeed?.toLowerCase()!=='sip'){
   throw new Error('MARKET_QUOTE_UNAVAILABLE');
  }

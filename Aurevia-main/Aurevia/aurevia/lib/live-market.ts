@@ -104,7 +104,7 @@ export type MarketProviderDiagnostic={
 	providerCode?:string;
 };
 export type MarketHistoryDiagnostics={
-	selectedProvider:'Massive'|'Twelve Data'|'Alpaca'|'Finnhub'|'Alpha Vantage'|'Financial Modeling Prep'|'Binance'|'Yahoo Finance'|'none';
+	selectedProvider:'Massive'|'Twelve Data'|'Alpaca'|'Finnhub'|'Tiingo'|'Alpha Vantage'|'Financial Modeling Prep'|'Binance'|'Yahoo Finance'|'none';
 	providers:Record<string,MarketProviderDiagnostic>;
 };
 
@@ -127,7 +127,7 @@ export function getMarketAssetForTradingSymbol(symbol:string){
 
 export function isExternalMarketDataSource(source:string){
 	return [
-		'Twelve Data','Alpaca','Finnhub','Alpha Vantage','Financial Modeling Prep',
+		'Twelve Data','Alpaca','Finnhub','Tiingo','Alpha Vantage','Financial Modeling Prep',
 		'Binance','CoinGecko','CoinMarketCap','Massive','Frankfurter','Yahoo Finance','Stooq',
 	].includes(source);
 }
