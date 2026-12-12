@@ -4,6 +4,7 @@ import {z,ZodError} from 'zod';
 import {requireUser} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {jsonSafe} from '@/lib/serializers';
+import {MarketDataError} from '@/lib/live-market';
 import {isAllowedMutationOrigin} from '@/lib/request-security';
 import {distributedRateLimit} from '@/lib/distributed-rate-limit';
 import {Day2ServiceError,getDay2Snapshot,placeDay2Order} from '@/lib/day2-service';
@@ -46,6 +47,13 @@ function serviceErrorResponse(error:unknown){
 	if(error instanceof Error&&error.message==='RATE_LIMITED'){
 		return NextResponse.json({error:'Day2 order requests are temporarily limited. Try again shortly.'},{status:429});
 	}
+	if(error instanceof MarketDataError){
+		return NextResponse.json({error:'Eligible historical market data is temporarily unavailable. No order was placed.'},{status:503});
+	}
+	console.error('Day2 request failed unexpectedly.',{
+		errorType:error instanceof Error?error.name:'UnknownError',
+		errorCode:error&&typeof error==='object'&&'code'in error?String(error.code):undefined,
+	});
 	return NextResponse.json({error:'Unable to complete the Day2 request. No external order was placed.'},{status:503});
 }
 

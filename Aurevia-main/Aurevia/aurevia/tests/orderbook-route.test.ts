@@ -85,6 +85,25 @@ describe('mode-scoped order book route',()=>{
 		expect(result).toMatchObject({kind:'TOP_OF_BOOK',bid:99.5,ask:100.5,last:null,source:'Binance'});
 	});
 
+	it('requests the provider quote and top-of-book concurrently',async()=>{
+		let resolveQuote:(quote:ReturnType<typeof providerQuote>)=>void=()=>{};
+		let resolveTopOfBook:(book:{bid:number;ask:number;updatedAt:string;source:'Binance';timestampKind:'OBSERVED';isStale:false})=>void=()=>{};
+		mocks.marketQuote.mockImplementation(()=>new Promise(resolve=>{resolveQuote=resolve}));
+		mocks.topOfBook.mockImplementation(()=>new Promise(resolve=>{resolveTopOfBook=resolve}));
+
+		const responsePromise=GET(request());
+		await new Promise(resolve=>setTimeout(resolve,0));
+		expect(mocks.marketQuote).toHaveBeenCalledOnce();
+		expect(mocks.topOfBook).toHaveBeenCalledOnce();
+		resolveQuote(providerQuote());
+		resolveTopOfBook({
+			bid:99.5,ask:100.5,updatedAt:new Date().toISOString(),source:'Binance',timestampKind:'OBSERVED',isStale:false,
+		});
+
+		const response=await responsePromise;
+		expect(response.status).toBe(200);
+	});
+
 	it('rejects internal reference marks instead of displaying them as market data',async()=>{
 		mocks.marketQuote.mockResolvedValue(providerQuote({source:'Aurevia Internal'}));
 

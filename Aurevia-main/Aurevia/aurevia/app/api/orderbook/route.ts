@@ -21,11 +21,19 @@ export async function GET(req:Request){
     if(!asset)return NextResponse.json({error:'No provider market data is configured for this instrument.'},{status:404});
     const configuration=getServerConfiguration();
     const providers=getAdditionalMarketProviderKeys(configuration.marketData);
-    const topOfBook=await getFreeMarketTopOfBook(asset,providers);
+    const [topOfBookResult,quoteResult]=await Promise.allSettled([
+      getFreeMarketTopOfBook(asset,providers),
+      getMarketQuoteWithFallback(asset,providers),
+    ]);
+    const topOfBook=topOfBookResult.status==='fulfilled'?topOfBookResult.value:null;
+    if(topOfBookResult.status==='rejected'){
+      console.warn('Provider top-of-book unavailable; checking the live quote for bid and ask.',topOfBookResult.reason instanceof Error?topOfBookResult.reason.name:'UnknownError');
+    }
     let quote:MarketQuote|null=null;
-    try{
-      quote=await getMarketQuoteWithFallback(asset,providers);
-    }catch(error){
+    if(quoteResult.status==='fulfilled'){
+      quote=quoteResult.value;
+    }else{
+      const error=quoteResult.reason;
       if(!topOfBook)throw error;
       console.warn('Last-trade quote unavailable; returning the validated provider top-of-book.',error instanceof Error?error.name:'UnknownError');
     }
