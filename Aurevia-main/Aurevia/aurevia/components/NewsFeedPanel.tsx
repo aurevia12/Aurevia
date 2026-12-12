@@ -1,7 +1,7 @@
 'use client';
 
 import {useCallback,useEffect,useState} from 'react';
-import {ExternalLink,LoaderCircle,MonitorPlay,Newspaper,RefreshCw,Sparkles} from 'lucide-react';
+import {ChevronDown,ExternalLink,LoaderCircle,MonitorPlay,Newspaper,RefreshCw,Sparkles} from 'lucide-react';
 import NewsMediaPlayer from '@/components/NewsMediaPlayer';
 import NewsTVTestimonials from '@/components/NewsTVTestimonials';
 
@@ -201,14 +201,29 @@ export default function NewsFeedPanel({compact=false}:{compact?:boolean}){
 								View original story <ExternalLink size={13} aria-hidden="true"/>
 							</a>
 							<div className="news-tv-lineup">
-								<div className="news-tv-lineup-heading"><span>ON DEMAND</span><span>{mediaItems.length} {mediaItems.length===1?'PROGRAM':'PROGRAMS'}</span></div>
-								{mediaItems.map((item,index)=>(
-									<button key={item.id} type="button" className={`news-tv-episode${item.id===featuredItem.id?' is-selected':''}`} aria-pressed={item.id===featuredItem.id} onClick={()=>setSelectedMediaId(item.id)}>
-										<span className="news-tv-episode-number">{String(index+1).padStart(2,'0')}</span>
-										<span className="news-tv-episode-copy"><strong>{item.title}</strong><small>{item.source.displayName}</small></span>
-										<MonitorPlay size={16} aria-hidden="true"/>
-									</button>
-								))}
+								<details className="news-tv-lineup-dropdown">
+									<summary className="news-tv-lineup-heading">
+										<span>ON DEMAND</span>
+										<span>{mediaItems.length} {mediaItems.length===1?'PROGRAM':'PROGRAMS'}</span>
+										<ChevronDown size={14} aria-hidden="true"/>
+									</summary>
+									<div className="news-tv-lineup-options">
+										{mediaItems.map((item,index)=>(
+											<button key={item.id} type="button" className={`news-tv-episode${item.id===featuredItem.id?' is-selected':''}`} aria-pressed={item.id===featuredItem.id} onClick={event=>{
+												setSelectedMediaId(item.id);
+												const dropdown=event.currentTarget.closest('details');
+												if(dropdown){
+													dropdown.open=false;
+													dropdown.querySelector('summary')?.focus();
+												}
+											}}>
+												<span className="news-tv-episode-number">{String(index+1).padStart(2,'0')}</span>
+												<span className="news-tv-episode-copy"><strong>{item.title}</strong><small>{item.source.displayName}</small></span>
+												<MonitorPlay size={16} aria-hidden="true"/>
+											</button>
+										))}
+									</div>
+								</details>
 							</div>
 						</aside>
 					</div>
