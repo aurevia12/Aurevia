@@ -32,20 +32,15 @@ export function createKycSupabaseClient(): KycSupabaseClient {
     || parsed.hash) {
     throw new Error('KYC_STORAGE_URL_INVALID');
   }
-  if(serverConfiguration.supabase.url){
-    let mainProjectUrl:URL;
-    try{mainProjectUrl=new URL(serverConfiguration.supabase.url)}
-    catch{throw new Error('KYC_STORAGE_URL_INVALID')}
-    if(parsed.origin===mainProjectUrl.origin)throw new Error('KYC_STORAGE_PROJECT_NOT_SEPARATE');
-  }
 
   const serviceRoleKey = config.serviceRoleKey;
+  const authorizationKey=config.storageAuthorizationKey;
   return {
     url: config.url,
     bucket: config.bucket,
     async request(path, init = {}) {
       const headers = supabaseApiKeyHeaders(serviceRoleKey, init.headers);
-      headers.set('Authorization',`Bearer ${config.storageAuthorizationKey}`);
+      headers.set('Authorization',`Bearer ${authorizationKey}`);
       const method=(init.method||'GET').toUpperCase();
       const attempts=method==='GET'?3:1;
       for(let attempt=1;attempt<=attempts;attempt++){

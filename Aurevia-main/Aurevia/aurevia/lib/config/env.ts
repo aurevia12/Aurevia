@@ -123,6 +123,10 @@ export type PublicConfiguration = {
 
 const env = (name: string, source: EnvironmentSource = process.env): string => source[name]?.trim() || '';
 const booleanEnv = (name: string, source: EnvironmentSource = process.env): boolean => source[name]?.trim().toLowerCase() === 'true';
+function sameSupabaseProject(firstUrl:string,secondUrl:string){
+  try{return new URL(firstUrl).origin===new URL(secondUrl).origin}
+  catch{return false}
+}
 export const hasSurroundingQuotes = (value: string): boolean => {
   const quote = value[0];
   return value.length >= 2 && (quote === '"' || quote === "'") && value.at(-1) === quote;
@@ -336,6 +340,10 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
   const kycStorageAuthorizationKey=classifySupabaseApiKey(legacyKycSupabaseServiceKey)==='legacy-service-role-jwt'
     ?legacyKycSupabaseServiceKey
     :kycCandidateType==='legacy-service-role-jwt'?kycSupabaseCandidate:'';
+  const kycUsesMainProject=sameSupabaseProject(kycSupabaseUrl,supabaseUrl);
+  const kycStorageServiceKey=kycSupabaseServiceKey||(kycUsesMainProject?supabaseServiceKey:'');
+  const kycStorageServiceKeyType=kycSupabaseServiceKey?kycServiceKeyType:kycUsesMainProject?supabaseServiceKeyType:'invalid';
+  const effectiveKycStorageAuthorizationKey=kycStorageAuthorizationKey||(kycUsesMainProject?supabaseStorageAuthorizationKey:'');
   const kycMaxDocumentSizeMb=numberEnv('KYC_MAX_DOCUMENT_SIZE_MB',15,source);
   const kycMaxDocumentSizeRaw=source.KYC_MAX_DOCUMENT_SIZE_MB?.trim()||'';
   const kycEnabledValue=source.AUREVIA_KYC_ENABLED?.trim().toLowerCase();
@@ -381,15 +389,19 @@ export function getServerConfiguration(source: EnvironmentSource = process.env):
     },
     kycStorage: {
       url: kycSupabaseUrl,
-      serviceRoleKey: kycSupabaseServiceKey,
-      storageAuthorizationKey:kycStorageAuthorizationKey,
-      serviceKeyType:kycServiceKeyType,
+      serviceRoleKey: kycStorageServiceKey,
+      storageAuthorizationKey:effectiveKycStorageAuthorizationKey,
+      serviceKeyType:kycStorageServiceKeyType,
       bucket: 'kyc-evidence',
-      configured: Boolean(kycSupabaseUrl && kycSupabaseServiceKey && kycStorageAuthorizationKey),
+      configured: Boolean(kycSupabaseUrl && kycStorageServiceKey && effectiveKycStorageAuthorizationKey),
       missingConfiguration: [
         ...(!kycSupabaseUrl ? ['KYC_SUPABASE_URL'] : []),
-        ...(!kycSupabaseServiceKey ? ['KYC_SUPABASE_SECRET_KEY must be an sb_secret key or KYC_SUPABASE_SERVICE_ROLE_KEY must be a legacy service_role JWT'] : []),
-        ...(kycSupabaseServiceKey&&!kycStorageAuthorizationKey?['KYC_SUPABASE_SERVICE_ROLE_KEY must contain a legacy service_role JWT for Storage Authorization']:[]),
+        ...(!kycStorageServiceKey ? [kycUsesMainProject
+          ? 'SUPABASE_SECRET_KEY must be an sb_secret key or SUPABASE_SERVICE_ROLE_KEY must be a legacy service_role JWT'
+          : 'KYC_SUPABASE_SECRET_KEY must be an sb_secret key or KYC_SUPABASE_SERVICE_ROLE_KEY must be a legacy service_role JWT'] : []),
+        ...(kycStorageServiceKey&&!effectiveKycStorageAuthorizationKey?[kycUsesMainProject
+          ? 'SUPABASE_SERVICE_ROLE_KEY must contain a legacy service_role JWT for Storage Authorization'
+          : 'KYC_SUPABASE_SERVICE_ROLE_KEY must contain a legacy service_role JWT for Storage Authorization']:[]),
       ],
     },
     email: {

@@ -369,22 +369,25 @@ describe('private Storage ownership and upload validation',()=>{
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it('refuses KYC Storage when it shares the main Supabase project',async()=>{
+	it('uses the main project service-role JWT when KYC Storage shares that project',async()=>{
 		const projectUrl='https://same-project.example.test';
 		vi.stubEnv('SUPABASE_URL',projectUrl);
 		vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY',serviceRoleJwt);
 		vi.stubEnv('KYC_SUPABASE_URL',projectUrl);
 		vi.stubEnv('KYC_SUPABASE_SECRET_KEY','sb_secret_kyc-key');
-		vi.stubEnv('KYC_SUPABASE_SERVICE_ROLE_KEY',serviceRoleJwt);
-		const fetchMock=vi.fn();
+		const fetchMock=vi.fn(async(input:RequestInfo|URL,_init?:RequestInit)=>{
+			if(String(input).endsWith('/storage/v1/bucket/kyc-evidence')){
+				return new Response(JSON.stringify({id:'kyc-evidence',public:false,file_size_limit:15*1024*1024}),{status:200});
+			}
+			return new Response('{}',{status:200});
+		});
 		vi.stubGlobal('fetch',fetchMock);
 		const kycKey=createPrivateObjectKey('kyc',owner,'application/pdf');
 
-		await expect(uploadPrivateObject('kyc',owner,kycKey,Buffer.from('%PDF-'),'application/pdf'))
-			.rejects.toMatchObject({
-				status:503,
-				message:expect.stringContaining('dedicated Supabase project'),
-			});
-		expect(fetchMock).not.toHaveBeenCalled();
+		await expect(uploadPrivateObject('kyc',owner,kycKey,Buffer.from('%PDF-'),'application/pdf')).resolves.toBeUndefined();
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		const headers=new Headers(fetchMock.mock.calls[0][1]?.headers);
+		expect(headers.get('apikey')).toBe('sb_secret_kyc-key');
+		expect(headers.get('authorization')).toBe(`Bearer ${serviceRoleJwt}`);
 	});
 });

@@ -311,23 +311,25 @@ describe('retired Akedly integration',()=>{
 			expect(headers.get('authorization')).toBe(`Bearer ${serviceRoleJwt}`);
 		});
 
-		it('does not connect KYC storage when it shares the main Supabase project',async()=>{
+		it('checks KYC storage when it shares the main project and uses the main service-role JWT',async()=>{
 			vi.stubEnv('AUREVIA_KYC_ENGINE','internal');
 			vi.stubEnv('AUREVIA_KYC_ENABLED','true');
 			vi.stubEnv('KYC_ENCRYPTION_KEY',Buffer.alloc(32,8).toString('base64'));
 			vi.stubEnv('SUPABASE_URL','https://same-project.supabase.co/rest/v1');
+			vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY',serviceRoleJwt);
 			vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://same-project.supabase.co');
 			vi.stubEnv('KYC_SUPABASE_URL','https://same-project.supabase.co');
 			vi.stubEnv('KYC_SUPABASE_SECRET_KEY','sb_secret_kyc-key');
-			vi.stubEnv('KYC_SUPABASE_SERVICE_ROLE_KEY',serviceRoleJwt);
-			const fetcher=vi.fn();
+			const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({id:'kyc-evidence',public:false,file_size_limit:15*1024*1024}),{status:200}));
 			vi.stubGlobal('fetch',fetcher);
 
 			const result=await checkIntegration('aurevia_kyc');
 
-			expect(result.status).toBe('CONFIGURATION_REQUIRED');
-			expect(result.detail).toContain('dedicated Supabase project');
-			expect(fetcher).not.toHaveBeenCalled();
+			expect(result.status).toBe('CONNECTED');
+			expect(fetcher).toHaveBeenCalledOnce();
+			const headers=new Headers(fetcher.mock.calls[0][1]?.headers);
+			expect(headers.get('apikey')).toBe('sb_secret_kyc-key');
+			expect(headers.get('authorization')).toBe(`Bearer ${serviceRoleJwt}`);
 		});
 
 		it('reports the dedicated KYC storage variables when they are missing',async()=>{

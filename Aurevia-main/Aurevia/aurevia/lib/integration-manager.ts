@@ -241,20 +241,12 @@ async function checkConfiguredOnly(id:IntegrationId,name:string,configured:boole
 	return item(id,name,'CONFIGURATION_REQUIRED','Credentials are configured, but no safe non-mutating health endpoint is available. Perform an authorized end-to-end test before relying on this integration.',feature,false);
 }
 
-function sameSupabaseProject(firstUrl:string,secondUrl:string){
-	try{return new URL(firstUrl).origin===new URL(secondUrl).origin}
-	catch{return false}
-}
-
 async function checkAureviaKyc(){
 	const serverConfig=getServerConfiguration();
 	const config=serverConfig.kyc;
 	const feature='First-party identity submission and administrator review';
 	if(config.formattingIssues.length||config.engine!=='internal')return item('aurevia_kyc','Aurevia Verify','CONFIGURATION_REQUIRED','Internal verification configuration is invalid. Review the KYC environment variable names and allowed values.',feature,false);
 	if(!config.enabled)return item('aurevia_kyc','Aurevia Verify','DISABLED','First-party identity verification is disabled by configuration.',feature,false);
-	if(serverConfig.supabase.url&&serverConfig.kycStorage.url&&sameSupabaseProject(serverConfig.supabase.url,serverConfig.kycStorage.url)){
-		return item('aurevia_kyc','Aurevia Verify','CONFIGURATION_REQUIRED','KYC_SUPABASE_URL must point to a dedicated Supabase project separate from SUPABASE_URL.',feature,false);
-	}
 	if(!config.configured)return item('aurevia_kyc','Aurevia Verify','NOT_CONFIGURED','KYC_ENCRYPTION_KEY must be configured as a stable 32-byte Base64 key.','Encrypted identity information',false);
 	if(serverConfig.kycStorage.serviceKeyType==='invalid'&&serverConfig.kycStorage.url){
 		return item('aurevia_kyc','Aurevia Verify','CONFIGURATION_REQUIRED','Set KYC_SUPABASE_SECRET_KEY to an sb_secret key or KYC_SUPABASE_SERVICE_ROLE_KEY to a legacy service_role JWT.',feature,false);

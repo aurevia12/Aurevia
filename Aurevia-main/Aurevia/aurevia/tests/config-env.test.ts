@@ -230,6 +230,23 @@ describe('canonical environment configuration',()=>{
     });
   });
 
+  it('uses the main project service-role JWT for KYC when both storage URLs match',()=>{
+    const config=getServerConfiguration({
+      SUPABASE_URL:'https://project.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY:legacyServiceRoleJwt,
+      KYC_SUPABASE_URL:'https://project.supabase.co/',
+      KYC_SUPABASE_SECRET_KEY:'sb_secret_kyc-key',
+    });
+
+    expect(config.kycStorage).toMatchObject({
+      url:'https://project.supabase.co',
+      serviceRoleKey:'sb_secret_kyc-key',
+      storageAuthorizationKey:legacyServiceRoleJwt,
+      configured:true,
+      missingConfiguration:[],
+    });
+  });
+
   it('uses the public Supabase URL as a safe fallback for server-side Storage',()=>{
     const config=getServerConfiguration({
       NEXT_PUBLIC_SUPABASE_URL:'https://project.supabase.co/',
