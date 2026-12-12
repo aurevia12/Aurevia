@@ -1,7 +1,7 @@
 import {NextResponse} from 'next/server';
 import {getServerSession} from 'next-auth';
-import {NotificationType,Role,UserStatus} from '@prisma/client';
-import {z} from 'zod';
+import {NotificationType,UserStatus} from '@prisma/client';
+import sharp from 'sharp';
 import {authOptions} from '@/lib/auth-options';
 import {assertCurrentTermsAccepted} from '@/lib/auth';
 import {db} from '@/lib/db';
@@ -10,13 +10,47 @@ import {fileEncryptionAlgorithm,fileEncryptionVersion} from '@/lib/file-encrypti
 import {createPrivateObjectKey,createPrivateSignedUrl,deletePrivateObject,hasMatchingFileExtension,PrivateStorageError,uploadPrivateObject} from '@/lib/private-storage';
 
 const maxBytes=2*1024*1024;
+const maxPixels=16_000_000;
+const maxDimension=8_000;
 const encryptedAvatarMime='application/vnd.aurevia.encrypted-avatar';
 const noStore={'Cache-Control':'private, no-store'};
-const envelopeSchema=z.object({
-	recipientIdentityId:z.string().min(1).max(128),
-	wrappedFileKey:z.string().min(400).max(1000).regex(/^[A-Za-z0-9_-]+$/),
-}).strict();
-const envelopesSchema=z.array(envelopeSchema).max(100);
+
+function detectImageMime(bytes:Buffer):string|null{
+	if(bytes.length>=8&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return 'image/png';
+	if(bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff)return 'image/jpeg';
+	if(bytes.length>=12&&bytes.subarray(0,4).toString()==='RIFF'&&bytes.subarray(8,12).toString()==='WEBP')return 'image/webp';
+	return null;
+}
+
+class AvatarImageError extends Error{
+	constructor(message:string,readonly status:number){super(message);this.name='AvatarImageError';}
+}
+
+async function normalizeAvatar(file:File){
+	if(file.size===0)throw new AvatarImageError('Choose a non-empty profile photo.',400);
+	if(file.size>maxBytes)throw new AvatarImageError('Profile photo must be 2 MB or smaller.',413);
+	const bytes=Buffer.from(await file.arrayBuffer());
+	const mime=detectImageMime(bytes);
+	if(!mime||mime!==file.type||!hasMatchingFileExtension(file.name,mime)){
+		throw new AvatarImageError('Choose a valid PNG, JPEG, or WebP profile photo.',415);
+	}
+	try{
+		const image=sharp(bytes,{limitInputPixels:maxPixels,failOn:'warning'});
+		const metadata=await image.metadata();
+		if(metadata.format!==mime.slice('image/'.length)||!metadata.width||!metadata.height){
+			throw new AvatarImageError('The profile photo could not be decoded.',400);
+		}
+		if(metadata.width>maxDimension||metadata.height>maxDimension||metadata.width*metadata.height>maxPixels){
+			throw new AvatarImageError('Profile photo dimensions are too large.',413);
+		}
+		const normalized=await image.rotate().resize({width:1024,height:1024,fit:'inside',withoutEnlargement:true}).webp({quality:82}).toBuffer();
+		if(normalized.length>maxBytes)throw new AvatarImageError('Processed profile photo is too large.',413);
+		return normalized;
+	}catch(error){
+		if(error instanceof AvatarImageError)throw error;
+		throw new AvatarImageError('The profile photo is corrupt or cannot be decoded.',400);
+	}
+}
 
 async function requireAvatarOwner(){
 	const session=await getServerSession(authOptions);
@@ -105,54 +139,10 @@ export async function POST(request:Request){
 		if(contentLength>maxBytes+64*1024)return NextResponse.json({error:'Profile photo must be 2 MB or smaller.'},{status:413,headers:noStore});
 		const form=await request.formData();
 		const file=form.get('file');
-		if(form.get('encryptionVersion')!==String(fileEncryptionVersion)){
-			return NextResponse.json({error:'Profile photos must be encrypted in your browser before upload.'},{status:415,headers:noStore});
-		}
-		if(!(file instanceof File)||file.size<28||file.size>maxBytes+16){
+		if(!(file instanceof File)){
 			return NextResponse.json({error:'Choose a profile photo no larger than 2 MB.'},{status:400,headers:noStore});
 		}
-		if(file.type!=='image/webp'||!hasMatchingFileExtension(file.name,'image/webp')){
-			return NextResponse.json({error:'Encrypted profile photo payload must use the WebP transport type.'},{status:415,headers:noStore});
-		}
-		const ownerEnvelopeParsed=envelopeSchema.safeParse({
-			recipientIdentityId:form.get('ownerIdentityId'),
-			wrappedFileKey:form.get('ownerEnvelope'),
-		});
-		if(!ownerEnvelopeParsed.success)return NextResponse.json({error:'Owner encryption envelope is invalid.'},{status:400,headers:noStore});
-		let adminEnvelopesInput:unknown;
-		try{adminEnvelopesInput=JSON.parse(String(form.get('adminEnvelopes')||''))}
-		catch{return NextResponse.json({error:'Administrator encryption envelopes are invalid.'},{status:400,headers:noStore})}
-		const adminEnvelopesParsed=envelopesSchema.safeParse(adminEnvelopesInput);
-		if(!adminEnvelopesParsed.success)return NextResponse.json({error:'Administrator encryption envelopes are invalid.'},{status:400,headers:noStore});
-		const ownerIdentity=await db.userEncryptionIdentity.findFirst({
-			where:{
-				id:ownerEnvelopeParsed.data.recipientIdentityId,userId:user.id,revokedAt:null,
-				version:fileEncryptionVersion,algorithm:fileEncryptionAlgorithm,
-			},
-			select:{id:true},
-		});
-		if(!ownerIdentity)return NextResponse.json({error:'Set up or recover file encryption before uploading a photo.'},{status:409,headers:noStore});
-		const [activeAdminIdentities,activeAdminCount]=await Promise.all([
-			db.userEncryptionIdentity.findMany({
-				where:{
-					revokedAt:null,version:fileEncryptionVersion,algorithm:fileEncryptionAlgorithm,
-					user:{role:Role.ADMIN,status:UserStatus.ACTIVE},userId:{not:user.id},
-				},
-				select:{id:true},
-			}),
-			db.user.count({where:{role:Role.ADMIN,status:UserStatus.ACTIVE,id:{not:user.id}}}),
-		]);
-		if(activeAdminIdentities.length!==activeAdminCount){
-			return NextResponse.json({error:'All active administrators must enroll in file encryption before encrypted profile photos can be uploaded.'},{status:409,headers:noStore});
-		}
-		const submittedAdminIds=adminEnvelopesParsed.data.map(envelope=>envelope.recipientIdentityId);
-		const currentAdminIds=activeAdminIdentities.map(identity=>identity.id);
-		if(new Set(submittedAdminIds).size!==submittedAdminIds.length
-			||submittedAdminIds.length!==currentAdminIds.length
-			||currentAdminIds.some(id=>!submittedAdminIds.includes(id))){
-			return NextResponse.json({error:'Administrator encryption recipients changed. Refresh and retry the upload.'},{status:409,headers:noStore});
-		}
-		const bytes=Buffer.from(await file.arrayBuffer());
+		const bytes=await normalizeAvatar(file);
 		const avatarKey=createPrivateObjectKey('avatar',user.id,'image/webp');
 		newKey=avatarKey;
 		const previous=await db.user.findUnique({
@@ -160,13 +150,6 @@ export async function POST(request:Request){
 			select:{avatarKey:true,avatarEncryptionVersion:true},
 		});
 		await uploadPrivateObject('avatar',user.id,avatarKey,bytes,'image/webp');
-		const envelopes=[
-			{ownerId:user.id,area:'avatar',storageKey:avatarKey,recipientIdentityId:ownerIdentity.id,wrappedFileKey:ownerEnvelopeParsed.data.wrappedFileKey},
-			...adminEnvelopesParsed.data.map(envelope=>({
-				ownerId:user.id,area:'avatar',storageKey:avatarKey,
-				recipientIdentityId:envelope.recipientIdentityId,wrappedFileKey:envelope.wrappedFileKey,
-			})),
-		];
 		await db.$transaction(async tx=>{
 			await tx.user.findUniqueOrThrow({where:{id:user.id},select:{id:true}});
 			const saved=await tx.user.updateMany({
@@ -175,14 +158,13 @@ export async function POST(request:Request){
 					avatarKey:previous?.avatarKey??null,
 					avatarEncryptionVersion:previous?.avatarEncryptionVersion??null,
 				},
-				data:{avatarKey,avatarEncryptionVersion:fileEncryptionVersion},
+				data:{avatarKey,avatarEncryptionVersion:null},
 			});
 			if(saved.count!==1)throw new Error('AVATAR_CHANGED');
-			await tx.privateFileKeyEnvelope.createMany({data:envelopes});
 			await tx.auditLog.create({
 				data:{
 					actorId:user.id,action:'PROFILE_AVATAR_UPDATED',entity:'USER',entityId:user.id,
-					metadata:{contentType:'image/webp',size:bytes.length,encryptionVersion:fileEncryptionVersion,recipientCount:envelopes.length},
+					metadata:{contentType:'image/webp',size:bytes.length,encryptionVersion:null,storage:'private-server-managed'},
 				},
 			});
 			if(user.role==='USER')await createNotification(tx,{
@@ -199,7 +181,7 @@ export async function POST(request:Request){
 				console.error('[profile-avatar] Previous photo cleanup failed.',{errorName:error instanceof Error?error.name:'UnknownError'});
 			}
 		}
-		return NextResponse.json({ok:true,encryptionVersion:fileEncryptionVersion},{status:201,headers:noStore});
+		return NextResponse.json({ok:true,encryptionVersion:null},{status:201,headers:noStore});
 	}catch(error){
 		if(!committed&&newKey&&ownerId){
 			try{await deletePrivateObject('avatar',ownerId,newKey)}
@@ -209,11 +191,12 @@ export async function POST(request:Request){
 		}
 		const auth=authError(error);
 		if(auth)return auth;
+		if(error instanceof AvatarImageError)return NextResponse.json({error:error.message},{status:error.status,headers:noStore});
 		if(error instanceof Error&&error.message==='AVATAR_CHANGED'){
 			return NextResponse.json({error:'The profile photo changed. Please retry.'},{status:409,headers:noStore});
 		}
 		if(error instanceof PrivateStorageError)return NextResponse.json({error:error.message},{status:error.status,headers:noStore});
-		console.error('[profile-avatar] Encrypted upload failed.',{errorName:error instanceof Error?error.name:'UnknownError'});
+		console.error('[profile-avatar] Upload failed.',{errorName:error instanceof Error?error.name:'UnknownError'});
 		return NextResponse.json({error:'Profile photo upload is temporarily unavailable.'},{status:503,headers:noStore});
 	}
 }

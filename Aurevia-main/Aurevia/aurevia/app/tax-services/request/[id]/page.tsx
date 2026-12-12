@@ -3,10 +3,9 @@
 import {FormEvent,useCallback,useEffect,useMemo,useState} from 'react';
 import Link from 'next/link';
 import {useParams} from 'next/navigation';
-import {useSession} from 'next-auth/react';
 import {ArrowLeft,ArrowRight,Save,Send,Upload} from 'lucide-react';
 import Nav from '@/components/Nav';
-import {appendEncryptedPrivateFile,encryptPrivateFileUpload,loadPrivateFileEncryptionContext} from '@/lib/private-file-client';
+import {validatePrivateFileForUpload} from '@/lib/private-file-client';
 
 type TaxCase={
 	id:string;reference:string;status:string;serviceType:string;taxYear:number;returnKind:string;
@@ -19,7 +18,6 @@ type TaxCase={
 const steps=['Request','Taxpayer','Household','Income','Deductions','Additional','Documents','Review'];
 
 export default function TaxRequestPage(){
-	const {data:session}=useSession();
 	const params=useParams<{id:string}>();
 	const id=params.id;
 	const [data,setData]=useState<TaxCase|null>(null);
@@ -73,15 +71,9 @@ export default function TaxRequestPage(){
 		if(!file||busy)return;
 		setBusy(true);setError('');setNotice('');
 		try{
-			const userId=session?.user?.id;
-			if(!userId)throw new Error('Sign in again before uploading a tax document.');
-			const context=await loadPrivateFileEncryptionContext(userId);
-			const encrypted=await encryptPrivateFileUpload(file,userId,'tax',context,{
-				maxBytes:12*1024*1024,
-				allowedMimeTypes:['application/pdf','image/jpeg','image/png','image/webp'],
-			});
+			await validatePrivateFileForUpload(file,12*1024*1024,['application/pdf','image/jpeg','image/png','image/webp']);
 			const body=new FormData();
-			appendEncryptedPrivateFile(body,'file','privateFileEncryption',encrypted);
+			body.append('file',file);
 			body.append('category',category);
 			const response=await fetch(`/api/tax-services/cases/${id}/documents`,{method:'POST',body});
 			const result=await response.json();

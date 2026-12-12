@@ -1,4 +1,5 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
+import sharp from 'sharp';
 
 const mocks=vi.hoisted(()=>({
 	getServerSession:vi.fn(),
@@ -14,10 +15,7 @@ const mocks=vi.hoisted(()=>({
 	uploadPrivateObject:vi.fn(),
 	deletePrivateObject:vi.fn(),
 	identityFindFirst:vi.fn(),
-	identityFindMany:vi.fn(),
-	userCount:vi.fn(),
 	envelopeFindFirst:vi.fn(),
-	envelopeCreateMany:vi.fn(),
 	envelopeDeleteMany:vi.fn(),
 }));
 
@@ -25,9 +23,9 @@ vi.mock('next-auth',()=>({getServerSession:mocks.getServerSession}));
 vi.mock('@/lib/auth-options',()=>({authOptions:{}}));
 vi.mock('@/lib/auth',()=>({assertCurrentTermsAccepted:mocks.assertCurrentTermsAccepted}));
 vi.mock('@/lib/db',()=>({db:{
-	user:{findUnique:mocks.findUnique,count:mocks.userCount},
-	userEncryptionIdentity:{findFirst:mocks.identityFindFirst,findMany:mocks.identityFindMany},
-	privateFileKeyEnvelope:{findFirst:mocks.envelopeFindFirst},
+	user:{findUnique:mocks.findUnique},
+	userEncryptionIdentity:{findFirst:mocks.identityFindFirst},
+	privateFileKeyEnvelope:{findFirst:mocks.envelopeFindFirst,deleteMany:mocks.envelopeDeleteMany},
 	$transaction:mocks.transaction,
 }}));
 vi.mock('@/lib/notifications',()=>({createNotification:mocks.createNotification}));
@@ -42,17 +40,18 @@ vi.mock('@/lib/private-storage',()=>({
 
 import {GET,POST} from '../app/api/profile/avatar/route';
 
-function encryptedPhotoForm(options:{ownerIdentityId?:string;adminEnvelopes?:Array<{recipientIdentityId:string;wrappedFileKey:string}>}={}){
+async function photoFile(){
+	const bytes=await sharp({create:{width:1,height:1,channels:3,background:{r:30,g:80,b:140}}}).png().toBuffer();
+	return new File([bytes],'avatar.png',{type:'image/png'});
+}
+
+function photoForm(file:File){
 	const form=new FormData();
-	form.set('encryptionVersion','1');
-	form.set('ownerIdentityId',options.ownerIdentityId||'owner-identity');
-	form.set('ownerEnvelope','A'.repeat(512));
-	form.set('adminEnvelopes',JSON.stringify(options.adminEnvelopes??[{recipientIdentityId:'admin-identity',wrappedFileKey:'B'.repeat(512)}]));
-	form.set('file',new File([new Uint8Array(64).fill(7)],'avatar.webp',{type:'image/webp'}));
+	form.set('file',file);
 	return form;
 }
 
-describe('profile avatar encryption routes',()=>{
+describe('profile avatar routes',()=>{
 	beforeEach(()=>{
 		vi.clearAllMocks();
 		mocks.getServerSession.mockResolvedValue({user:{id:'verified-user',role:'USER'}});
@@ -64,56 +63,53 @@ describe('profile avatar encryption routes',()=>{
 		mocks.findUniqueOrThrow.mockResolvedValue({id:'verified-user'});
 		mocks.updateMany.mockResolvedValue({count:1});
 		mocks.auditCreate.mockResolvedValue({});
-		mocks.envelopeCreateMany.mockResolvedValue({count:2});
 		mocks.envelopeDeleteMany.mockResolvedValue({count:0});
 		mocks.transaction.mockImplementation(async(callback)=>callback({
 			user:{findUnique:mocks.findUnique,findUniqueOrThrow:mocks.findUniqueOrThrow,updateMany:mocks.updateMany},
 			auditLog:{create:mocks.auditCreate},
-			privateFileKeyEnvelope:{createMany:mocks.envelopeCreateMany,deleteMany:mocks.envelopeDeleteMany},
 		}));
 		mocks.createPrivateObjectKey.mockReturnValue('verified-user/avatar-key.webp');
 		mocks.createPrivateSignedUrl.mockResolvedValue('https://storage.example/avatar-preview');
 		mocks.uploadPrivateObject.mockResolvedValue(undefined);
 		mocks.deletePrivateObject.mockResolvedValue(undefined);
 		mocks.identityFindFirst.mockImplementation(async(args:{where?:{id?:string}})=>args.where?.id?{id:'owner-identity'}:{id:'reader-identity',version:1});
-		mocks.identityFindMany.mockResolvedValue([{id:'admin-identity'}]);
-		mocks.userCount.mockResolvedValue(1);
 		mocks.envelopeFindFirst.mockResolvedValue({wrappedFileKey:'C'.repeat(512)});
 	});
 
-	it('rejects plaintext image uploads before storage',async()=>{
-		const form=new FormData();
-		form.set('file',new File([new Uint8Array(64)],'avatar.webp',{type:'image/webp'}));
-		const response=await POST(new Request('https://aurevia.test/api/profile/avatar',{method:'POST',body:form}));
+	it.each(['USER','ADMIN'] as const)('uploads a valid private photo for %s without encryption enrollment',async role=>{
+		mocks.getServerSession.mockResolvedValue({user:{id:'verified-user',role}});
+		mocks.findUnique.mockImplementation(async(args:{select?:Record<string,unknown>})=>{
+			if(args.select?.role)return {id:'verified-user',role,status:'ACTIVE'};
+			return {avatarKey:null,avatarEncryptionVersion:null};
+		});
+		const response=await POST(new Request('https://aurevia.test/api/profile/avatar',{method:'POST',body:photoForm(await photoFile())}));
+
+		expect(response.status).toBe(201);
+		expect(await response.json()).toEqual({ok:true,encryptionVersion:null});
+		expect(mocks.uploadPrivateObject).toHaveBeenCalledWith(
+			'avatar','verified-user','verified-user/avatar-key.webp',expect.any(Buffer),'image/webp',
+		);
+		expect(mocks.updateMany).toHaveBeenCalledWith({
+			where:{id:'verified-user',avatarKey:null,avatarEncryptionVersion:null},
+			data:{avatarKey:'verified-user/avatar-key.webp',avatarEncryptionVersion:null},
+		});
+		expect(mocks.identityFindFirst).not.toHaveBeenCalled();
+		expect(mocks.envelopeDeleteMany).not.toHaveBeenCalled();
+	});
+
+	it('rejects files whose declared MIME type does not match their image signature',async()=>{
+		const file=new File([new Uint8Array(64)],'avatar.png',{type:'image/png'});
+		const response=await POST(new Request('https://aurevia.test/api/profile/avatar',{method:'POST',body:photoForm(file)}));
 
 		expect(response.status).toBe(415);
 		expect(mocks.uploadPrivateObject).not.toHaveBeenCalled();
 	});
 
-	it('stores ciphertext and recipient envelopes without image processing',async()=>{
-		const response=await POST(new Request('https://aurevia.test/api/profile/avatar',{method:'POST',body:encryptedPhotoForm()}));
+	it('rejects image-signature files that Sharp cannot decode',async()=>{
+		const file=new File([new Uint8Array([137,80,78,71,13,10,26,10,...new Array(32).fill(0)])],'avatar.png',{type:'image/png'});
+		const response=await POST(new Request('https://aurevia.test/api/profile/avatar',{method:'POST',body:photoForm(file)}));
 
-		expect(response.status).toBe(201);
-		expect(await response.json()).toEqual({ok:true,encryptionVersion:1});
-		expect(mocks.uploadPrivateObject).toHaveBeenCalledWith(
-			'avatar','verified-user','verified-user/avatar-key.webp',expect.any(Buffer),'image/webp',
-		);
-		expect(mocks.envelopeCreateMany).toHaveBeenCalledWith({data:expect.arrayContaining([
-			expect.objectContaining({recipientIdentityId:'owner-identity',ownerId:'verified-user',area:'avatar'}),
-			expect.objectContaining({recipientIdentityId:'admin-identity',ownerId:'verified-user',area:'avatar'}),
-		])});
-		expect(mocks.updateMany).toHaveBeenCalledWith({
-			where:{id:'verified-user',avatarKey:null,avatarEncryptionVersion:null},
-			data:{avatarKey:'verified-user/avatar-key.webp',avatarEncryptionVersion:1},
-		});
-	});
-
-	it('requires the complete active administrator envelope set',async()=>{
-		const response=await POST(new Request('https://aurevia.test/api/profile/avatar',{
-			method:'POST',body:encryptedPhotoForm({adminEnvelopes:[]}),
-		}));
-
-		expect(response.status).toBe(409);
+		expect(response.status).toBe(400);
 		expect(mocks.uploadPrivateObject).not.toHaveBeenCalled();
 	});
 

@@ -6,8 +6,7 @@ import {db} from '@/lib/db';
 import {notifyActiveAdmins,createNotification} from '@/lib/notifications';
 import {emailDeliveryStatus,sendComplaintEmail,sendSupportEmail} from '@/lib/email';
 import {createPrivateObjectKey,deletePrivateObject,PrivateStorageError,uploadPrivateObject} from '@/lib/private-storage';
-import {encryptedFileOverheadBytes} from '@/lib/file-encryption';
-import {createPrivateFileKeyEnvelopeRows,parsePrivateFileUploadMetadata,PrivateFileEncryptionError,type PrivateFileKeyEnvelopeRow} from '@/lib/private-file-server';
+import {PrivateFileUploadError,validatePrivateFileUpload} from '@/lib/private-file-validation';
 
 const maxAttachmentBytes=5*1024*1024;
 const schema=z.object({action:z.enum(['ticket','complaint']),category:z.nativeEnum(SupportCategory).default(SupportCategory.GENERAL),subject:z.string().trim().min(3).max(120),message:z.string().trim().min(3).max(4000),transactionId:z.string().min(1).optional()});
@@ -15,7 +14,6 @@ const schema=z.object({action:z.enum(['ticket','complaint']),category:z.nativeEn
 export async function POST(request:Request){
 	let attachmentKey:string|undefined;
 	let ownerId:string|undefined;
-	let attachmentEnvelopeRows:PrivateFileKeyEnvelopeRow[]=[];
 	try{
 		const user=await requireUser();
 		ownerId=user.id;
@@ -31,20 +29,10 @@ export async function POST(request:Request){
 		const file=form.get('file');
 		if(file!==null&&!(file instanceof File))return NextResponse.json({error:'Invalid attachment.'},{status:400});
 		let bytes:Buffer|undefined;
+		let attachmentContentType:string|undefined;
 		if(file instanceof File){
-			if(file.type!=='application/octet-stream'||!file.name.endsWith('.enc')
-				||file.size<encryptedFileOverheadBytes||file.size>maxAttachmentBytes+encryptedFileOverheadBytes){
-				return NextResponse.json({error:'Encrypt the attachment in your browser before uploading.'},{status:415});
-			}
 			bytes=Buffer.from(await file.arrayBuffer());
-			let encryptionInput:unknown;
-			try{encryptionInput=JSON.parse(String(form.get('privateFileEncryption')||''))}
-			catch{return NextResponse.json({error:'Encrypted attachment metadata is invalid.'},{status:400})}
-			const metadata=parsePrivateFileUploadMetadata(encryptionInput,'support',bytes.length);
-			if(metadata.originalSize>maxAttachmentBytes)return NextResponse.json({error:'Attachment must be 5 MB or smaller.'},{status:413});
-			attachmentKey=createPrivateObjectKey('support',user.id,'application/octet-stream');
-			attachmentEnvelopeRows=await createPrivateFileKeyEnvelopeRows(user.id,'support',attachmentKey,metadata);
-			await uploadPrivateObject('support',user.id,attachmentKey,bytes,'application/octet-stream');
+			attachmentContentType=validatePrivateFileUpload(file,bytes,'support',maxAttachmentBytes).contentType;
 		}
 		const isComplaint=input.action==='complaint';
 		const subject=isComplaint?`[Complaint: ${input.category}] ${input.subject}`:input.subject;
@@ -52,12 +40,15 @@ export async function POST(request:Request){
 			const funding=await db.fundingRequest.findFirst({where:{id:input.transactionId,userId:user.id,accountMode:mode},select:{id:true}});
 			if(!funding)return NextResponse.json({error:'Transaction not found.'},{status:404});
 		}
+		if(bytes&&attachmentContentType){
+			attachmentKey=createPrivateObjectKey('support',user.id,attachmentContentType);
+			await uploadPrivateObject('support',user.id,attachmentKey,bytes,attachmentContentType);
+		}
 		const conversation=await db.$transaction(async tx=>{
 			const current=await tx.user.findUnique({where:{id:user.id},select:{accountMode:true,status:true,role:true}});
 			if(!current||current.status!=='ACTIVE'||current.role!=='USER')throw new Error('ACCOUNT_UNAVAILABLE');
 			if(current.accountMode!==mode)throw new Error('ACCOUNT_MODE_CHANGED');
 			const created=await tx.supportConversation.create({data:{userId:user.id,accountMode:mode,subject,category:input.category,isComplaint,transactionId:input.transactionId||null,attachmentKey:attachmentKey||null,status:SupportStatus.OPEN,messages:{create:{authorType:SupportAuthor.USER,authorId:user.id,body:input.message}}},select:{id:true,subject:true,status:true,createdAt:true}});
-			if(attachmentKey)await tx.privateFileKeyEnvelope.createMany({data:attachmentEnvelopeRows});
 			await createNotification(tx,{userId:user.id,type:NotificationType.SUPPORT,title:isComplaint?'Complaint received':'Support request sent to admin',message:`Your ${isComplaint?'complaint':'support conversation'} “${created.subject}” is awaiting administrator review.`,dedupeKey:`support:${created.id}:created`,relatedEntity:'SUPPORT',relatedId:created.id,actionUrl:'/support'});
 			await notifyActiveAdmins(tx,{type:NotificationType.SUPPORT,title:isComplaint?'New complaint':'New support escalation',message:`A ${isComplaint?'complaint':'support request'} is awaiting administrator review.`,dedupeKey:`support:${created.id}:admin`,relatedEntity:'SUPPORT',relatedId:created.id,actionUrl:'/admin/support'});
 			await tx.auditLog.create({data:{actorId:user.id,action:isComplaint?'COMPLAINT_SUBMITTED':'SUPPORT_ESCALATED',entity:'SUPPORT',entityId:created.id,metadata:{category:input.category,hasAttachment:!!attachmentKey,accountMode:mode}}});
@@ -72,7 +63,7 @@ export async function POST(request:Request){
 		if(error instanceof Error&&error.message==='ACCOUNT_UNAVAILABLE')return NextResponse.json({error:'This account is unavailable.'},{status:403});
 		if(error instanceof Error&&error.message==='ACCOUNT_MODE_CHANGED')return NextResponse.json({error:'Your active account mode changed. Refresh and retry.'},{status:409});
 		if(error instanceof PrivateStorageError)return NextResponse.json({error:error.message},{status:error.status});
-		if(error instanceof PrivateFileEncryptionError)return NextResponse.json({error:error.message},{status:error.status});
+		if(error instanceof PrivateFileUploadError)return NextResponse.json({error:error.message},{status:error.status});
 		const code=error&&typeof error==='object'&&'code' in error?String(error.code):'';
 		if(['P1001','P1002','P1017'].includes(code))return NextResponse.json({error:'Support is temporarily unavailable.'},{status:503});
 		return NextResponse.json({error:'Unable to save the support request.'},{status:503});

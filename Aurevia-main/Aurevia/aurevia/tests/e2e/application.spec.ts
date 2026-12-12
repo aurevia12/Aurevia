@@ -45,20 +45,6 @@ async function getVisibleSupportChatLauncher(page:Page){
 	return launcher;
 }
 
-async function enrollFileEncryption(page:Page,path:string){
-	await page.goto(path);
-	await waitForStartup(page);
-	await dismissInstallPrompt(page);
-	const setup=page.getByRole('button',{name:'Set up file encryption'});
-	await expect(setup).toBeVisible();
-	await setup.click();
-	const recoveryCode=(await page.getByLabel('File encryption recovery code').textContent())?.trim();
-	expect(recoveryCode).toBeTruthy();
-	await page.getByLabel('Enter the recovery code to confirm you saved it').fill(recoveryCode!);
-	await page.getByRole('button',{name:'Confirm and enable encryption'}).click();
-	await expect(page.getByRole('status').filter({hasText:'File encryption is ready on this device'})).toBeVisible();
-}
-
 test.afterEach(async()=>{
 	await db.user.updateMany({
 		where:{email:{in:[fixture('USER_EMAIL'),fixture('LEGACY_USER_EMAIL'),fixture('INVESTOR_EMAIL')]},status:'ACTIVE'},
@@ -511,8 +497,8 @@ test('Aurevia Verify is first-party and legacy upload flows fail closed',async({
 		kind:'IDENTITY_DOCUMENT',
 		file:{name:'identity.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\\nManual ID upload must be retired\\n%%EOF\\n')},
 	}});
-	expect(legacyDocument.status()).toBe(415);
-	expect((await legacyDocument.json()).error).toMatch(/encrypt/i);
+	expect(legacyDocument.status()).toBe(410);
+	expect((await legacyDocument.json()).error).toContain('proof-of-address');
 });
 
 test('KYC rejects unsupported identity files before upload',async({page})=>{
@@ -543,10 +529,8 @@ test('KYC camera recovers from denied permission and supports front/back/selfie 
 	try{
 		adminPage=await adminContext.newPage();
 		await loginAs(adminPage,fixture('ADMIN_EMAIL'),fixture('ADMIN_PASSWORD'));
-		await enrollFileEncryption(adminPage,'/admin/settings');
 	}catch(error){await adminContext.close();throw error}
 	await loginAs(page,user.email,user.password);
-	await enrollFileEncryption(page,'/settings#profile');
 	await page.addInitScript(()=>{
 		let requests=0;
 		let captures=0;
@@ -3548,47 +3532,23 @@ test('completed personal details remain read-only during the 60-day lock window'
 		await dismissInstallPrompt(page);
 		await expect(page.getByRole('status').filter({hasText:'Verified profile details are locked'})).toBeVisible();
 		await expect(page.getByLabel('First name')).toBeDisabled();
-		const setupEncryption=page.getByRole('button',{name:'Set up file encryption'});
-		const recoveryInput=page.getByLabel('Recovery code');
-		const encryptionReady=page.getByRole('status').filter({hasText:'File encryption is ready on this device'});
-		await expect.poll(async()=>await setupEncryption.isVisible()||await recoveryInput.isVisible()||await encryptionReady.isVisible()).toBe(true);
 		const avatarInput=page.getByLabel('Choose profile photo');
 		await expect(avatarInput).toBeEnabled();
 		await avatarInput.setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:PNG.sync.write(new PNG({width:1,height:1}))});
 		const uploadButton=page.getByRole('button',{name:'Upload photo'});
-		if(await setupEncryption.isVisible()||await recoveryInput.isVisible()){
-			await expect(uploadButton).toBeDisabled();
-			await expect(page.getByText('Set up or recover file encryption above before uploading a photo.')).toBeVisible();
-		}
-		if(await setupEncryption.isVisible()){
-			await setupEncryption.click();
-			const recoveryCode=(await page.getByLabel('File encryption recovery code').textContent())?.trim();
-			expect(recoveryCode).toBeTruthy();
-			await page.getByLabel('Enter the recovery code to confirm you saved it').fill(recoveryCode!);
-			await page.getByRole('button',{name:'Confirm and enable encryption'}).click();
-			await expect(encryptionReady).toBeVisible();
-		}
 		const previewAvatar=page.locator('.profile-avatar img');
 		await expect(previewAvatar).toBeVisible();
 		await expect(previewAvatar).toHaveAttribute('src',/^blob:/);
 		await expect(page.getByRole('status').filter({hasText:'Preview selected photo'})).toBeVisible();
-		if(await encryptionReady.isVisible()){
-			await expect(uploadButton).toBeEnabled();
-			const avatarUpload=page.waitForResponse(response=>response.url().endsWith('/api/profile/avatar')&&response.request().method()==='POST');
-			await uploadButton.click();
-			const avatarUploadResponse=await avatarUpload;
-			if(avatarUploadResponse.status()===409){
-				await expect(page.locator('.account-callout[role="alert"]')).toContainText(/All active administrators must enroll in file encryption|Administrator encryption recipients changed/);
-				expect((await db.user.findUniqueOrThrow({where:{id:user.id},select:{avatarKey:true}})).avatarKey).toBeNull();
-			}else{
-				expect(avatarUploadResponse.status()).toBe(201);
-				await expect(page.getByRole('status').filter({hasText:'Profile photo updated'})).toBeVisible();
-				expect((await db.user.findUniqueOrThrow({where:{id:user.id},select:{avatarKey:true}})).avatarKey).not.toBeNull();
-			}
-		}else{
-			await expect(uploadButton).toBeDisabled();
-			await expect(page.getByText('Set up or recover file encryption above before uploading a photo.')).toBeVisible();
-		}
+		await expect(uploadButton).toBeEnabled();
+		const avatarUpload=page.waitForResponse(response=>response.url().endsWith('/api/profile/avatar')&&response.request().method()==='POST');
+		await uploadButton.click();
+		const avatarUploadResponse=await avatarUpload;
+		expect(avatarUploadResponse.status()).toBe(201);
+		await expect(page.getByRole('status').filter({hasText:'Profile photo updated'})).toBeVisible();
+		const savedAvatar=await db.user.findUniqueOrThrow({where:{id:user.id},select:{avatarKey:true,avatarEncryptionVersion:true}});
+		expect(savedAvatar.avatarKey).not.toBeNull();
+		expect(savedAvatar.avatarEncryptionVersion).toBeNull();
 		await expect(page.getByRole('button',{name:'Save profile'})).toBeDisabled();
 		const update=await page.request.patch('/api/profile',{data:{name:'Changed Name',country:'Test',address:'Changed address'}});
 		expect(update.status()).toBe(423);

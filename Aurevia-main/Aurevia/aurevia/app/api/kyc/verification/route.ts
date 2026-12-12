@@ -5,10 +5,10 @@ import {requireUser} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {createNotification,notifyActiveAdmins} from '@/lib/notifications';
 import {enqueueKycEmail} from '@/lib/kyc-email-outbox';
-import {createManualReviewAssessment,kycConsentVersion,kycDocumentRegistry,kycRegistryVersion,KycDocumentType,KycInputError,KycImageSide,maxKycImageBytes} from '@/lib/kyc-verification';
+import {createManualReviewAssessment,kycConsentVersion,kycDocumentRegistry,kycRegistryVersion,KycDocumentType,KycInputError,KycImageSide,maxKycImageBytes,validateKycImage} from '@/lib/kyc-verification';
 import {decryptKycIdentityInformation,encryptKycIdentityInformation,parseKycIdentityInformation,type KycIdentityInformation} from '@/lib/kyc-identity';
 import {createPrivateObjectKey,deletePrivateObject,PrivateStorageError,uploadPrivateObject} from '@/lib/private-storage';
-import {createPrivateFileKeyEnvelopeRows,parsePrivateFileUploadMetadata,PrivateFileEncryptionError,type PrivateFileKeyEnvelopeRow} from '@/lib/private-file-server';
+import {PrivateFileUploadError} from '@/lib/private-file-validation';
 import {getTierProfileRequirements} from '@/lib/production-policy';
 import {rateLimit} from '@/lib/rate-limit';
 import {getServerConfiguration} from '@/lib/config/env';
@@ -92,7 +92,7 @@ export async function POST(request:Request){
 		if(!kycConfiguration.enabled||kycConfiguration.engine!=='internal')return NextResponse.json({error:'Aurevia Verify is temporarily unavailable.'},{status:503});
 		const form=await readBoundedFormData(request);
 		const seenFields=new Set<string>();
-		const allowedFields=new Set(['documentCountry','documentType','legalName','dateOfBirth','documentExpiryDate','consent','documentFront','documentBack','selfie','privateFileEncryption']);
+		const allowedFields=new Set(['documentCountry','documentType','legalName','dateOfBirth','documentExpiryDate','consent','documentFront','documentBack','selfie']);
 		for(const [field] of form.entries()){
 			if(!allowedFields.has(field)||seenFields.has(field))throw new KycInputError('The upload request contains invalid fields.');
 			seenFields.add(field);
@@ -132,29 +132,11 @@ export async function POST(request:Request){
 		const selfie=form.get('selfie');
 		if(!(selfie instanceof File))throw new KycInputError('A live selfie capture is required.');
 		inputFiles.push({side:'SELFIE',field:'selfie',file:selfie});
-		const manifestValue=form.get('privateFileEncryption');
-		if(typeof manifestValue!=='string')throw new KycInputError('Encrypt identity images in your browser before submitting.');
-		let manifest:Record<string,unknown>;
-		try{
-			const parsed:unknown=JSON.parse(manifestValue);
-			if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Invalid manifest.');
-			manifest=parsed as Record<string,unknown>;
-		}catch{throw new KycInputError('Encrypted identity file metadata is invalid.')}
-		if(Object.keys(manifest).length!==inputFiles.length||inputFiles.some(item=>!Object.hasOwn(manifest,item.field))){
-			throw new KycInputError('Encrypted identity file metadata does not match the submitted images.');
-		}
 		const validated=await Promise.all(inputFiles.map(async item=>{
-			if(item.file.type!=='application/octet-stream'||!item.file.name.endsWith('.enc')){
-				throw new KycInputError('Identity images must be encrypted in your browser before upload.',415);
-			}
-			const metadata=parsePrivateFileUploadMetadata(manifest[item.field],'kyc',item.file.size);
-			if(!metadata.sha256||!['image/jpeg','image/png','image/webp'].includes(metadata.contentType)
-				||metadata.originalSize>maxKycImageBytes){
-				throw new KycInputError('Encrypted identity image metadata is invalid.');
-			}
-			return {...item,metadata,mime:metadata.contentType,sha256:metadata.sha256,bytes:Buffer.from(await item.file.arrayBuffer())};
+			const validatedImage=await validateKycImage(item.file,item.side);
+			return {...item,...validatedImage};
 		}));
-		if(validated.reduce((sum,item)=>sum+item.metadata.originalSize,0)>3*maxKycImageBytes){
+		if(validated.reduce((sum,item)=>sum+item.bytes.length,0)>3*maxKycImageBytes){
 			throw new KycInputError(`The combined image uploads must be ${Math.floor(3*maxKycImageBytes/(1024*1024))} MB or smaller.`,413);
 		}
 
@@ -181,12 +163,10 @@ export async function POST(request:Request){
 		if([...fingerprintsByCase.values()].some(fingerprints=>fingerprints.length===submittedFingerprints.length&&fingerprints.sort().every((value,index)=>value===submittedFingerprints[index]))){
 			throw new KycInputError('This exact evidence set was already submitted. Review the existing case or update the evidence before resubmitting.',409);
 		}
-		const keyEnvelopeRows:PrivateFileKeyEnvelopeRow[]=[];
 		for(const item of validated){
-			const key=createPrivateObjectKey('kyc',user.id,'application/octet-stream');
+			const key=createPrivateObjectKey('kyc',user.id,item.mime);
 			uploadedObjects.push({ownerId:user.id,key});
-			keyEnvelopeRows.push(...await createPrivateFileKeyEnvelopeRows(user.id,'kyc',key,item.metadata));
-			await uploadPrivateObject('kyc',user.id,key,item.bytes,'application/octet-stream');
+			await uploadPrivateObject('kyc',user.id,key,item.bytes,item.mime);
 		}
 
 		const now=new Date();
@@ -219,7 +199,7 @@ export async function POST(request:Request){
 			}});
 			const documents=await Promise.all(validated.map(async(item,index)=>{
 				const key=uploadedObjects[index].key;
-				const filename=item.metadata.fileName.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,255)||`${item.side.toLowerCase()}.${item.mime.split('/')[1]}`;
+				const filename=item.file.name.replace(/[\u0000-\u001f\u007f]/g,'').slice(0,255)||`${item.side.toLowerCase()}.${item.mime.split('/')[1]}`;
 				return tx.kycDocument.create({data:{
 					userId:user.id,
 					verificationId:verification.id,
@@ -228,12 +208,11 @@ export async function POST(request:Request){
 					filename,
 					storageKey:key,
 					mimeType:item.mime,
-					size:item.metadata.originalSize,
+					size:item.bytes.length,
 					sha256:item.sha256,
 					status:'SUBMITTED',
 				},select:{id:true,kind:true,documentSide:true}});
 			}));
-			await tx.privateFileKeyEnvelope.createMany({data:keyEnvelopeRows});
 			await tx.kycVerificationEvent.create({data:{verificationId:verification.id,fromStatus:'DRAFT',toStatus:'SUBMITTED',action:'USER_SUBMITTED',actorId:user.id}});
 			const submitted=await tx.kycVerification.updateMany({where:{id:verification.id,status:'DRAFT'},data:{status:'SUBMITTED',submittedAt:now}});
 			if(submitted.count!==1)throw new Error('VERIFICATION_STATE_CHANGED');
@@ -301,7 +280,7 @@ export async function POST(request:Request){
 			}
 		}));
 		if(error instanceof Error&&error.message==='UNAUTHORIZED')return NextResponse.json({error:'Unauthorized'},{status:401});
-		if(error instanceof PrivateFileEncryptionError)return NextResponse.json({error:error.message},{status:error.status});
+		if(error instanceof PrivateFileUploadError)return NextResponse.json({error:error.message},{status:error.status});
 		if(error instanceof Error&&error.message==='KYC_ENCRYPTION_KEY_REQUIRED')return NextResponse.json({error:'Identity verification is not configured for secure data storage. Contact support.'},{status:503});
 		if(error instanceof Error&&error.message==='KYC_IDENTITY_DECRYPTION_FAILED')return NextResponse.json({error:'Stored identity details could not be decrypted. Contact support.'},{status:503});
 		if(error instanceof KycInputError)return NextResponse.json({error:error.message},{status:error.status});

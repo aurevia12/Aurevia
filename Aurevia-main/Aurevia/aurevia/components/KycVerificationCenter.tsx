@@ -4,12 +4,10 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Country} from 'country-state-city';
 import Image from 'next/image';
 import Link from 'next/link';
-import {useSession} from 'next-auth/react';
 import {Camera,CheckCircle2,ChevronLeft,ChevronRight,LoaderCircle,RefreshCw,ScanLine,ShieldCheck,SwitchCamera,Upload,Zap} from 'lucide-react';
 import {parseKycIdentityInformation} from '@/lib/kyc-identity-validation';
 import {getKycImageValidationError} from '@/lib/kyc-client-validation';
-import {encryptedFileOverheadBytes} from '@/lib/file-encryption';
-import {encryptPrivateFileUpload,loadPrivateFileEncryptionContext,validateKycImageForEncryption} from '@/lib/private-file-client';
+import {validateKycImageFile} from '@/lib/private-file-client';
 import {getKycVerificationNotice} from '@/lib/kyc-status-notice';
 import StatusNotice from '@/components/StatusNotice';
 
@@ -50,7 +48,6 @@ function useFilePreview(file:File|null){
 }
 
 export default function KycVerificationCenter({currentTier,onUpdated}:{currentTier:number;onUpdated:()=>void}){
-	const {data:session}=useSession();
 	const videoRef=useRef<HTMLVideoElement>(null);
 	const formRef=useRef<HTMLFormElement>(null);
 	const streamRef=useRef<MediaStream|null>(null);
@@ -398,37 +395,19 @@ export default function KycVerificationCenter({currentTier,onUpdated}:{currentTi
 		setSubmitting(true);setError('');setMessage('');
 		try{
 			await draftSaveRequest.current;
-			const userId=session?.user?.id;
-			if(!userId)throw new Error('Sign in again before submitting identity evidence.');
-			const context=await loadPrivateFileEncryptionContext(userId);
 			const imageFiles=[
 				{field:'documentFront',side:'FRONT' as const,file:front!},
 				...(selectedRequirement?.sides.includes('BACK')&&back?[{field:'documentBack',side:'BACK' as const,file:back}]:[]),
 				{field:'selfie',side:'SELFIE' as const,file:selfie!},
 			];
-			const encryptedFiles=await Promise.all(imageFiles.map(async item=>{
-				await validateKycImageForEncryption(item.file,item.side,15*1024*1024-encryptedFileOverheadBytes);
-				return {
-					...item,
-					upload:await encryptPrivateFileUpload(item.file,userId,'kyc',context,{
-						maxBytes:15*1024*1024-encryptedFileOverheadBytes,
-						allowedMimeTypes:['image/jpeg','image/png','image/webp'],
-						includeSha256:true,
-					}),
-				};
-			}));
+			await Promise.all(imageFiles.map(item=>validateKycImageFile(item.file,item.side,15*1024*1024)));
 			const form=new FormData();
 			form.append('documentCountry',country);
 			form.append('documentType',documentType);
 			form.append('legalName',legalName);
 			form.append('dateOfBirth',dateOfBirth);
 			if(documentExpiryDate)form.append('documentExpiryDate',documentExpiryDate);
-			const encryptionManifest:Record<string,unknown>={};
-			for(const item of encryptedFiles){
-				form.append(item.field,new File([item.upload.ciphertext],'encrypted.enc',{type:'application/octet-stream'}));
-				encryptionManifest[item.field]=item.upload.metadata;
-			}
-			form.append('privateFileEncryption',JSON.stringify(encryptionManifest));
+			for(const item of imageFiles)form.append(item.field,item.file);
 			form.append('consent','true');
 			let tierTwoRequestCreated=false;
 			await new Promise<void>((resolve,reject)=>{

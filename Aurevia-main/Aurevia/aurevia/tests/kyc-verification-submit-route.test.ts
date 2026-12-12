@@ -21,7 +21,6 @@ const mocks=vi.hoisted(()=>({
 	createPrivateObjectKey:vi.fn(),
 	uploadPrivateObject:vi.fn(),
 	deletePrivateObject:vi.fn(),
-	createPrivateFileKeyEnvelopeRows:vi.fn(),
 	createNotification:vi.fn(),
 	notifyActiveAdmins:vi.fn(),
 	enqueueKycEmail:vi.fn(),
@@ -41,10 +40,6 @@ vi.mock('@/lib/private-storage',()=>({
 	deletePrivateObject:mocks.deletePrivateObject,
 	PrivateStorageError:class PrivateStorageError extends Error{status=503},
 }));
-vi.mock('@/lib/private-file-server',async importOriginal=>{
-	const original=await importOriginal<typeof import('@/lib/private-file-server')>();
-	return {...original,createPrivateFileKeyEnvelopeRows:mocks.createPrivateFileKeyEnvelopeRows};
-});
 vi.mock('@/lib/notifications',()=>({createNotification:mocks.createNotification,notifyActiveAdmins:mocks.notifyActiveAdmins}));
 vi.mock('@/lib/kyc-email-outbox',()=>({enqueueKycEmail:mocks.enqueueKycEmail}));
 
@@ -58,16 +53,8 @@ function submissionRequest(extra?:[string,string|File][]){
 	form.set('dateOfBirth','1990-01-01');
 	form.set('documentExpiryDate','2030-01-01');
 	form.set('consent','true');
-	const encrypted=(name:string,sha256:string)=>({
-		version:1,fileName:name,contentType:'image/png',originalSize:5,ownerIdentityId:'identity-1',
-		ownerEnvelope:'A'.repeat(512),adminEnvelopes:[],sha256,
-	});
-	form.set('documentFront',new File([new Uint8Array(33)],'encrypted.enc',{type:'application/octet-stream'}));
-	form.set('selfie',new File([new Uint8Array(33)],'encrypted.enc',{type:'application/octet-stream'}));
-	form.set('privateFileEncryption',JSON.stringify({
-		documentFront:encrypted('front.png','a'.repeat(64)),
-		selfie:encrypted('selfie.png','b'.repeat(64)),
-	}));
+	form.set('documentFront',new File([new Uint8Array(33)],'front.png',{type:'image/png'}));
+	form.set('selfie',new File([new Uint8Array(33)],'selfie.png',{type:'image/png'}));
 	for(const [key,value] of extra||[])form.append(key,value);
 	return new Request('http://localhost/api/kyc/verification',{method:'POST',body:form});
 }
@@ -93,12 +80,9 @@ describe('first-party KYC submission route',()=>{
 		mocks.documentCreate.mockImplementation(async({data}:{data:{kind:string;documentSide:string}})=>({id:`${data.kind}-${data.documentSide}`}));
 		mocks.validateKycImage.mockImplementation(async(_file:File,side:string)=>({bytes:Buffer.from(side),mime:'image/png',width:640,height:480,sha256:(side==='FRONT'?'a':'b').repeat(64)}));
 		let key=0;
-		mocks.createPrivateObjectKey.mockImplementation(()=>`user-1/${++key}.enc`);
+		mocks.createPrivateObjectKey.mockImplementation(()=>`kyc-evidence/user-1/${++key}.png`);
 		mocks.uploadPrivateObject.mockResolvedValue(undefined);
 		mocks.deletePrivateObject.mockResolvedValue(true);
-		mocks.createPrivateFileKeyEnvelopeRows.mockImplementation(async(ownerId:string,area:string,storageKey:string,metadata:{contentType:string;originalSize:number})=>[{
-			ownerId,area,storageKey,recipientIdentityId:'identity-1',wrappedFileKey:'A'.repeat(512),contentType:metadata.contentType,originalSize:metadata.originalSize,
-		}]);
 		mocks.createNotification.mockResolvedValue({});
 		mocks.notifyActiveAdmins.mockResolvedValue(undefined);
 		mocks.enqueueKycEmail.mockResolvedValue(undefined);
@@ -106,7 +90,6 @@ describe('first-party KYC submission route',()=>{
 			kycVerification:{findFirst:mocks.caseFindFirst,create:mocks.caseCreate,updateMany:mocks.caseUpdateMany},
 			kycVerificationEvent:{create:mocks.eventCreate},
 			kycDocument:{create:mocks.documentCreate},
-			privateFileKeyEnvelope:{createMany:vi.fn()},
 			kycVerificationDraft:{deleteMany:mocks.draftDeleteMany},
 			tierUpgradeRequest:{create:mocks.tierRequestCreate,findFirst:mocks.tierRequestFindFirst,updateMany:mocks.tierRequestUpdateMany,findUniqueOrThrow:mocks.tierRequestFindUniqueOrThrow},
 			auditLog:{create:mocks.auditCreate},

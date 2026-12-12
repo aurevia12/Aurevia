@@ -5,7 +5,7 @@ import Link from 'next/link';
 import {useSession} from 'next-auth/react';
 import {Activity,Bot,ChevronDown,Clock3,LoaderCircle,Send,ShieldAlert,TicketCheck} from 'lucide-react';
 import Nav from '@/components/Nav';
-import {appendEncryptedPrivateFile,encryptPrivateFileUpload,loadPrivateFileEncryptionContext,openPrivateFile,maxPrivateEvidenceBytes} from '@/lib/private-file-client';
+import {maxPrivateEvidenceBytes,openPrivateFile,validatePrivateFileForUpload} from '@/lib/private-file-client';
 
 type NovaMarketData={symbol:string;provider:string|null;status:string;asOf:string|null;timeframe:string|null};
 type ChatMessage={speaker:'user'|'nova';text:string;contextSafe?:boolean;marketData?:NovaMarketData};
@@ -102,14 +102,8 @@ export default function SupportExperience(){
 		try{
 			const body=new FormData();body.append('action',isComplaint?'complaint':'ticket');body.append('category',complaintCategory);body.append('subject',subject);body.append('message',ticketMessage);if(transactionId)body.append('transactionId',transactionId);
 			if(ticketAttachment){
-				const userId=data?.user?.id;
-				if(!userId)throw new Error('Sign in again before uploading a support attachment.');
-				const context=await loadPrivateFileEncryptionContext(userId);
-				const encrypted=await encryptPrivateFileUpload(ticketAttachment,userId,'support',context,{
-					maxBytes:maxPrivateEvidenceBytes,
-					allowedMimeTypes:['application/pdf','image/jpeg','image/png','image/webp'],
-				});
-				appendEncryptedPrivateFile(body,'file','privateFileEncryption',encrypted);
+				await validatePrivateFileForUpload(ticketAttachment,maxPrivateEvidenceBytes,['application/pdf','image/jpeg','image/png','image/webp']);
+				body.append('file',ticketAttachment);
 			}
 			const response=await fetch('/api/support/ticket',{method:'POST',body});
 			const result=await response.json();if(!response.ok)throw new Error(result.error||'Unable to create support ticket.');

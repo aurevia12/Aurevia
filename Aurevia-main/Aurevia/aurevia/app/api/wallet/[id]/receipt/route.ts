@@ -5,10 +5,9 @@ import {requireUser} from '@/lib/auth';
 import {db} from '@/lib/db';
 import {createNotification,notifyActiveAdmins} from '@/lib/notifications';
 import {emailDeliveryStatus,sendSupportEmail} from '@/lib/email';
-import {FundingEvidenceError,maxFundingEvidenceBytes} from '@/lib/funding-evidence';
+import {FundingEvidenceError,maxFundingEvidenceBytes,validateFundingEvidence} from '@/lib/funding-evidence';
 import {createPrivateObjectKey,createPrivateSignedUrl,deletePrivateObject,PrivateStorageError,uploadPrivateObject} from '@/lib/private-storage';
-import {encryptedFileOverheadBytes} from '@/lib/file-encryption';
-import {createPrivateFileKeyEnvelopeRows,createEncryptedPrivateFileResponse,parsePrivateFileUploadMetadata,PrivateFileEncryptionError} from '@/lib/private-file-server';
+import {createEncryptedPrivateFileResponse,PrivateFileEncryptionError} from '@/lib/private-file-server';
 import {rateLimit} from '@/lib/rate-limit';
 
 const reviewableStatuses=[FundingStatus.PENDING,FundingStatus.PENDING_REVIEW,FundingStatus.PROCESSING];
@@ -29,27 +28,17 @@ export async function POST(request:Request,{params}:{params:Promise<{id:string}>
 		const form=await request.formData();
 		const file=form.get('file');
 		if(!(file instanceof File))return NextResponse.json({error:'Choose a receipt file.'},{status:400});
-		if(file.type!=='application/octet-stream'||!file.name.endsWith('.enc')
-			||file.size<encryptedFileOverheadBytes||file.size>maxFundingEvidenceBytes+encryptedFileOverheadBytes){
-			throw new FundingEvidenceError('Encrypt the receipt in your browser before uploading.',415);
-		}
 		const requestRow=await db.fundingRequest.findFirst({where:{id,userId:user.id,accountMode:currentUser.accountMode,type:FundingType.DEPOSIT,status:{in:reviewableStatuses}},select:{id:true,userId:true,accountMode:true,amount:true,currency:true,status:true,receiptKey:true}});
 		if(!requestRow)return NextResponse.json({error:'Pending deposit request not found.'},{status:404});
 		const bytes=Buffer.from(await file.arrayBuffer());
-		let encryptionInput:unknown;
-		try{encryptionInput=JSON.parse(String(form.get('privateFileEncryption')||''))}
-		catch{throw new FundingEvidenceError('Encrypted receipt metadata is invalid.',400)}
-		const metadata=parsePrivateFileUploadMetadata(encryptionInput,'receipt',bytes.length);
-		if(metadata.originalSize>maxFundingEvidenceBytes)throw new FundingEvidenceError('Evidence must be 5 MB or smaller.',413);
-		const receiptKey=createPrivateObjectKey('receipt',user.id,'application/octet-stream');
+		const validation=validateFundingEvidence(file,bytes);
+		const receiptKey=createPrivateObjectKey('receipt',user.id,validation.contentType);
 		newKey=receiptKey;
-		const envelopeRows=await createPrivateFileKeyEnvelopeRows(user.id,'receipt',receiptKey,metadata);
-		await uploadPrivateObject('receipt',user.id,receiptKey,bytes,'application/octet-stream');
+		await uploadPrivateObject('receipt',user.id,receiptKey,bytes,validation.contentType);
 		const updated=await db.$transaction(async tx=>{
 			const claimed=await tx.fundingRequest.updateMany({where:{id:requestRow.id,userId:user.id,type:FundingType.DEPOSIT,status:{in:reviewableStatuses}},data:{receiptKey}});
 			if(claimed.count!==1)throw new Error('RECEIPT_REQUEST_CHANGED');
-			await tx.privateFileKeyEnvelope.createMany({data:envelopeRows});
-			await tx.auditLog.create({data:{actorId:user.id,action:'PAYMENT_RECEIPT_UPLOADED',entity:'FUNDING',entityId:requestRow.id,metadata:{accountMode:requestRow.accountMode,fileType:metadata.contentType,fileSize:metadata.originalSize}}});
+			await tx.auditLog.create({data:{actorId:user.id,action:'PAYMENT_RECEIPT_UPLOADED',entity:'FUNDING',entityId:requestRow.id,metadata:{accountMode:requestRow.accountMode,fileType:validation.contentType,fileSize:bytes.length}}});
 			await createNotification(tx,{userId:user.id,type:NotificationType.DEPOSIT,title:'Payment receipt received',message:'Your receipt is stored privately and is awaiting administrator review. Funds have not been credited.',dedupeKey:`funding:${requestRow.id}:receipt:${receiptKey.split('/').at(-1)}`,relatedEntity:'FUNDING',relatedId:requestRow.id,actionUrl:`/wallet/transactions/${requestRow.id}`});
 			await notifyActiveAdmins(tx,{type:NotificationType.DEPOSIT,title:'Payment receipt uploaded',message:`A deposit receipt for a ${requestRow.accountMode.toLowerCase()} request awaits review.`,dedupeKey:`funding:${requestRow.id}:receipt-admin:${receiptKey.split('/').at(-1)}`,relatedEntity:'FUNDING',relatedId:requestRow.id,actionUrl:'/admin'});
 			return {previousKey:requestRow.receiptKey};

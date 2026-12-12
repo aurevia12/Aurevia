@@ -21,7 +21,7 @@ import AccountAppPreferences from '@/components/AccountAppPreferences';
 import AppearanceSettings from '@/components/AppearanceSettings';
 import FileEncryptionEnrollment from '@/components/FileEncryptionEnrollment';
 import {SUPPORT_CHAT_SHOW_EVENT} from '@/lib/support-chat-preferences';
-import {uploadEncryptedProfilePhoto} from '@/lib/profile-photo-upload';
+import {uploadProfilePhoto} from '@/lib/profile-photo-upload';
 
 type Profile={id:string;aureviaExchangeId:string|null;email:string;name:string|null;firstName:string;lastName:string;label:string;phone:string|null;phoneVerified:boolean;country:string|null;address:string|null;hasAvatar:boolean;twoFactorEnabled:boolean;twoFactorAvailable:boolean;role:'USER'|'ADMIN';status:string;kycStatus:string;profileDetailsLastEditedAt:string|null;profileLocked:boolean;profileEditEligibleAt:string|null;profileRequirements:{nameComplete:boolean;countryComplete:boolean;phoneComplete:boolean;profileComplete:boolean}};
 
@@ -38,7 +38,6 @@ export default function Settings(){
 	const [avatarPreviewUrl,setAvatarPreviewUrl]=useState('');
 	const avatarPreviewRef=useRef('');
 	const [avatarSaving,setAvatarSaving]=useState(false);
-	const [encryptionReady,setEncryptionReady]=useState(false);
 	const [showDeleteForm,setShowDeleteForm]=useState(false);
 	const [deletePassword,setDeletePassword]=useState('');
 	const [deleteConfirmation,setDeleteConfirmation]=useState('');
@@ -128,7 +127,7 @@ export default function Settings(){
 		if(!avatarFile||avatarSaving||!session?.user?.id)return;
 		setAvatarSaving(true);setError('');setMessage('');
 		try{
-			await uploadEncryptedProfilePhoto(avatarFile,session.user.id);
+			await uploadProfilePhoto(avatarFile);
 			notifyProfileAvatarUpdated(session.user.id);
 			selectAvatarFile(null);
 			setProfile(current=>current?{...current,hasAvatar:true}:current);
@@ -176,7 +175,6 @@ export default function Settings(){
 			</nav>
 			<div className="settings-content">
 				{section==='profile'&&<><section className="account-panel card p-5" role="tabpanel"><div className="account-panel-title"><div><h2>{translate('personalProfile')}</h2><p className="account-panel-subtitle">{translate('profileDetailsSubtitle')}</p></div><UserRound size={18} className="gold" aria-hidden="true"/></div>
-					{session?.user?.id&&<div className="mb-4 md:col-span-2"><FileEncryptionEnrollment userId={session.user.id} onReadyChange={setEncryptionReady}/></div>}
 					{profile&&<form onSubmit={save} className="account-form-grid">
 						<section className="account-callout md:col-span-2" aria-label="Profile completion">
 							<ShieldCheck size={16} aria-hidden="true"/>
@@ -189,7 +187,7 @@ export default function Settings(){
 						</section>
 						{profile.profileLocked&&<div className="account-callout md:col-span-2" role="status"><ShieldCheck size={16}/><span>{profile.kycStatus==='APPROVED'?`Verified profile details are locked as of ${profile.profileDetailsLastEditedAt?new Date(profile.profileDetailsLastEditedAt).toLocaleDateString():''}. Contact support to request a correction.`:'Profile details are temporarily locked.'} You can edit them again on {profile.profileEditEligibleAt?new Date(profile.profileEditEligibleAt).toLocaleDateString():''}. You can still change your profile photo anytime.</span></div>}
 						{profile.aureviaExchangeId&&<AureviaExchangeId id={profile.aureviaExchangeId} className="md:col-span-2"/>}
-						<div className="account-label md:col-span-2"><span>{translate('profilePhoto')}</span><div className="account-profile-identity mt-2"><ProfileAvatar className="profile-avatar" size={72} alt={translate('profilePhotoAlt')} previewUrl={avatarPreviewUrl}/><span><b>{profile.name||'Your profile'}</b><AccountTierBadge tier={accountTier||profile.label}/></span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label={translate('chooseProfilePhoto')} onChange={event=>selectAvatarFile(event.target.files?.[0]||null)}/><button className="btn min-h-11 bg-white/5" type="button" disabled={!avatarFile||avatarSaving||!encryptionReady} onClick={()=>void uploadAvatar()}>{avatarSaving?translate('uploading'):translate('uploadPhoto')}</button></div>{!encryptionReady&&<small className="mt-1 block muted">Set up or recover file encryption above before uploading a photo.</small>}{avatarPreviewUrl&&<small className="mt-1 block muted" role="status">Preview selected photo. Upload it to save it to your profile.</small>}<small className="mt-1 block muted">{translate('privateImage')}</small><small className="mt-1 block muted">Your photo is stored privately and stays on your profile until you replace it. Personal details are locked for 60 days after profile completion or an eligible update.</small><Link className="profile-tier-link" href="/tier">View tier requirements</Link></div>
+						<div className="account-label md:col-span-2"><span>{translate('profilePhoto')}</span><div className="account-profile-identity mt-2"><ProfileAvatar className="profile-avatar" size={72} alt={translate('profilePhotoAlt')} previewUrl={avatarPreviewUrl}/><span><b>{profile.name||'Your profile'}</b><AccountTierBadge tier={accountTier||profile.label}/></span><input type="file" accept="image/png,image/jpeg,image/webp" aria-label={translate('chooseProfilePhoto')} onChange={event=>selectAvatarFile(event.target.files?.[0]||null)}/><button className="btn min-h-11 bg-white/5" type="button" disabled={!avatarFile||avatarSaving} onClick={()=>void uploadAvatar()}>{avatarSaving?translate('uploading'):translate('uploadPhoto')}</button></div>{avatarPreviewUrl&&<small className="mt-1 block muted" role="status">Preview selected photo. Upload it to save it to your profile.</small>}<small className="mt-1 block muted">{translate('privateImage')}</small><small className="mt-1 block muted">Your photo is stored privately in server-managed storage and stays on your profile until you replace it. It is not end-to-end encrypted. Personal details are locked for 60 days after profile completion or an eligible update.</small><Link className="profile-tier-link" href="/tier">View tier requirements</Link></div>
 						<label className="account-label md:col-span-2">{translate('emailAddress')}<input className="input" type="email" autoComplete="email" value={profile.email} disabled/></label>
 						<label className="account-label">{translate('firstName')}<input id="profile-first-name" className="input" autoComplete="given-name" required maxLength={60} value={profile.firstName} disabled={profile.profileLocked} onChange={event=>setProfile({...profile,firstName:event.target.value})}/></label>
 						<label className="account-label">{translate('lastName')}<input className="input" autoComplete="family-name" maxLength={60} value={profile.lastName} disabled={profile.profileLocked} onChange={event=>setProfile({...profile,lastName:event.target.value})}/></label>
@@ -203,6 +201,7 @@ export default function Settings(){
 					{loading&&!profile&&<div className="account-empty" role="status">{translate('loadingProfile')}</div>}
 				</section>{profile&&<AccountContactVerification country={profile.country}/>}</>}
 				{section==='security'&&<div role="tabpanel"><SecurityCenter email={profile?.email||session?.user?.email||''} twoFactorEnabled={profile?.twoFactorEnabled||false} twoFactorAvailable={profile?.twoFactorAvailable||false}/>
+					{session?.user?.id&&<div className="mt-4"><FileEncryptionEnrollment userId={session.user.id}/></div>}
 					<section className="account-panel card mt-4 p-5" aria-labelledby="delete-account-heading"><div className="flex items-center gap-2"><Trash2 size={17} className="text-loss"/><h3 id="delete-account-heading" className="font-semibold">Delete My Account</h3></div><p className="mt-2 max-w-2xl text-sm muted">This permanently deletes your account and uploads. You must have no pending or approved funding requests or non-zero balance; re-enter your password and type DELETE to confirm.</p>
 						{!showDeleteForm?<button type="button" className="btn mt-4 bg-loss text-black" onClick={()=>setShowDeleteForm(true)}>Delete My Account</button>:<form className="mt-4 grid max-w-xl gap-3" onSubmit={event=>void deleteAccount(event)}>
 							<label className="account-label">Current password<input className="input" type="password" autoComplete="current-password" required maxLength={128} value={deletePassword} onChange={event=>setDeletePassword(event.target.value)}/></label>

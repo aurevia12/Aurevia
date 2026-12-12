@@ -5,7 +5,7 @@ import {RefreshCw,Save} from 'lucide-react';
 import {useSession} from 'next-auth/react';
 import ProfileAvatar,{notifyProfileAvatarUpdated} from '@/components/ProfileAvatar';
 import FileEncryptionEnrollment from '@/components/FileEncryptionEnrollment';
-import {uploadEncryptedProfilePhoto} from '@/lib/profile-photo-upload';
+import {uploadProfilePhoto} from '@/lib/profile-photo-upload';
 import {tierBoostSettingKeys} from '@/lib/tier-boost-settings';
 
 type Setting={key:string;value:string;updatedAt:string};
@@ -24,7 +24,6 @@ export default function AdminSettingsPanel(){
 	const [avatarPreviewUrl,setAvatarPreviewUrl]=useState('');
 	const avatarPreviewRef=useRef('');
 	const [avatarSaving,setAvatarSaving]=useState(false);
-	const [encryptionReady,setEncryptionReady]=useState(false);
 	const {data:session}=useSession();
 
 	async function load(){
@@ -57,7 +56,7 @@ export default function AdminSettingsPanel(){
 		if(!avatarFile||avatarSaving||!session?.user?.id)return;
 		setAvatarSaving(true);setError('');setNotice('');
 		try{
-			await uploadEncryptedProfilePhoto(avatarFile,session.user.id);
+			await uploadProfilePhoto(avatarFile);
 			notifyProfileAvatarUpdated(session.user.id);
 			selectAvatarFile(null);
 			setNotice('Administrator profile photo updated.');
@@ -92,10 +91,10 @@ export default function AdminSettingsPanel(){
 	return <div className="account-page">
 		<header className="account-heading"><div><span className="account-kicker">SERVICE &amp; SYSTEM</span><h1>System settings</h1><p>Manage the system values consumed by the application.</p></div><button className="icon-action" type="button" aria-label="Refresh system settings" onClick={()=>void load()} disabled={loading}><RefreshCw size={15}/></button></header>
 		{notice&&<p className="mb-3 text-sm text-profit" role="status">{notice}</p>}{error&&<p className="mb-3 text-sm text-loss" role="alert">{error}</p>}
-		<section className="account-panel card mb-4 p-5"><div className="account-panel-title"><div><h2>Administrator profile</h2><p className="account-panel-subtitle">Your photo is stored privately and stays on your profile until you replace it.</p></div></div>
-			{session?.user?.id&&<div className="mt-4"><FileEncryptionEnrollment userId={session.user.id} onReadyChange={setEncryptionReady}/></div>}
-			<div className="mt-4 flex flex-wrap items-center gap-4"><ProfileAvatar className="admin-settings-avatar" size={72} alt="Administrator profile photo" previewUrl={avatarPreviewUrl}/><div className="grid gap-2"><strong>{session?.user?.name||session?.user?.email||'Administrator'}</strong><label className="account-label">Profile photo<input className="input mt-1" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose administrator profile photo" onChange={event=>selectAvatarFile(event.target.files?.[0]||null)}/></label><button className="btn min-h-11 w-fit bg-white/5" type="button" disabled={!avatarFile||avatarSaving||!encryptionReady} onClick={()=>void uploadAvatar()}>{avatarSaving?'Uploading…':'Upload photo'}</button>{!encryptionReady&&<small className="muted">Set up or recover file encryption above before uploading a photo.</small>}{avatarPreviewUrl&&<small className="muted" role="status">Preview selected photo. Upload it to save it to your profile.</small>}</div></div>
+		<section className="account-panel card mb-4 p-5"><div className="account-panel-title"><div><h2>Administrator profile</h2><p className="account-panel-subtitle">Profile photos use private server-managed storage and do not require an encryption or recovery code.</p></div></div>
+			<div className="mt-4 flex flex-wrap items-center gap-4"><ProfileAvatar className="admin-settings-avatar" size={72} alt="Administrator profile photo" previewUrl={avatarPreviewUrl}/><div className="grid gap-2"><strong>{session?.user?.name||session?.user?.email||'Administrator'}</strong><label className="account-label">Profile photo<input className="input mt-1" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose administrator profile photo" onChange={event=>selectAvatarFile(event.target.files?.[0]||null)}/></label><button className="btn min-h-11 w-fit bg-white/5" type="button" disabled={!avatarFile||avatarSaving} onClick={()=>void uploadAvatar()}>{avatarSaving?'Uploading…':'Upload photo'}</button>{avatarPreviewUrl&&<small className="muted" role="status">Preview selected photo. Upload it to save it to your profile.</small>}</div></div>
 		</section>
+		{session?.user?.id&&<div className="mb-4"><FileEncryptionEnrollment userId={session.user.id}/></div>}
 		<section className="account-panel card p-5"><div className="account-panel-title"><div><h2>Configured values</h2><p className="account-panel-subtitle">Saving a value records an administrator audit event.</p></div></div>
 			{loading?<p className="account-empty" role="status">Loading system settings…</p>:<>
 				<div className="account-panel mt-4 p-4">

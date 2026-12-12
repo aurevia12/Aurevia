@@ -15,7 +15,6 @@ const mocks=vi.hoisted(()=>({
 	hasMatchingFileExtension:vi.fn(),
 	uploadPrivateObject:vi.fn(),
 	deletePrivateObject:vi.fn(),
-	createPrivateFileKeyEnvelopeRows:vi.fn(),
 }));
 
 vi.mock('@/lib/auth',()=>({requireUser:mocks.requireUser}));
@@ -33,20 +32,11 @@ vi.mock('@/lib/private-storage',()=>({
 	deletePrivateObject:mocks.deletePrivateObject,
 	PrivateStorageError:class extends Error{},
 }));
-vi.mock('@/lib/private-file-server',async importOriginal=>{
-	const original=await importOriginal<typeof import('@/lib/private-file-server')>();
-	return {...original,createPrivateFileKeyEnvelopeRows:mocks.createPrivateFileKeyEnvelopeRows};
-});
-
 import {POST} from '@/app/api/tax-services/cases/[id]/documents/route';
 
 function request(fields:{category?:string;description?:string;taxYear?:string}={}){
 	const form=new FormData();
-	form.append('file',new File([new Uint8Array(33)],'encrypted.enc',{type:'application/octet-stream'}));
-	form.append('privateFileEncryption',JSON.stringify({
-		version:1,fileName:'document.pdf',contentType:'application/pdf',originalSize:5,
-		ownerIdentityId:'identity-1',ownerEnvelope:'A'.repeat(512),adminEnvelopes:[],
-	}));
+	form.append('file',new File([Buffer.from('%PDF-1.7\nprivate document')],'document.pdf',{type:'application/pdf'}));
 	for(const [key,value] of Object.entries(fields))form.append(key,value);
 	return new Request('https://aurevia.test/api/tax-services/cases/case-1/documents',{method:'POST',body:form});
 }
@@ -63,14 +53,9 @@ beforeEach(()=>{
 	mocks.transaction.mockImplementation((callback:(tx:unknown)=>unknown)=>callback({
 		taxCaseDocument:{create:mocks.documentCreate},
 		auditLog:{create:mocks.auditCreate},
-		privateFileKeyEnvelope:{createMany:vi.fn()},
 	}));
-	mocks.createPrivateObjectKey.mockReturnValue('user-1/00000000-0000-4000-8000-000000000001.enc');
+	mocks.createPrivateObjectKey.mockReturnValue('user-1/00000000-0000-4000-8000-000000000001.pdf');
 	mocks.hasMatchingFileExtension.mockReturnValue(true);
-	mocks.createPrivateFileKeyEnvelopeRows.mockResolvedValue([{
-		ownerId:'user-1',area:'tax',storageKey:'user-1/00000000-0000-4000-8000-000000000001.enc',
-		recipientIdentityId:'identity-1',wrappedFileKey:'A'.repeat(512),contentType:'application/pdf',originalSize:5,
-	}]);
 	mocks.uploadPrivateObject.mockResolvedValue(undefined);
 	mocks.deletePrivateObject.mockResolvedValue(true);
 });
@@ -84,6 +69,23 @@ describe('tax document upload',()=>{
 		expect(mocks.documentCreate).not.toHaveBeenCalled();
 	});
 
+	it('stores the original private file without an encryption identity',async()=>{
+		const response=await POST(request({category:TaxDocumentCategory.PRIOR_YEAR_RETURN}),{params:Promise.resolve({id:'case-1'})});
+
+		expect(response.status).toBe(201);
+		expect(mocks.uploadPrivateObject).toHaveBeenCalledWith(
+			'tax',
+			'user-1',
+			'user-1/00000000-0000-4000-8000-000000000001.pdf',
+			expect.any(Buffer),
+			'application/pdf',
+		);
+		expect(mocks.documentCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({
+			filename:'document.pdf',
+			mimeType:'application/pdf',
+		})}));
+	});
+
 	it('deletes the uploaded object if the database transaction fails',async()=>{
 		mocks.transaction.mockRejectedValue(new Error('database unavailable'));
 		const errorLog=vi.spyOn(console,'error').mockImplementation(()=>undefined);
@@ -91,7 +93,7 @@ describe('tax document upload',()=>{
 		const response=await POST(request({category:TaxDocumentCategory.PRIOR_YEAR_RETURN,description:' Tax return ',taxYear:'2025'}),{params:Promise.resolve({id:'case-1'})});
 
 		expect(response.status).toBe(500);
-		expect(mocks.deletePrivateObject).toHaveBeenCalledWith('tax','user-1','user-1/00000000-0000-4000-8000-000000000001.enc');
+		expect(mocks.deletePrivateObject).toHaveBeenCalledWith('tax','user-1','user-1/00000000-0000-4000-8000-000000000001.pdf');
 		expect(mocks.documentCreate).not.toHaveBeenCalled();
 		errorLog.mockRestore();
 	});
