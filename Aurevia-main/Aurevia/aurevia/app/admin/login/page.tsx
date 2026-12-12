@@ -1,5 +1,5 @@
 'use client';
-import {FormEvent,useEffect,useState} from 'react';
+import {FormEvent,useEffect,useRef,useState} from 'react';
 import {signIn,useSession} from 'next-auth/react';
 import {useRouter} from 'next/navigation';
 import Image from 'next/image';
@@ -20,33 +20,49 @@ export default function AdminLogin(){
  const [showPassword,setShowPassword]=useState(false);
  const [error,setError]=useState('');
  const [replaceSession,setReplaceSession]=useState(false);
+ const [callbackUrlReady,setCallbackUrlReady]=useState(false);
+ const [redirectPending,setRedirectPending]=useState(false);
  const [busy,setBusy]=useState(false);
+ const submissionInProgress=useRef(false);
+ const redirectStarted=useRef(false);
  const [callbackUrl,setCallbackUrl]=useState('/admin');
- const {data:session,status,update}=useSession();
+ const {data:session,status}=useSession();
  useEffect(()=>{
   const requested=safeInternalPath(new URLSearchParams(window.location.search).get('callbackUrl')||'/admin','/admin',window.location.origin);
   setCallbackUrl(requested==='/admin'||requested.startsWith('/admin/')?requested:'/admin');
+  setCallbackUrlReady(true);
  },[]);
  useEffect(()=>{
-  if(status==='authenticated'&&session?.user?.id&&session.user.role==='ADMIN')router.replace(callbackUrl);
-  else if(status==='authenticated'&&session?.user?.id&&session.user.role==='REVIEWER')router.replace('/admin/reviews');
- },[callbackUrl,router,session?.user?.id,session?.user?.role,status]);
+  if(!callbackUrlReady||redirectStarted.current)return;
+  if(status==='authenticated'&&session?.user?.id){
+   if(submissionInProgress.current&&!redirectPending)return;
+   if(session.user.role==='ADMIN'||session.user.role==='REVIEWER'){
+    redirectStarted.current=true;
+    router.replace(session.user.role==='ADMIN'?callbackUrl:'/admin/reviews');
+    return;
+   }
+  }
+  if(redirectPending&&!submissionInProgress.current&&status!=='loading'){
+   setRedirectPending(false);
+   setError('Administrator sign-in is temporarily unavailable. Please try again.');
+  }
+ },[callbackUrl,callbackUrlReady,redirectPending,router,session?.user?.id,session?.user?.role,status]);
  async function submit(e:FormEvent){
    e.preventDefault();
-   if(busy)return;
+   if(submissionInProgress.current)return;
+   submissionInProgress.current=true;
    setBusy(true); setError('');
    try{
     const result=await signIn('credentials',{username:identifier,email:identifier,adminLogin:'true',password,replaceSession:String(replaceSession),redirect:false,callbackUrl});
     if(result?.ok){
-      try{await update()}catch(refreshError){console.error('Session refresh after administrator sign-in failed.',refreshError instanceof Error?refreshError.name:'UnknownError')}
-      window.location.replace(callbackUrl);
+      setRedirectPending(true);
     }else if(result?.error==='CredentialsSignin'){
      setError('Sign-in details are incorrect.');
     }else{
      setError('Administrator sign-in is temporarily unavailable. Please try again.');
     }
    }catch{setError('Unable to reach the authentication service. Please try again.')}
-   finally{setBusy(false)}
+   finally{submissionInProgress.current=false;setBusy(false)}
  }
  return <main className="admin-login-scene min-h-screen px-4 py-10 sm:py-16" data-section="admin-login">
    <div className="admin-orb admin-orb-a pointer-events-none" aria-hidden="true"/><div className="admin-orb admin-orb-b pointer-events-none" aria-hidden="true"/>

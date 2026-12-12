@@ -27,6 +27,7 @@ export default function Login(){
 	const [loginSuccess,setLoginSuccess]=useState(false);
 	const [callbackUrl,setCallbackUrl]=useState('/dashboard');
 	const [callbackUrlReady,setCallbackUrlReady]=useState(false);
+	const [redirectPending,setRedirectPending]=useState(false);
 	const [busy,setBusy]=useState(false);
 	const submissionInProgress=useRef(false);
 	const redirectStarted=useRef(false);
@@ -78,10 +79,19 @@ export default function Login(){
 	},[]);
 
 	useEffect(()=>{
-		if(!callbackUrlReady||status!=='authenticated'||!session?.user?.id||submissionInProgress.current||redirectStarted.current)return;
-		redirectStarted.current=true;
-		router.replace(session.user.role==='ADMIN'?'/admin':callbackUrl);
-	},[callbackUrl,callbackUrlReady,router,session?.user?.id,session?.user?.role,status]);
+		if(!callbackUrlReady||redirectStarted.current)return;
+		if(status==='authenticated'&&session?.user?.id){
+			if(submissionInProgress.current&&!redirectPending)return;
+			redirectStarted.current=true;
+			router.replace(session.user.role==='ADMIN'?'/admin':callbackUrl);
+			return;
+		}
+		if(redirectPending&&!submissionInProgress.current&&status!=='loading'){
+			setRedirectPending(false);
+			setLoginSuccess(false);
+			setError(translate('unableAuth'));
+		}
+	},[callbackUrl,callbackUrlReady,redirectPending,router,session?.user?.id,session?.user?.role,status,translate]);
 
 	async function submit(event:FormEvent<HTMLFormElement>){
 		event.preventDefault();if(submissionInProgress.current)return;submissionInProgress.current=true;setBusy(true);setError('');setLoginSuccess(false);
@@ -97,8 +107,7 @@ export default function Login(){
 					setStorageNotice('Secure device storage is unavailable. Your sign-in succeeded, but your email was not remembered.');
 				}
 				setLoginSuccess(true);
-				redirectStarted.current=true;
-				router.replace(session?.user?.role==='ADMIN'?'/admin':callbackUrl);
+				setRedirectPending(true);
 			}else if(result?.error==='CredentialsSignin'){
 				setError('Sign-in details are incorrect.');
 			}else if(result?.error?.startsWith('AUTHENTICATION_SERVICE_UNAVAILABLE:')){

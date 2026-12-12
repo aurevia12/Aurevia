@@ -2133,15 +2133,27 @@ test('authenticated mobile dashboard keeps navigation clear and restores its ses
 });
 
 test('administrator sign-in returns to the protected admin page requested before authentication',async({page})=>{
+	const destinationNavigations:string[]=[];
+	let sessionLookups=0;
+	page.on('request',request=>{
+		const url=new URL(request.url());
+		if(request.method()==='GET'&&url.pathname.endsWith('/api/auth/session'))sessionLookups++;
+	});
+	page.on('framenavigated',frame=>{
+		if(frame===page.mainFrame()&&new URL(frame.url()).pathname==='/admin/command-center')destinationNavigations.push(frame.url());
+	});
 	await page.goto('/admin/command-center');
 	await expect(page).toHaveURL(/\/admin\/login\?callbackUrl=/);
 	await waitForStartup(page);
 	await page.getByLabel('Admin username or email').fill(fixture('ADMIN_EMAIL'));
 	await page.getByLabel('Admin password').fill(fixture('ADMIN_PASSWORD'));
+	const sessionLookupsBeforeSubmit=sessionLookups;
 	await page.getByRole('button',{name:'Enter control center'}).click();
 	await page.waitForURL(url=>url.pathname==='/admin/command-center');
 	await expect(page.getByRole('heading',{name:'AI & API command center'})).toBeVisible();
 	await expect(page.getByRole('heading',{name:'AI provider health'})).toBeVisible();
+	expect(destinationNavigations).toHaveLength(1);
+	await expect.poll(()=>sessionLookups).toBe(sessionLookupsBeforeSubmit+1);
 	const dashboardResponse=await page.request.get('/api/admin/dashboard');
 	expect(dashboardResponse.status()).toBe(200);
 	expect(dashboardResponse.headers()['content-type']).toContain('application/json');

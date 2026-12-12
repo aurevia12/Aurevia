@@ -301,10 +301,12 @@ export default function Nav(){
    </nav>}
    <nav id="primary-navigation" aria-label="Primary navigation" className={`nav-links ${open?'nav-open':''}`} onKeyDown={event=>{if(event.key==='Escape')close()}}>
     {status==='loading'?<span className="muted text-sm" aria-live="polite">{translate('restoringSession')}</span>:<>
-     {status==='unauthenticated'&&<section className="nav-menu-group" aria-labelledby="nav-access-heading">
+     {status==='unauthenticated'&&<section className="nav-menu-group nav-menu-group-access" aria-labelledby="nav-access-heading">
       <h2 className="nav-menu-section" id="nav-access-heading">ACCOUNT ACCESS</h2>
-      <Link href="/login" onClick={close}>{translate('signIn')}</Link>
-      <Link href="/register" className="nav-cta" onClick={close}>{translate('createAccount')}</Link>
+      <div className="nav-access-actions">
+       <Link href="/login" onClick={close}>{translate('signIn')}</Link>
+       <Link href="/register" className="nav-cta" onClick={close}>{translate('createAccount')}</Link>
+      </div>
      </section>}
     {status==='authenticated'&&data?.user&&<div className="nav-account-snapshot"><ProfileAvatar className="nav-account-monogram" size={36} alt="Your profile picture"/><span className="nav-account-copy"><small>ACCOUNT SPACE</small><b>{data.user.name||data.user.email}</b><AccountTierBadge tier={tierLabel}/><em>{data.user.accountMode} ACCOUNT</em></span></div>}
      <section className="nav-menu-group" aria-labelledby="nav-overview-heading">

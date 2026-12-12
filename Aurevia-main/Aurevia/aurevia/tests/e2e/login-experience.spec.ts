@@ -66,6 +66,31 @@ test('successful sign-in submits once and navigates to its callback destination 
 	expect(sessionLookups).toBe(sessionLookupsBeforeSubmit+1);
 });
 
+test('does not navigate until the refreshed session confirms sign-in',async({page})=>{
+	await page.route('**/api/auth/csrf',route=>route.fulfill({json:{csrfToken:'test-csrf-token'}}));
+	await page.route('**/api/auth/providers',route=>route.fulfill({json:{
+		credentials:{
+			id:'credentials',
+			name:'credentials',
+			type:'credentials',
+			signinUrl:'/api/auth/signin/credentials',
+			callbackUrl:'/api/auth/callback/credentials',
+		},
+	}}));
+	await page.route('**/api/auth/callback/credentials',route=>route.fulfill({
+		json:{url:new URL('/login',route.request().url()).toString()},
+	}));
+	await page.route('**/api/auth/session',route=>route.fulfill({json:{}}));
+
+	await page.goto('/login');
+	await page.getByLabel('Email address').fill('client@example.invalid');
+	await page.getByLabel('Password',{exact:true}).fill('CorrectPassword42');
+	await page.getByRole('button',{name:'Sign in'}).click();
+
+	await expect(page).toHaveURL(/\/login(?:[/?#]|$)/);
+	await expect(page.locator('.auth-signin-card').getByRole('alert')).toBeVisible();
+});
+
 test('authenticated trade page survives refresh without browser URL errors',async({page})=>{
 	const userEmail=process.env.AUREVIA_E2E_USER_EMAIL;
 	const userPassword=process.env.AUREVIA_E2E_USER_PASSWORD;
