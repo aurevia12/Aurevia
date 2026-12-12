@@ -20,7 +20,7 @@ export async function GET(request:Request){
   const quotes=await Promise.all(assets.map(async asset=>{
     try{
       const quote=await getMarketQuoteWithFallback(asset,providers);
-      return isExternalMarketDataSource(quote.source)&&quote.source!=='Aurevia Internal'&&!quote.isStale
+      return isExternalMarketDataSource(quote.source)
         ?quote
         :{asset,error:'External market quote unavailable.'};
     }catch(error){return {asset,error:error instanceof MarketDataError?error.message:'External market quote unavailable.'}}

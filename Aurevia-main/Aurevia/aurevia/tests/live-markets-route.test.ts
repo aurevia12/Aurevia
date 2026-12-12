@@ -57,4 +57,22 @@ describe('live-market quotes route',()=>{
 		expect(result.quotes[0]).not.toHaveProperty('price');
 		expect(result.quotes[0]).toHaveProperty('error');
 	});
+
+	it('keeps stale external quotes visible so closed markets can be labeled stale',async()=>{
+		mocks.getQuote.mockImplementation(async asset=>({
+			asset,price:200,change:1,changePercent:0.5,updatedAt:'2026-12-11T21:00:00.000Z',
+			source:'Twelve Data',isStale:true,staleReason:'Market is closed.',
+		}));
+
+		const response=await GET(new Request('https://aurevia.test/api/live-markets?symbols=AAPL'));
+		const result=await response.json();
+
+		expect(result).toMatchObject({marketDataStatus:'STALE'});
+		expect(result.quotes[0]).toMatchObject({
+			asset:{id:'AAPL'},
+			price:200,
+			isStale:true,
+			source:'Twelve Data',
+		});
+	});
 });
